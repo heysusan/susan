@@ -3,8 +3,8 @@
 Ce document décrit Positronic, le design du tableau de bord et de l'éditeur de workflows. Positronic remplace le
 design flat, « less is more », que ce fichier décrivait auparavant. La décision et les alternatives écartées sont dans
 la section « Décision d'architecture : Positronic remplace `tools/DESIGN.md` » du change
-[`dashboard-positronic`](../openspec/changes/dashboard-positronic/design.md). La maquette de référence est
-[`docs/maquettes/positronic.html`](../docs/maquettes/positronic.html) ; en cas d'écart entre la maquette et le change,
+[`dashboard-positronic`](../../openspec/changes/dashboard-positronic/design.md). La maquette de référence est
+`docs/maquettes/positronic.html` de `heysusan/susan-dev` ; en cas d'écart entre la maquette et le change,
 le change fait foi.
 
 Les jetons sont dans `dashboard/positronic.css`, chargé par chaque page HTML avant la première peinture. Les
@@ -135,7 +135,7 @@ Rendu : `role="tablist"`, `role="tab"`, `aria-selected`, flèches gauche et droi
 ## Mouvement
 
 Les durées, les courbes et les cas sans animation sont fixés par les exigences suivantes de la capacité `dashboard-ui`
-([spec](../openspec/specs/dashboard-ui/spec.md)) : « Retour d'appui et mouvement au clavier », « Animation du tiroir »,
+([spec](../../openspec/specs/dashboard-ui/spec.md)) : « Retour d'appui et mouvement au clavier », « Animation du tiroir »,
 « Apparition d'une ligne nouvelle », « Éclat du statut », « Barre latérale repliable » et « Mouvement réduit ». Les
 courbes sont les jetons `--pos-ease-out`, `--pos-ease-in-out` et `--pos-ease-drawer` de `positronic.css`.
 

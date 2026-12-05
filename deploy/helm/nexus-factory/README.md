@@ -114,9 +114,9 @@ The registry stores its images by path: the push address and the address used by
 
 On the nexus cluster (MicroK8s, nodes `robbie`, `speedy`, `herbie`), the workstation does not call `helm` or `kubectl`: `nexushelm` and `nexusctl` wrap them, log every call, mask the values of Secrets and use accesses that you approve in a confirmation window (`nexusadm grant`). Read every `helm` command of this page as `nexushelm --nexusconfig <access> …` and every `kubectl` command as `nexusctl [--nexusconfig <access>] …`. The skill `nexus/infra/skills/nexusctl/SKILL.md` describes the accesses.
 
-- **Values**: add `-f deploy/helm/nexus-factory/values-nexus.yaml`. It sets the domain `nexus.kube.home` (`forgejo.`, `dashboard.` and `grafana.` under it), Traefik as the Ingress class, the images at `localhost:32000`, and `forge.ssh.loadBalancerIP`, the MetalLB address of Forgejo SSH (`forge_ssh_address` of the inventory).
+- **Values**: add `-f ../nexus/deploy/values-nexus.yaml`. It sets the domain `nexus.kube.home` (`forgejo.`, `dashboard.` and `grafana.` under it), Traefik as the Ingress class, the images at `localhost:32000`, and `forge.ssh.loadBalancerIP`, the MetalLB address of Forgejo SSH (`forge_ssh_address` of the inventory).
 - **Cluster-scoped objects and the CRDs**: request an access with `nexusadm grant request cluster-objects --allow-sensitive --duration 30m` and these rules: `*:clusterroles.rbac.authorization.k8s.io:create,escalate`, `*:clusterroles.rbac.authorization.k8s.io/nexus-operator,clusterroles.rbac.authorization.k8s.io/kueue-metrics-reader:bind`, `*:clusterrolebindings.rbac.authorization.k8s.io:create,get,patch`, `*:clusterissuers.cert-manager.io,resourceflavors.kueue.x-k8s.io,clusterqueues.kueue.x-k8s.io,customresourcedefinitions.apiextensions.k8s.io:create,get,patch`, `*:namespaces:create,get,patch` and `cert-manager:certificates.cert-manager.io:create,get,patch`. Then `nexusctl --nexusconfig <access> create -f deploy/cluster-objects.yaml` and `nexusctl --nexusconfig <access> apply --server-side -f deploy/helm/nexus-factory/crds/`, which creates `workflowruns.nexus.dashboard` and `projects.nexus.dashboard`. `create` fits a new cluster; `apply` of the file also needs `get` on `clusterroles`. `escalate` without a name is close to cluster-admin: revoke the access right after.
-- **Install**: run `nexushelm --nexusconfig read precheck nexus deploy/helm/nexus-factory -n nexus-system -f deploy/helm/nexus-factory/values-nexus.yaml --set rbac.createClusterObjects=false --skip-crds` to list the rights to request, then `nexushelm --nexusconfig <access> upgrade --install nexus …` with the same arguments, `--timeout 15m` and no `--wait`. The precheck does not see hooks: the access needs `get`, `list`, `watch` and `delete` on `jobs.batch` in `nexus-system` for the bootstrap Job. `escalate` and `bind` stay limited to `nexus-system` and `nexus-forge`. The precheck also lists `delete` on `secrets` in `nexus-system`: before it writes a revision, Helm deletes the release Secrets beyond `--history-max` (10 by default), and the `read` access cannot read Secrets to name them. Pass `--history-max 0` to the precheck and to the upgrade to drop that right.
+- **Install**: run `nexushelm --nexusconfig read precheck nexus deploy/helm/nexus-factory -n nexus-system -f ../nexus/deploy/values-nexus.yaml --set rbac.createClusterObjects=false --skip-crds` to list the rights to request, then `nexushelm --nexusconfig <access> upgrade --install nexus …` with the same arguments, `--timeout 15m` and no `--wait`. The precheck does not see hooks: the access needs `get`, `list`, `watch` and `delete` on `jobs.batch` in `nexus-system` for the bootstrap Job. `escalate` and `bind` stay limited to `nexus-system` and `nexus-forge`. The precheck also lists `delete` on `secrets` in `nexus-system`: before it writes a revision, Helm deletes the release Secrets beyond `--history-max` (10 by default), and the `read` access cannot read Secrets to name them. Pass `--history-max 0` to the precheck and to the upgrade to drop that right.
 - **Secrets**: `nexusctl` never shows a Secret value. The password of the Forgejo administrator is set with the procedure [Set the password of `forge.user`](#set-the-password-of-forgeuser). A Secret that holds a value you type is created with `nexusadm secret add <name>` and referenced as `SECRET:keyring/<name>`.
 - **Images**: `deploy/helm/nexus-factory/push-images.sh` (see [Deliver the images through the MicroK8s registry](#deliver-the-images-through-the-microk8s-registry)). The nodes drop outside traffic to the NodePort `32000`.
 - **Names and certificates on the workstation**: `ansible-playbook playbooks/site.yml --limit lanning --tags dns` makes `*.nexus.kube.home` resolve to the three nodes and `git.nexus.kube.home` to the MetalLB address only, and `--tags trust` trusts the `nexus-ca` authority. Both need a terminal that can ask for the sudo password.
@@ -319,7 +319,7 @@ The pod of Forgejo carries no toleration of its own. When its node stops reporti
 
 ### Grants
 
-Every cluster step of the migration runs under the access `forge-volume`. Request it with the rules that `nexushelm --nexusconfig read precheck nexus deploy/helm/nexus-factory -n nexus-system -f deploy/helm/nexus-factory/values-nexus.yaml` prints, plus the read rules of `--preset read-only` and these ones. The precheck lists only what the access `read` lacks, so the access that runs the upgrade needs the read rules too: without them, the upgrade fails on `get namespaces` (release revision 44 failed that way on 2026-11-25, without changing any object).
+Every cluster step of the migration runs under the access `forge-volume`. Request it with the rules that `nexushelm --nexusconfig read precheck nexus deploy/helm/nexus-factory -n nexus-system -f ../nexus/deploy/values-nexus.yaml` prints, plus the read rules of `--preset read-only` and these ones. The precheck lists only what the access `read` lacks, so the access that runs the upgrade needs the read rules too: without them, the upgrade fails on `get namespaces` (release revision 44 failed that way on 2026-11-25, without changing any object).
 
 ```
 nexusadm grant request forge-volume --preset read-only <rules printed by the precheck> \
@@ -356,11 +356,11 @@ mkdir -p .nexusctl/forge-volume
 nexushelm --nexusconfig forge-volume get values nexus -n nexus-system -o yaml > .nexusctl/forge-volume/release-values.yaml
 ```
 
-Every upgrade of the migration and of the rollback is this command, run from the root of the repository. The saved values come first and `values-nexus.yaml` last, so that the file of the repository decides `forge.volume`:
+Every upgrade of the migration and of the rollback is this command, run from `susan/`. The saved values come first and `values-nexus.yaml` last, so that the file of the repository decides `forge.volume`:
 
 ```
 nexushelm --nexusconfig forge-volume upgrade nexus deploy/helm/nexus-factory -n nexus-system \
-  -f .nexusctl/forge-volume/release-values.yaml -f deploy/helm/nexus-factory/values-nexus.yaml --timeout 15m
+  -f .nexusctl/forge-volume/release-values.yaml -f ../nexus/deploy/values-nexus.yaml --timeout 15m
 ```
 
 After each upgrade, compare `.nexusctl/forge-volume/release-values.yaml` with the output of `nexushelm --nexusconfig forge-volume get values nexus -n nexus-system -o yaml`. The difference shows keys under `forge.volume` only; any other key stops the sitting.
@@ -493,7 +493,7 @@ Measured on 2026-11-25, with the Forgejo volume holding 230 MB of data:
 
 Forgejo runs Git with `core.fsync=committed` and `core.fsyncMethod=batch` (`[git.config]`, set by the chart). Git's default on Linux leaves loose objects out of `fsync`: on 2026-11-25, a crash of the node after a push left the ref of that push on an empty object.
 
-Longhorn replicates every write to the three nodes at once, a deleted repository or a corrupted SQLite file included. Replication protects Forgejo from the loss of one node; it is not a backup. The hostpath volume `forgejo-data` keeps only the state of the migration day. The backup of Forgejo is part of the backlog entry [Back up cluster data to the NAS `brain` over SMB](../../../docs/backlog.md#back-up-cluster-data-to-the-nas-brain-over-smb).
+Longhorn replicates every write to the three nodes at once, a deleted repository or a corrupted SQLite file included. Replication protects Forgejo from the loss of one node; it is not a backup. The hostpath volume `forgejo-data` keeps only the state of the migration day. The backup of Forgejo is part of the backlog entry "Back up cluster data to the NAS `brain` over SMB", in `docs/backlog.md` of `heysusan/susan-dev`.
 
 ## Upgrade
 

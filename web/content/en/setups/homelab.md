@@ -10,7 +10,7 @@ weight: 2
 
 This setup turns a few machines of your local network into a Kubernetes cluster with [MicroK8s](https://microk8s.io/), then installs the suite on it with a Helm chart. Each run gets its own pod, with a collector that keeps its messages on disk, mutual TLS to the operator and a network policy.
 
-The reference is the cluster this project runs on: three machines today, planned to grow to ten. The values file of that cluster, `deploy/helm/nexus-factory/values-nexus.yaml`, is the starting point for yours. The Ansible playbook still names the reference machines: before you play it, replace the host names in `nexus/infra/playbooks/site.yml` (the add-ons and Kueue plays target `herbie`, the WireGuard play targets `lanning`).
+The reference is the cluster this project runs on: three machines today, planned to grow to ten. The values file of that cluster, `nexus/deploy/values-nexus.yaml`, is the starting point for yours. The Ansible playbook still names the reference machines: before you play it, replace the host names in `nexus/infra/playbooks/site.yml` (the add-ons and Kueue plays target `herbie`, the WireGuard play targets `lanning`).
 
 ## What the cluster runs
 
@@ -47,12 +47,12 @@ A window asks you to confirm. The command then writes `nexus/infra/inventory/noe
 
 ## Install the suite
 
-Build and push the images, then install the chart. The commands and the accesses to request are in `docs/installer-et-mettre-a-jour.md` (in French) and in `deploy/helm/nexus-factory/README.md`.
+Build and push the images, then install the chart. The commands and the accesses to request are in `docs/installer-et-mettre-a-jour.md` of `heysusan/susan-dev` (in French) and in `deploy/helm/nexus-factory/README.md`.
 
 ```
 deploy/helm/nexus-factory/push-images.sh
 nexushelm --nexusconfig <access> upgrade --install nexus deploy/helm/nexus-factory -n nexus-system \
-  -f deploy/helm/nexus-factory/values-nexus.yaml --set images.tag=<version> ...
+  -f ../nexus/deploy/values-nexus.yaml --set images.tag=<version> ...
 ```
 
 `nexushelm` and `nexusctl` wrap `helm` and `kubectl`: they log every call, mask the values of Secrets, and use time-limited accesses that you approve in a confirmation window (`nexusadm grant request`). See [Tools](../../tools/).

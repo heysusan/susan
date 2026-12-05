@@ -19,7 +19,7 @@ Every screen serves both. When they conflict, the business reading comes first a
 | Wants from the dashboard | See every step, jump to the branch or the PR, launch the next step without typing a command | Turn an idea into a working tool without the mess: a clear status, a clear cost, a question when a decision is theirs |
 | Shared ground | Ideas go into a backlog, work is visible on a board, nothing ships without tests and a review, the cost is known before and after |
 
-Both personas are hypotheses until interviews confirm them (`marketing/icp.md`).
+Both personas are hypotheses until interviews confirm them (`marketing/icp.md` of `heysusan/susan-dev`).
 
 ## 2. Vocabulary
 

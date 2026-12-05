@@ -38,7 +38,7 @@ Les constats 1 à 3 sont contournés par la lecture du dossier `states/` du stoc
 | 10 | 597 runs sur 997 ont un `ParentRunID` (sous-workflows). | Non représenté en v0 ; la liste est plate. |
 | 11 | Le format n'est pas un contrat publié. | Test `TestRealFolderOpensAsRuns` à lancer sur un dossier réel à chaque version d'AWF. |
 
-Aucune PR n'est ouverte : l'ouverture attend votre accord. Deux brouillons, en anglais, sont dans `docs/awf-prs/` :
+Aucune PR n'est ouverte : l'ouverture attend votre accord. Deux brouillons, en anglais, sont dans `docs/awf-prs/` de `heysusan/susan-dev` :
 
 - `01-global-event-stream.md` : flux global d'événements d'`awf serve`, y compris pour les runs lancés en CLI (constats 1 à 3) ;
 - `02-run-heartbeat.md` : battement de cœur des runs (constat 9) ;
@@ -134,7 +134,7 @@ Lot `apply-many` de deux changes Go minimaux (une tranche RED/GREEN chacun), vra
 
 ## Plugins AWF, reprise et conteneur (spike du 2026-10-27)
 
-Essai sur AWF 0.11.0 (binaire officiel de la release, somme de contrôle vérifiée), stockage et configuration isolés par `XDG_DATA_HOME` et `XDG_CONFIG_HOME`, plugin chargé par `AWF_PLUGINS_PATH`. Plan : `docs/spike-plugin.md` ; résultats : `docs/spike-plugin-resultats.md`.
+Essai sur AWF 0.11.0 (binaire officiel de la release, somme de contrôle vérifiée), stockage et configuration isolés par `XDG_DATA_HOME` et `XDG_CONFIG_HOME`, plugin chargé par `AWF_PLUGINS_PATH`. Plan : `docs/spike-plugin.md` de `heysusan/susan-dev` ; résultats : `docs/spike-plugin-resultats.md` de `heysusan/susan-dev`.
 
 | # | Constat | Conséquence |
 |---|---|---|
@@ -185,7 +185,7 @@ Binaire officiel de la release v0.11.7 (publiée le 2026-10-29, somme de contrô
 
 ## Reprise d'un workflow qui appelle un plugin, et version d'AWF (2026-11-01)
 
-Relevé avec le binaire officiel de la release v0.11.7 et avec awf 0.11.0, stockage et configuration isolés, plugin du spike (`spikes/plugin`, `awf_version: ">=0.11.0"`) puis plugin du tableau de bord.
+Relevé avec le binaire officiel de la release v0.11.7 et avec awf 0.11.0, stockage et configuration isolés, plugin du spike (`spikes/plugin` de `heysusan/susan-dev`, `awf_version: ">=0.11.0"`) puis plugin du tableau de bord.
 
 | # | Constat | Conséquence |
 |---|---|---|
@@ -195,4 +195,4 @@ Relevé avec le binaire officiel de la release v0.11.7 et avec awf 0.11.0, stock
 | 66 | La commande `awf version` de 0.11.0, qui écrit sur la sortie d'erreur, devient l'option `awf --version` en 0.11.7 (la commande n'existe plus : `unknown command "version"`), qui écrit sur la sortie standard. | Un script qui lit la version d'AWF essaie les deux et lit les deux sorties (`packs/factory/install.sh`). |
 | 67 | Une propriété d'interpolation s'écrit avec sa casse exacte : `{{.workflow.ID}}`, pas `{{.workflow.id}}` (`awf validate` : `invalid workflow property "id" in value, use 'ID' instead`). | Le workflow type `ask` écrit `{{.workflow.ID}}`. |
 | 69 | Le champ `Output` de chaque étape du fichier d'état garde ce que l'étape imprime. Une étape qui affiche un secret le stocke : avec `SECRET_PROBE=tok-12345` et une étape `echo hello {{.env.SECRET_PROBE}}`, le fichier contient `hello tok-12345`. Le champ `Env` du fichier reste vide. | Le fichier d'état que le plan de contrôle garde à la suspension (SQLite) peut contenir des secrets imprimés par les étapes : l'accès à la base est à restreindre comme celui d'un coffre, et un workflow n'imprime pas ses secrets. |
-| 70 | Mesures sur 0.11.7 (plugin d'essai, délai fixe par événement) : un workflow d'une étape à 300 ms perd les deux événements d'étape ; un workflow de 100 étapes à 20 événements par seconde reçoit 106 événements sur 202 à 100 ms et perd `workflow.completed`, sans message `event buffer full`. Le code montre trois chemins de perte : tampon de 256 plein (journalisé), erreur de livraison (`continue` sans journal), file jetée à la désinscription. La cause de chaque perte mesurée n'est pas établie. | Un plugin ne peut pas compter sur `workflow.completed`. Le plugin du tableau de bord accuse réception tout de suite et file ses envois ; `nexus-collector` rattrape par le fichier d'état. Brouillon d'issue : `docs/awf-prs/08-plugin-event-loss.md`. **v0.11.8** (PR #404 mergée) : les erreurs de livraison sont journalisées, l'annulation du run est détachée et la file est vidée à la désinscription (borne de 5 s). Mesure du cas 300 ms avec la branche : 4 événements sur 4 au lieu de 2 ; le cas saturé (100 ms par événement) perd encore `workflow.completed`, avec un avertissement chiffré. La mesure n'a pas été refaite avec la release. |
+| 70 | Mesures sur 0.11.7 (plugin d'essai, délai fixe par événement) : un workflow d'une étape à 300 ms perd les deux événements d'étape ; un workflow de 100 étapes à 20 événements par seconde reçoit 106 événements sur 202 à 100 ms et perd `workflow.completed`, sans message `event buffer full`. Le code montre trois chemins de perte : tampon de 256 plein (journalisé), erreur de livraison (`continue` sans journal), file jetée à la désinscription. La cause de chaque perte mesurée n'est pas établie. | Un plugin ne peut pas compter sur `workflow.completed`. Le plugin du tableau de bord accuse réception tout de suite et file ses envois ; `nexus-collector` rattrape par le fichier d'état. Brouillon d'issue : `docs/awf-prs/08-plugin-event-loss.md` de `heysusan/susan-dev`. **v0.11.8** (PR #404 mergée) : les erreurs de livraison sont journalisées, l'annulation du run est détachée et la file est vidée à la désinscription (borne de 5 s). Mesure du cas 300 ms avec la branche : 4 événements sur 4 au lieu de 2 ; le cas saturé (100 ms par événement) perd encore `workflow.completed`, avec un avertissement chiffré. La mesure n'a pas été refaite avec la release. |
