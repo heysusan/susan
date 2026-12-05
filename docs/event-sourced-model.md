@@ -161,7 +161,7 @@ Where the journal lives on the cluster is open (question 1).
 
 ## Open questions
 
-1. Settled on 2026-12-01: the operator keeps its event journal in PostgreSQL on the cluster (decision 4), in a shared PostgreSQL cluster run by CloudNativePG on nexus: namespace `databases`, cluster `pg-shared`, PostgreSQL 17, two instances with failover, a Longhorn storage class with one replica per volume, backups by volume snapshots. The infrastructure of the homelab (Ansible role `cnpg` under `infra/`) installs it, not the chart of Susan. What follows from it:
+1. Settled on 2026-12-01: the operator keeps its event journal in PostgreSQL on the cluster (decision 4), in a shared PostgreSQL cluster run by CloudNativePG on nexus: namespace `databases`, cluster `pg-shared`, PostgreSQL 17, two instances with failover, a Longhorn storage class with one replica per volume, backups by volume snapshots. The infrastructure of the homelab (Ansible role `cnpg` under `nexus/infra/`) installs it, not the chart of Susan. What follows from it:
    - the database and the role `susan` are declared in that cluster (a `Database` resource and a managed role); Susan only receives its connection string through a Secret, on `pg-shared-rw.databases.svc:5432`;
    - the network policies open port 5432 of the namespace `databases` to the operator and the dashboard in `nexus-system`; the dashboard policy (`dashboard.networkPolicy`) needs that egress;
    - the database of Nextcloud moves to the same cluster, from the Nextcloud project; its former server is then removed;

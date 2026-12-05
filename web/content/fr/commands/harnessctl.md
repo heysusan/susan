@@ -115,7 +115,7 @@ Garde de Claude Code qui maintient les commandes du cluster sur `nexusctl`, `nex
 - tout texte qui nomme le dossier `.kube`, le kubeconfig d'administration (y compris le chemin de `NEXUS_ADMIN_KUBECONFIG`), le dossier de configuration des accès de nexus (y compris le dossier résolu par `NEXUS_CONFIG_DIR` ou `XDG_CONFIG_HOME`), la socket du jeton ou le port 16443 de l'API Kubernetes, dans une commande ou dans le chemin d'un outil de fichiers ;
 - les écritures dans un fichier du harnais : `Write`, `Edit`, `MultiEdit` et `NotebookEdit`, et les commandes `Bash` qui y écrivent (redirection, `tee`, `mv`, `cp`, `rm`, `sed -i` et semblables). Le message renvoie à `harnessctl edit`.
 
-La racine du projet est `CLAUDE_PROJECT_DIR`, ou le dossier de travail de l'appel. Chaque blocage ajoute une ligne à `infra/.nexusctl/guard.log` du projet quand ce dossier existe.
+La racine du projet est `CLAUDE_PROJECT_DIR`, ou le dossier de travail de l'appel. Chaque blocage ajoute une ligne à `nexus/infra/.nexusctl/guard.log` du projet quand ce dossier existe.
 
 La garde lit le texte des commandes. Un chemin construit à l'exécution, un script écrit puis lancé, ou un autre langage de script passent outre. Le contenu d'un fichier écrit par `Write` ou `Edit` n'est pas lu.
 
@@ -215,8 +215,8 @@ Le registre est sous `~/.config`, que la garde `sandbox` tient hors de portée d
 | `$XDG_CONFIG_HOME/harnessctl/exceptions.jsonl` | Registre des exceptions. Par défaut sous `~/.config`. |
 | `HARNESSCTL_REGISTRE` | Chemin du registre, à la place du chemin par défaut. |
 | `$XDG_CONFIG_HOME/harnessctl/sandbox-audit.log` | Journal d'audit de la garde `sandbox`, dans le dossier du registre. Par défaut sous `~/.config`. |
-| `infra/.nexusctl/journal.jsonl` du clone | Journal des commandes : début, décision et fin de chaque demande. |
+| `nexus/infra/.nexusctl/journal.jsonl` du clone | Journal des commandes : début, décision et fin de chaque demande. |
 | `NEXUSCTL_JOURNAL` | Chemin du journal, à la place du chemin par défaut. |
-| `infra/.nexusctl/guard.log` du projet | Blocages de la garde `nexus`, quand le dossier existe. |
+| `nexus/infra/.nexusctl/guard.log` du projet | Blocages de la garde `nexus`, quand le dossier existe. |
 | `CLAUDE_PROJECT_DIR` | Racine du projet pour les gardes, définie par Claude Code. |
 | `~/.claude/settings.json`, `.claude/settings.json` | Réglages où `hook install` inscrit les gardes. |

@@ -367,14 +367,14 @@ Le code 4 signifie qu'aucune décision n'a été prise : relancez la commande de
 
 | Fichier | Contenu |
 |---|---|
-| `infra/.nexusctl/journal.jsonl` dans le dépôt | Le journal, partagé avec `nexusctl` et `nexushelm`. Une ligne JSON par événement : `debut` (outil, heure, utilisateur du système, compte, dossier, arguments), `decision`, `secret` (références résolues, jamais leurs valeurs) et `fin` (code de sortie, durée). Créé avec le mode 0600 dans un dossier en mode 0700. Si l'entrée de début ne peut pas s'écrire, la commande ne se lance pas et sort avec le code 1. |
+| `nexus/infra/.nexusctl/journal.jsonl` dans le dépôt | Le journal, partagé avec `nexusctl` et `nexushelm`. Une ligne JSON par événement : `debut` (outil, heure, utilisateur du système, compte, dossier, arguments), `decision`, `secret` (références résolues, jamais leurs valeurs) et `fin` (code de sortie, durée). Créé avec le mode 0600 dans un dossier en mode 0700. Si l'entrée de début ne peut pas s'écrire, la commande ne se lance pas et sort avec le code 1. |
 | `<nom>.json` dans le dossier des accès | Le fichier d'accès : adresse du serveur, certificat du cluster, nom de l'accès, porteur, expiration, et les références de Secrets et namespaces qu'emploient `nexusctl` et `nexushelm`. Il ne contient aucun jeton. |
 | Trousseau de la session | Le jeton de chaque accès (`service nexus grant <accès>`) et les secrets de `nexusadm secret` (`service nexus secret <nom>`). |
 | `inventory/noeud-<nom>.yml` dans le dossier Ansible | Écrit par `node add`, supprimé par `node remove`. |
 
 | Variable | Défaut | Rôle |
 |---|---|---|
-| `NEXUSCTL_JOURNAL` | `infra/.nexusctl/journal.jsonl` | Chemin du journal. |
+| `NEXUSCTL_JOURNAL` | `nexus/infra/.nexusctl/journal.jsonl` | Chemin du journal. |
 | `NEXUS_CONFIG_DIR` | `$XDG_CONFIG_HOME/nexus`, sinon `~/.config/nexus` | Dossier des accès. |
 | `NEXUS_ADMIN_KUBECONFIG` | `config.yaml` du dossier de configuration de nexus (`NEXUS_CONFIG_DIR`, sinon `$XDG_CONFIG_HOME/nexus`, sinon `~/.config/nexus`) | Kubeconfig d'administration, produit par le playbook (tag `kubeconfig`). Nécessaire à toute sous-commande qui lit ou modifie le cluster, sauf `node list` et `node add`. |
 | `NEXUS_ANSIBLE_DIR` | `~/.config/nexus/ansible` | Dossier Ansible : `inventory/`, `playbooks/site.yml`. Exigé par `node add`, `node remove`, `node reboot`, `cluster upgrade`, `audit` et `doctor` ; `node list` le lit pour comparer avec le cluster. |

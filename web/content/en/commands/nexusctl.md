@@ -64,7 +64,7 @@ A refused command is recorded in the journal with the decision `refusee`.
 
 ## Journal
 
-Each call writes JSON lines to `infra/.nexusctl/journal.jsonl` of the repository, or to the file named by `NEXUSCTL_JOURNAL`. The file is created with mode `0600`. `nexusadm log` prints it.
+Each call writes JSON lines to `nexus/infra/.nexusctl/journal.jsonl` of the repository, or to the file named by `NEXUSCTL_JOURNAL`. The file is created with mode `0600`. `nexusadm log` prints it.
 
 | Event | Fields |
 |---|---|
@@ -122,7 +122,7 @@ A cluster reference listed in the access also grants `get` on that one Secret.
 
 ## Inside the sandbox
 
-In the sandbox that `infra/bin/nexus-sandbox` starts (bubblewrap, without the keyring, the access files or the administration kubeconfig), `NEXUS_BROKER` is set and `nexusctl` sends the command to a broker that runs outside the sandbox. The broker runs the same command with the same standard streams and returns its exit code. It passes only the `NEXUSCONFIG` and `TERM` variables, and accepts only a working directory inside the project. When the broker cannot be reached, the command exits with code 2.
+In the sandbox that `nexus/infra/bin/nexus-sandbox` starts (bubblewrap, without the keyring, the access files or the administration kubeconfig), `NEXUS_BROKER` is set and `nexusctl` sends the command to a broker that runs outside the sandbox. The broker runs the same command with the same standard streams and returns its exit code. It passes only the `NEXUSCONFIG` and `TERM` variables, and accepts only a working directory inside the project. When the broker cannot be reached, the command exits with code 2.
 
 ## Exit codes
 

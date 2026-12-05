@@ -10,7 +10,7 @@ weight: 2
 
 Cette configuration fait de quelques machines de votre réseau local un cluster Kubernetes avec [MicroK8s](https://microk8s.io/), puis y installe la suite avec un chart Helm. Chaque run (une exécution d'un workflow ; voir le [glossaire](../../glossary/)) reçoit son propre pod, avec un collecteur qui garde ses messages sur disque, du TLS mutuel vers l'opérateur et une politique réseau.
 
-La référence est le cluster sur lequel tourne ce projet : trois machines aujourd'hui, dix prévues. Le fichier de valeurs de ce cluster, `deploy/helm/nexus-factory/values-nexus.yaml`, sert de point de départ pour le vôtre. Le playbook Ansible nomme encore les machines de référence : avant de le jouer, remplacez les noms d'hôtes dans `infra/playbooks/site.yml` (les plays des modules et de Kueue visent `herbie`, celui de WireGuard vise `lanning`).
+La référence est le cluster sur lequel tourne ce projet : trois machines aujourd'hui, dix prévues. Le fichier de valeurs de ce cluster, `deploy/helm/nexus-factory/values-nexus.yaml`, sert de point de départ pour le vôtre. Le playbook Ansible nomme encore les machines de référence : avant de le jouer, remplacez les noms d'hôtes dans `nexus/infra/playbooks/site.yml` (les plays des modules et de Kueue visent `herbie`, celui de WireGuard vise `lanning`).
 
 ## Ce que fait tourner le cluster
 
@@ -28,7 +28,7 @@ La référence est le cluster sur lequel tourne ce projet : trois machines aujo
 2. Générez les fichiers d'installation sans surveillance, par exemple pour une machine nommée `speedy` :
 
    ```
-   infra/bootstrap/make-seed speedy chemin/vers/cle-publique.pub /tmp/seed-speedy
+   nexus/infra/bootstrap/make-seed speedy chemin/vers/cle-publique.pub /tmp/seed-speedy
    ```
 
 3. Copiez `user-data` et `meta-data` sur une clé USB en FAT32 nommée `CIDATA`, branchez-la avec la clé de l'installateur Ubuntu et démarrez. L'installation se déroule sans question.
@@ -41,7 +41,7 @@ Depuis votre poste :
 nexusadm node add speedy 192.168.1.132
 ```
 
-Une fenêtre vous demande de confirmer. La commande écrit ensuite `infra/inventory/noeud-speedy.yml` et joue le playbook Ansible `infra/playbooks/site.yml` sur cette machine : système de base, MicroK8s, pare-feu, jonction au cluster. Relancer la même commande ne change rien.
+Une fenêtre vous demande de confirmer. La commande écrit ensuite `nexus/infra/inventory/noeud-speedy.yml` et joue le playbook Ansible `nexus/infra/playbooks/site.yml` sur cette machine : système de base, MicroK8s, pare-feu, jonction au cluster. Relancer la même commande ne change rien.
 
 `nexusadm node list` montre le nouveau nœud `Ready` au bout de quelques minutes. `nexusadm doctor` contrôle chaque nœud.
 

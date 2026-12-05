@@ -64,7 +64,7 @@ Une commande refusée est enregistrée dans le journal avec la décision `refuse
 
 ## Journal
 
-Chaque appel écrit des lignes JSON dans `infra/.nexusctl/journal.jsonl` du dépôt, ou dans le fichier que désigne `NEXUSCTL_JOURNAL`. Le fichier est créé avec le mode `0600`. `nexusadm log` l'affiche.
+Chaque appel écrit des lignes JSON dans `nexus/infra/.nexusctl/journal.jsonl` du dépôt, ou dans le fichier que désigne `NEXUSCTL_JOURNAL`. Le fichier est créé avec le mode `0600`. `nexusadm log` l'affiche.
 
 | Événement | Champs |
 |---|---|
@@ -122,7 +122,7 @@ Une référence du cluster listée dans l'accès accorde aussi `get` sur ce seul
 
 ## Dans le bac à sable
 
-Dans le bac à sable que lance `infra/bin/nexus-sandbox` (bubblewrap, sans le trousseau, les fichiers d'accès ni le kubeconfig d'administration), `NEXUS_BROKER` est défini et `nexusctl` envoie la commande à un courtier qui tourne hors du bac à sable. Le courtier exécute la même commande avec les mêmes flux standard et renvoie son code de sortie. Il ne transmet que les variables `NEXUSCONFIG` et `TERM`, et n'accepte qu'un dossier courant situé dans le projet. Quand le courtier est injoignable, la commande se termine avec le code 2.
+Dans le bac à sable que lance `nexus/infra/bin/nexus-sandbox` (bubblewrap, sans le trousseau, les fichiers d'accès ni le kubeconfig d'administration), `NEXUS_BROKER` est défini et `nexusctl` envoie la commande à un courtier qui tourne hors du bac à sable. Le courtier exécute la même commande avec les mêmes flux standard et renvoie son code de sortie. Il ne transmet que les variables `NEXUSCONFIG` et `TERM`, et n'accepte qu'un dossier courant situé dans le projet. Quand le courtier est injoignable, la commande se termine avec le code 2.
 
 ## Codes de sortie
 

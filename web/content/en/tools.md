@@ -41,6 +41,6 @@ Actions that need cluster administration rights open a confirmation window on yo
 | Folder | Content |
 |---|---|
 | `compose.yaml` | The workstation setup. |
-| `infra/` | Ansible playbook and roles of the homelab setup: base system, MicroK8s, Kueue, firewall, DNS, certificate authority, WireGuard, backup target. |
+| `nexus/infra/` | Ansible playbook and roles of the homelab setup: base system, MicroK8s, Kueue, firewall, DNS, certificate authority, WireGuard, backup target. |
 | `deploy/helm/nexus-factory` | Helm chart of the cluster setups. |
 | `api/` | OpenAPI contract of the dashboard. |

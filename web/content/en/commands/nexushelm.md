@@ -73,7 +73,7 @@ The output of `helm` is masked as with `nexusctl`: each value of a Secret that t
 
 ## Journal
 
-`nexushelm` writes to the same journal as `nexusctl` (`infra/.nexusctl/journal.jsonl`, or `NEXUSCTL_JOURNAL`), with the tool `nexushelm`. The events and fields are described on the [`nexusctl`](../nexusctl/#journal) page.
+`nexushelm` writes to the same journal as `nexusctl` (`nexus/infra/.nexusctl/journal.jsonl`, or `NEXUSCTL_JOURNAL`), with the tool `nexushelm`. The events and fields are described on the [`nexusctl`](../nexusctl/#journal) page.
 
 In the recorded arguments, `nexushelm` replaces with `***`:
 
@@ -134,7 +134,7 @@ For an object whose type the cluster does not know yet (a CRD not installed), th
 
 ## Inside the sandbox
 
-In the sandbox that `infra/bin/nexus-sandbox` starts, `nexushelm` sends the command to the broker outside the sandbox, as `nexusctl` does. See [Inside the sandbox](../nexusctl/#inside-the-sandbox).
+In the sandbox that `nexus/infra/bin/nexus-sandbox` starts, `nexushelm` sends the command to the broker outside the sandbox, as `nexusctl` does. See [Inside the sandbox](../nexusctl/#inside-the-sandbox).
 
 ## Exit codes
 

@@ -10,7 +10,7 @@ weight: 2
 
 This setup turns a few machines of your local network into a Kubernetes cluster with [MicroK8s](https://microk8s.io/), then installs the suite on it with a Helm chart. Each run gets its own pod, with a collector that keeps its messages on disk, mutual TLS to the operator and a network policy.
 
-The reference is the cluster this project runs on: three machines today, planned to grow to ten. The values file of that cluster, `deploy/helm/nexus-factory/values-nexus.yaml`, is the starting point for yours. The Ansible playbook still names the reference machines: before you play it, replace the host names in `infra/playbooks/site.yml` (the add-ons and Kueue plays target `herbie`, the WireGuard play targets `lanning`).
+The reference is the cluster this project runs on: three machines today, planned to grow to ten. The values file of that cluster, `deploy/helm/nexus-factory/values-nexus.yaml`, is the starting point for yours. The Ansible playbook still names the reference machines: before you play it, replace the host names in `nexus/infra/playbooks/site.yml` (the add-ons and Kueue plays target `herbie`, the WireGuard play targets `lanning`).
 
 ## What the cluster runs
 
@@ -28,7 +28,7 @@ The reference is the cluster this project runs on: three machines today, planned
 2. Generate the unattended install files, for example for a machine named `speedy`:
 
    ```
-   infra/bootstrap/make-seed speedy path/to/public-key.pub /tmp/seed-speedy
+   nexus/infra/bootstrap/make-seed speedy path/to/public-key.pub /tmp/seed-speedy
    ```
 
 3. Copy `user-data` and `meta-data` to a FAT32 USB key named `CIDATA`, plug it in with the Ubuntu installer key, and boot. The install runs without questions.
@@ -41,7 +41,7 @@ From your workstation:
 nexusadm node add speedy 192.168.1.132
 ```
 
-A window asks you to confirm. The command then writes `infra/inventory/noeud-speedy.yml` and plays the Ansible playbook `infra/playbooks/site.yml` on that machine: base system, MicroK8s, firewall, cluster join. Running the same command again changes nothing.
+A window asks you to confirm. The command then writes `nexus/infra/inventory/noeud-speedy.yml` and plays the Ansible playbook `nexus/infra/playbooks/site.yml` on that machine: base system, MicroK8s, firewall, cluster join. Running the same command again changes nothing.
 
 `nexusadm node list` shows the new node `Ready` after a few minutes. `nexusadm doctor` checks every node.
 

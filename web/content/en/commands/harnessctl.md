@@ -115,7 +115,7 @@ Guard for Claude Code that keeps cluster commands on `nexusctl`, `nexushelm` and
 - any text that names the `.kube` folder, the administration kubeconfig (including the path in `NEXUS_ADMIN_KUBECONFIG`), the access configuration folder of nexus (including the folder resolved from `NEXUS_CONFIG_DIR` or `XDG_CONFIG_HOME`), the token socket or port 16443 of the Kubernetes API, in a command or in the path of a file tool;
 - writes to a harness file: `Write`, `Edit`, `MultiEdit` and `NotebookEdit`, and `Bash` commands that write there (redirection, `tee`, `mv`, `cp`, `rm`, `sed -i` and similar). The message points to `harnessctl edit`.
 
-The project root is `CLAUDE_PROJECT_DIR`, or the working folder of the call. Each block adds a line to `infra/.nexusctl/guard.log` of the project when that folder exists.
+The project root is `CLAUDE_PROJECT_DIR`, or the working folder of the call. Each block adds a line to `nexus/infra/.nexusctl/guard.log` of the project when that folder exists.
 
 The guard reads the text of commands. A path built at run time, a script written then started, or another scripting language gets past it. The content of a file written by `Write` or `Edit` is not read.
 
@@ -215,8 +215,8 @@ The registry is under `~/.config`, which the `sandbox` guard keeps out of reach 
 | `$XDG_CONFIG_HOME/harnessctl/exceptions.jsonl` | Exceptions registry. By default under `~/.config`. |
 | `HARNESSCTL_REGISTRE` | Path of the registry, instead of the default one. |
 | `$XDG_CONFIG_HOME/harnessctl/sandbox-audit.log` | Audit log of the `sandbox` guard, in the registry folder. By default under `~/.config`. |
-| `infra/.nexusctl/journal.jsonl` of the clone | Journal of the commands: start, decision and end of each request. |
+| `nexus/infra/.nexusctl/journal.jsonl` of the clone | Journal of the commands: start, decision and end of each request. |
 | `NEXUSCTL_JOURNAL` | Path of the journal, instead of the default one. |
-| `infra/.nexusctl/guard.log` of the project | Blocks of the `nexus` guard, when the folder exists. |
+| `nexus/infra/.nexusctl/guard.log` of the project | Blocks of the `nexus` guard, when the folder exists. |
 | `CLAUDE_PROJECT_DIR` | Project root for the guards, set by Claude Code. |
 | `~/.claude/settings.json`, `.claude/settings.json` | Settings where `hook install` registers the guards. |

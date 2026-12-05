@@ -41,6 +41,6 @@ Les actions qui demandent les droits d'administration du cluster ouvrent une fen
 | Dossier | Contenu |
 |---|---|
 | `compose.yaml` | La configuration poste unique. |
-| `infra/` | Playbook et rôles Ansible de la configuration homelab : système de base, MicroK8s, Kueue, pare-feu, DNS, autorité de certification, WireGuard, machine de sauvegarde. |
+| `nexus/infra/` | Playbook et rôles Ansible de la configuration homelab : système de base, MicroK8s, Kueue, pare-feu, DNS, autorité de certification, WireGuard, machine de sauvegarde. |
 | `deploy/helm/nexus-factory` | Chart Helm des configurations sur cluster. |
 | `api/` | Contrat OpenAPI du tableau de bord. |

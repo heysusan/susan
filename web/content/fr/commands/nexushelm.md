@@ -73,7 +73,7 @@ La sortie de `helm` est masquée comme celle de `nexusctl` : chaque valeur d'un 
 
 ## Journal
 
-`nexushelm` écrit dans le même journal que `nexusctl` (`infra/.nexusctl/journal.jsonl`, ou `NEXUSCTL_JOURNAL`), avec l'outil `nexushelm`. Les événements et leurs champs sont décrits sur la page [`nexusctl`](../nexusctl/#journal).
+`nexushelm` écrit dans le même journal que `nexusctl` (`nexus/infra/.nexusctl/journal.jsonl`, ou `NEXUSCTL_JOURNAL`), avec l'outil `nexushelm`. Les événements et leurs champs sont décrits sur la page [`nexusctl`](../nexusctl/#journal).
 
 Dans les arguments enregistrés, `nexushelm` remplace par `***` :
 
@@ -134,7 +134,7 @@ Pour un objet dont le cluster ne connaît pas encore le type (une CRD pas encore
 
 ## Dans le bac à sable
 
-Dans le bac à sable que lance `infra/bin/nexus-sandbox`, `nexushelm` envoie la commande au courtier hors du bac à sable, comme `nexusctl`. Voir [Dans le bac à sable](../nexusctl/#dans-le-bac-à-sable).
+Dans le bac à sable que lance `nexus/infra/bin/nexus-sandbox`, `nexushelm` envoie la commande au courtier hors du bac à sable, comme `nexusctl`. Voir [Dans le bac à sable](../nexusctl/#dans-le-bac-à-sable).
 
 ## Codes de sortie
 

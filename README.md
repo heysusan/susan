@@ -1,5 +1,7 @@
 # Susan
 
+**Warning:** Susan is under active development. Its code, commands and file layout change often, without any compatibility guarantee.
+
 Susan is an open source AI software factory: development agents work on your code in workflows. It starts each run of an [AWF](https://github.com/awf-project/cli) workflow in its own container, follows every run in one dashboard, and brings the questions the agents ask to a person of your team. The dashboard also keeps a Backlog, at `/backlog`, where you capture ideas and start the drafting of their change, and a board, at `/board`, where you accept, apply and archive each change. Its « Coûts » page, at `/costs`, shows the cost of the runs of a month in tokens and in euros, by project, by model and by change.
 
 ## Setups
@@ -7,7 +9,7 @@ Susan is an open source AI software factory: development agents work on your cod
 | Setup | For | Runs on | Status | Guide |
 |---|---|---|---|---|
 | Workstation | A developer alone | Docker Compose (`compose.yaml`) | Available | `docs/lancer-un-run-en-local.md` |
-| Homelab | A team sharing a few machines | MicroK8s, installed with Ansible (`infra/`) and the chart `deploy/helm/nexus-factory` | Coming soon | `infra/bootstrap/README.md`, `docs/installer-et-mettre-a-jour.md` |
+| Homelab | A team sharing a few machines | MicroK8s, installed with Ansible (`nexus/infra/` of `heysusan/susan-dev`) and the chart `deploy/helm/nexus-factory` | Coming soon | `nexus/infra/bootstrap/README.md` and `docs/installer-et-mettre-a-jour.md` of `heysusan/susan-dev` |
 
 The two setups run the same dashboard, operator and workflows. Only the engine that starts runs changes: Docker containers on a workstation, Kubernetes Jobs on the homelab cluster. Susan does not target larger clusters: beyond a homelab, a managed platform from a cloud provider fits better.
 
@@ -23,7 +25,7 @@ The two setups run the same dashboard, operator and workflows. Only the engine t
 
 ## Change board
 
-The board, at `/board`, reads the progress of a change on the forge repository that the operator declares for its project. On nexus, you declare it with `nexusadm project create <project> --repository <owner>/<repo>` when you prepare the project; the operator records the repository once. On Solo, you set `NEXUS_PROJECTS=<project>=<owner>/<repo>` in `compose.yaml`, then run `docker compose up -d`. A project without a repository, or with a repository on GitHub or GitLab, reads « progression inconnue », and its card stays in « Idée ».
+The board, at `/board`, reads the progress of a change on the forge repository that the operator declares for its project. On nexus, you declare it when you prepare the project, with the homelab tooling in `nexus/` of `heysusan/susan-dev`; the operator records the repository once. On Solo, you set `NEXUS_PROJECTS=<project>=<owner>/<repo>` in `compose.yaml`, then run `docker compose up -d`. A project without a repository, or with a repository on GitHub or GitLab, reads « progression inconnue », and its card stays in « Idée ».
 
 Before « Accepter », you run the EGM review of the drafted change with `/flow:review <change>` from Claude Code. This follows the order of the `/flow:*` commands of pack `openspec-tdd` 0.11.0, where `/flow:review` and `/flow:resolve` come before `/flow:accept`. The `flow-review` workflow of that pack puts its Blockers to a person, and the board does not show them yet, so the board offers « Faire relire » disabled until change `dashboard-review`.
 
@@ -43,19 +45,23 @@ On nexus, « Prêt » validates the change in the repository of its card on the 
 
 | Folder | Content |
 |---|---|
-| `cmd/` | Commands and services: `susan`, `proxyctl`, `nexusadm`, `nexusctl`, `nexushelm`, `harnessctl`, `nexus-dashboard`, `nexus-operator`, `nexus-agent`, `nexus-collector`, `nexus-plugin`, `nexus-exec` |
+| `cmd/` | Commands and services of the product: `susan`, `nexus-dashboard`, `nexus-operator`, `nexus-agent`, `nexus-collector`, `nexus-plugin`, `nexus-exec` |
 | `internal/` | Go code of the services |
 | `dashboard/` | Web interface of the dashboard (TypeScript), bundled by `scripts/build-web.sh` |
 | `api/` | OpenAPI and AsyncAPI contracts |
+| `docs/` | Documentation of the product: usage, contracts, protocols, architecture |
 | `packs/factory` | AWF workflows that apply OpenSpec changes with a test-first cycle |
 | `deploy/` | Dockerfiles, Helm chart, cluster objects |
-| `infra/` | Ansible playbook and roles of the homelab setup |
 | `web/` | Project website (Hugo), in English and French |
+
+The tooling of the nexus homelab cluster and `proxyctl` live in `nexus/` and `proxyctl/` of `heysusan/susan-dev`.
 
 ## Build and test
 
+Run these commands from `susan/`, the root of the product.
+
 ```
-make test                          # go vet and go test on the whole module
+go vet ./... && go test ./...      # go vet and go test on the whole module
 npm --prefix dashboard install
 npm --prefix dashboard run test    # tests of the web interface
 hugo --source web                  # website, written to web/public/
@@ -63,4 +69,8 @@ hugo --source web                  # website, written to web/public/
 
 ## License
 
-Susan is released under the [Apache License 2.0](LICENSE). AWF is a separate project, published under its own license.
+Susan is released under the Apache License 2.0, in the file `LICENSE` at the root of `heysusan/susan-dev`. AWF is a separate project, published under its own license.
+
+## Contributing
+
+`heysusan/susan` is a read-only mirror: the `split` job of `heysusan/susan-dev` cuts it from the `susan/` folder of that repository. Open your issues and pull requests on `heysusan/susan-dev`.

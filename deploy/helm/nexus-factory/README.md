@@ -112,7 +112,7 @@ The registry stores its images by path: the push address and the address used by
 
 ## On the nexus cluster
 
-On the nexus cluster (MicroK8s, nodes `robbie`, `speedy`, `herbie`), the workstation does not call `helm` or `kubectl`: `nexushelm` and `nexusctl` wrap them, log every call, mask the values of Secrets and use accesses that you approve in a confirmation window (`nexusadm grant`). Read every `helm` command of this page as `nexushelm --nexusconfig <access> …` and every `kubectl` command as `nexusctl [--nexusconfig <access>] …`. The skill `infra/skills/nexusctl/SKILL.md` describes the accesses.
+On the nexus cluster (MicroK8s, nodes `robbie`, `speedy`, `herbie`), the workstation does not call `helm` or `kubectl`: `nexushelm` and `nexusctl` wrap them, log every call, mask the values of Secrets and use accesses that you approve in a confirmation window (`nexusadm grant`). Read every `helm` command of this page as `nexushelm --nexusconfig <access> …` and every `kubectl` command as `nexusctl [--nexusconfig <access>] …`. The skill `nexus/infra/skills/nexusctl/SKILL.md` describes the accesses.
 
 - **Values**: add `-f deploy/helm/nexus-factory/values-nexus.yaml`. It sets the domain `nexus.kube.home` (`forgejo.`, `dashboard.` and `grafana.` under it), Traefik as the Ingress class, the images at `localhost:32000`, and `forge.ssh.loadBalancerIP`, the MetalLB address of Forgejo SSH (`forge_ssh_address` of the inventory).
 - **Cluster-scoped objects and the CRDs**: request an access with `nexusadm grant request cluster-objects --allow-sensitive --duration 30m` and these rules: `*:clusterroles.rbac.authorization.k8s.io:create,escalate`, `*:clusterroles.rbac.authorization.k8s.io/nexus-operator,clusterroles.rbac.authorization.k8s.io/kueue-metrics-reader:bind`, `*:clusterrolebindings.rbac.authorization.k8s.io:create,get,patch`, `*:clusterissuers.cert-manager.io,resourceflavors.kueue.x-k8s.io,clusterqueues.kueue.x-k8s.io,customresourcedefinitions.apiextensions.k8s.io:create,get,patch`, `*:namespaces:create,get,patch` and `cert-manager:certificates.cert-manager.io:create,get,patch`. Then `nexusctl --nexusconfig <access> create -f deploy/cluster-objects.yaml` and `nexusctl --nexusconfig <access> apply --server-side -f deploy/helm/nexus-factory/crds/`, which creates `workflowruns.nexus.dashboard` and `projects.nexus.dashboard`. `create` fits a new cluster; `apply` of the file also needs `get` on `clusterroles`. `escalate` without a name is close to cluster-admin: revoke the access right after.
@@ -284,10 +284,10 @@ On nexus, the Forgejo data (the SQLite database and the Git repositories under `
 
 ### What Longhorn stores and where
 
-The Ansible role `infra/roles/longhorn` installs Longhorn `1.13.0` (`longhorn_version` in `infra/inventory/group_vars/storage_nodes/main.yml`) in `longhorn-system`, from `herbie`:
+The Ansible role `nexus/infra/roles/longhorn` installs Longhorn `1.13.0` (`longhorn_version` in `nexus/infra/inventory/group_vars/storage_nodes/main.yml`) in `longhorn-system`, from `herbie`:
 
 ```
-cd infra && ansible-playbook playbooks/site.yml --limit storage_nodes --tags longhorn
+cd nexus/infra && ansible-playbook playbooks/site.yml --limit storage_nodes --tags longhorn
 ```
 
 - The group `storage_nodes` holds `robbie`, `speedy` and `herbie`. Each one carries the label `node.longhorn.io/create-default-disk=true`, and holds the Longhorn disk under `/var/lib/longhorn`, on its root disk. `lenny` and the Wi-Fi nodes hold no disk and run no Longhorn pod, so no pod on them can mount a Longhorn volume.

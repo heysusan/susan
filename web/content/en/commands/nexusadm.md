@@ -367,14 +367,14 @@ Code 4 means that no decision was taken: run the command again from a desktop se
 
 | File | Content |
 |---|---|
-| `infra/.nexusctl/journal.jsonl` in the repository | The journal, shared with `nexusctl` and `nexushelm`. One JSON line per event: `debut` (tool, time, operating system user, account, folder, arguments), `decision`, `secret` (references resolved, never their values) and `fin` (exit code, duration). Created with mode 0600 in a folder with mode 0700. If the start entry cannot be written, the command does not run and exits with code 1. |
+| `nexus/infra/.nexusctl/journal.jsonl` in the repository | The journal, shared with `nexusctl` and `nexushelm`. One JSON line per event: `debut` (tool, time, operating system user, account, folder, arguments), `decision`, `secret` (references resolved, never their values) and `fin` (exit code, duration). Created with mode 0600 in a folder with mode 0700. If the start entry cannot be written, the command does not run and exits with code 1. |
 | `<name>.json` in the access folder | The access file: server address, cluster certificate, access name, holder, expiry, and the Secret references and namespaces that `nexusctl` and `nexushelm` use. It holds no token. |
 | Desktop keyring | The token of each access (`service nexus grant <access>`) and the secrets of `nexusadm secret` (`service nexus secret <name>`). |
 | `inventory/noeud-<name>.yml` in the Ansible folder | Written by `node add`, deleted by `node remove`. |
 
 | Variable | Default | Role |
 |---|---|---|
-| `NEXUSCTL_JOURNAL` | `infra/.nexusctl/journal.jsonl` | Path of the journal. |
+| `NEXUSCTL_JOURNAL` | `nexus/infra/.nexusctl/journal.jsonl` | Path of the journal. |
 | `NEXUS_CONFIG_DIR` | `$XDG_CONFIG_HOME/nexus`, else `~/.config/nexus` | Access folder. |
 | `NEXUS_ADMIN_KUBECONFIG` | `config.yaml` in the nexus configuration folder (`NEXUS_CONFIG_DIR`, else `$XDG_CONFIG_HOME/nexus`, else `~/.config/nexus`) | Administration kubeconfig, produced by the playbook (tag `kubeconfig`). Needed by every subcommand that reads or changes the cluster, except `node list` and `node add`. |
 | `NEXUS_ANSIBLE_DIR` | `~/.config/nexus/ansible` | Ansible folder: `inventory/`, `playbooks/site.yml`. Required by `node add`, `node remove`, `node reboot`, `cluster upgrade`, `audit` and `doctor`; `node list` reads it to compare with the cluster. |
