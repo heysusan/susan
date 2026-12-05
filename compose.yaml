@@ -102,7 +102,7 @@ services:
       FORGEJO_WEBHOOK_SECRET: ${FORGEJO_WEBHOOK_SECRET:-local}
       SSL_CERT_FILE: ${NEXUS_FORGE_CA_FILE:+/etc/nexus/forge-ca.crt}
     volumes:
-      # Le dépôt lu par le tableau de bord : celui de ce poste, en lecture seule.
+      # The dashboard reads the folder susan/ of this workstation, read-only, not the whole repository.
       - .:/repo:ro
       - keys:/keys:ro
       - dashboard-data:/data
