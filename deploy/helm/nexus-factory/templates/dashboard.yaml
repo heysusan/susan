@@ -141,7 +141,7 @@ spec:
             {{- end }}
             {{- end }}
             # Dossiers de <nom>.yaml d'où se lit le workflow d'un run de l'opérateur, le premier qui a le fichier l'emportant.
-            - { name: NEXUS_DASHBOARD_WORKFLOW_DIRS, value: "/repo/project/.awf/workflows,/repo/project/packs/factory/workflows,/usr/share/nexus-dashboard/packs" }
+            - { name: NEXUS_DASHBOARD_WORKFLOW_DIRS, value: "/repo/project/.awf/workflows,/repo/project/susan/packs/factory/workflows,/usr/share/nexus-dashboard/packs" }
             - { name: NEXUS_OPERATOR_URL, value: "https://nexus-operator-api.{{ $ns }}.svc:8443" }
             - { name: NEXUS_OPERATOR_API_TOKEN_FILE, value: /run/nexus/operator/token }
             - { name: NEXUS_OPERATOR_TOKEN_KEY_FILE, value: /run/nexus/operator/key }
