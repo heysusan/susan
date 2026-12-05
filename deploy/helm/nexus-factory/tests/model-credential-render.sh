@@ -4,7 +4,7 @@
 #
 #   deploy/helm/nexus-factory/tests/model-credential-render.sh
 #
-# Run it from the root of the repository. It renders the chart with `nexushelm template`, without a cluster, and stops at
+# Run it from susan/, the root of the product. It renders the chart with `nexushelm template`, without a cluster, and stops at
 # the first failed assertion, which it names. Without a cluster, `lookup` finds nothing: the Secret renders empty, as on a
 # first install. The first run downloads the subcharts of Chart.yaml into charts/ (see sso-render.sh).
 set -euo pipefail
@@ -13,7 +13,7 @@ CHART=deploy/helm/nexus-factory
 
 fail() { echo "FAILED: $1" >&2; exit 1; }
 
-[ -f "$CHART/Chart.yaml" ] || fail "$CHART/Chart.yaml not found: run this script from the root of the repository"
+[ -f "$CHART/Chart.yaml" ] || fail "$CHART/Chart.yaml not found: run this script from susan/, the root of the product"
 [ $# -eq 0 ] || { echo "Usage: $0" >&2; exit 2; }
 
 tmp=$(mktemp -d)
@@ -49,7 +49,7 @@ if ! compgen -G "$CHART/charts/*.tgz" >/dev/null; then
   nexushelm dependency build "$CHART" || fail "nexushelm dependency build $CHART exited non-zero"
 fi
 render default
-render nexus -f "$CHART/values-nexus.yaml"
+render nexus -f ../nexus/deploy/values-nexus.yaml
 render no-cluster-objects --set rbac.createClusterObjects=false
 
 secret='find("Secret", "nexus-model-credential")'

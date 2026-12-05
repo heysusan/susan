@@ -223,7 +223,6 @@ func (e datedException) lapsed(now time.Time) bool {
 // provisoires : ces scripts ne sont pas lancés depuis un poste contre le cluster.
 var outOfScope = map[string]string{
 	"deploy/helm/nexus-factory/files/": "lancé dans un pod du cluster par le Job d'amorçage du chart, sous le compte de service de ce Job",
-	"spike/":                           "mesures archivées d'un spike terminé, sur un cluster jetable",
 }
 
 func scriptOutOfScope(file string) bool {

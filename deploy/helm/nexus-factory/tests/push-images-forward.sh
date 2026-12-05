@@ -3,7 +3,7 @@
 #
 #   deploy/helm/nexus-factory/tests/push-images-forward.sh
 #
-# Run it from the root of the repository. Stubs of nexusctl, nexusadm and docker go first in PATH. The nexusctl stub runs
+# Run it from susan/, the root of the product. Stubs of nexusctl, nexusadm and docker go first in PATH. The nexusctl stub runs
 # a fake registry as its child, as nexusctl runs kubectl: the script must stop it on exit. It checks that:
 #   - a run leaves no process on the port of the forward;
 #   - a forward that drops during a push is restarted, and the push goes through on the next attempt;
@@ -15,7 +15,7 @@ SCRIPT=deploy/helm/nexus-factory/push-images.sh
 export NEXUS_PUSH_PORT=${NEXUS_PUSH_PORT:-5099}
 
 fail() { echo "FAILED: $1" >&2; exit 1; }
-[ -x "$SCRIPT" ] || fail "$SCRIPT not found: run this script from the root of the repository"
+[ -x "$SCRIPT" ] || fail "$SCRIPT not found: run this script from susan/, the root of the product"
 
 stubs=$(mktemp -d)
 held=

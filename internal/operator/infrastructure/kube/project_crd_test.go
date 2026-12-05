@@ -12,7 +12,7 @@ import (
 
 const (
 	projectCRDPath      = "../../../../deploy/helm/nexus-factory/crds/projects.nexus.dashboard.yaml"
-	repositoryFormsPath = "../../../../cmd/nexusctl/testdata/repository-forms.json"
+	repositoryFormsPath = "../../../../../nexus/cmd/nexusctl/testdata/repository-forms.json"
 )
 
 func loadProjectCRD(t *testing.T) apiextensionsv1.CustomResourceDefinition {

@@ -2,7 +2,7 @@ package domain
 
 import "regexp"
 
-// repositoryForm is the rule shared with nexusadm (cmd/nexusctl/testdata/repository-forms.json holds the cases). A
+// repositoryForm is the rule shared with nexusadm (nexus/cmd/nexusctl/testdata/repository-forms.json holds the cases). A
 // segment cannot start with a dot, which refuses "..", "." and hidden names.
 var repositoryForm = regexp.MustCompile(`^((github\.com|gitlab\.com):)?([A-Za-z0-9_-][A-Za-z0-9._-]*/[A-Za-z0-9_-][A-Za-z0-9._-]*)$`)
 

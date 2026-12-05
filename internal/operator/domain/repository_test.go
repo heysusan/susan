@@ -73,7 +73,7 @@ func TestRepositoryRefusedForms(t *testing.T) {
 
 // The rule of the operator and the copy of nexusadm read the same cases.
 func TestRepositoryFormsMatchNexusadm(t *testing.T) {
-	data, err := os.ReadFile("../../../cmd/nexusctl/testdata/repository-forms.json")
+	data, err := os.ReadFile("../../../../nexus/cmd/nexusctl/testdata/repository-forms.json")
 	if err != nil {
 		t.Fatal(err)
 	}

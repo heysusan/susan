@@ -3,7 +3,7 @@
 #
 #   deploy/helm/nexus-factory/tests/sso-render.sh [disabled|oauth2-proxy|forgejo|bootstrap]
 #
-# Run it from the root of the repository. With no argument it runs every section. It renders the chart with
+# Run it from susan/, the root of the product. With no argument it runs every section. It renders the chart with
 # `nexushelm template`, without a cluster, and stops at the first failed assertion, which it names.
 # The first run downloads the subcharts of Chart.yaml into charts/: Helm needs every dependency there, even one whose
 # condition is false, so that run needs access to prometheus-community.github.io and grafana.github.io.
@@ -15,7 +15,7 @@ SECTIONS=(disabled oauth2-proxy forgejo bootstrap)
 fail() { echo "FAILED: $1" >&2; exit 1; }
 usage() { echo "Usage: $0 [${SECTIONS[*]}]" >&2; exit 2; }
 
-[ -f "$CHART/Chart.yaml" ] || fail "$CHART/Chart.yaml not found: run this script from the root of the repository"
+[ -f "$CHART/Chart.yaml" ] || fail "$CHART/Chart.yaml not found: run this script from susan/, the root of the product"
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -63,7 +63,7 @@ renders() {
     nexushelm dependency build "$CHART" || fail "nexushelm dependency build $CHART exited non-zero"
   fi
   render default
-  render nexus -f "$CHART/values-nexus.yaml"
+  render nexus -f ../nexus/deploy/values-nexus.yaml
   renders_done=1
 }
 
@@ -74,7 +74,7 @@ section_disabled() {
   check "no Middleware" default 'not any(d.get("kind") == "Middleware" for d in docs)'
   check "dashboard Ingress has no router.middlewares annotation" default \
     'find("Ingress", "nexus-dashboard") and not any("traefik.ingress.kubernetes.io/router.middlewares" in (d["metadata"].get("annotations") or {}) for d in find("Ingress", "nexus-dashboard"))'
-  render nexus-no-sso -f "$CHART/values-nexus.yaml" --set sso.enabled=false
+  render nexus-no-sso -f ../nexus/deploy/values-nexus.yaml --set sso.enabled=false
   local r
   for r in default nexus-no-sso; do
     check "dashboard does not set NEXUS_DASHBOARD_SSO" "$r" \
@@ -116,7 +116,7 @@ section_oauth2_proxy() {
   check "Ingress oauth2-proxy routes /oauth2/ of the dashboard host to oauth2-proxy, without annotation" nexus \
     'find("Ingress", "oauth2-proxy") and all("annotations" not in d["metadata"] and any(r.get("host") == "dashboard.nexus.kube.home" and any(p["path"] == "/oauth2/" and p["backend"]["service"]["name"] == "oauth2-proxy" for p in r["http"]["paths"]) for r in d["spec"]["rules"]) for d in find("Ingress", "oauth2-proxy"))'
   local what="render fails under a non-Traefik ingress class"
-  if nexushelm template nexus "$CHART" -n nexus-system --set requirements.check=false -f "$CHART/values-nexus.yaml" \
+  if nexushelm template nexus "$CHART" -n nexus-system --set requirements.check=false -f ../nexus/deploy/values-nexus.yaml \
     --set ingress.className=nginx >/dev/null 2>"$tmp/nginx.err"; then
     fail "$what (nginx render exited zero)"
   fi
@@ -127,7 +127,7 @@ section_oauth2_proxy() {
 
 section_forgejo() {
   renders
-  render nexus-no-sso -f "$CHART/values-nexus.yaml" --set sso.enabled=false
+  render nexus-no-sso -f ../nexus/deploy/values-nexus.yaml --set sso.enabled=false
   local var=FORGEJO__security__GLOBAL_TWO_FACTOR_REQUIREMENT
   check "Forgejo requires no second factor" default 'env("forgejo", "'"$var"'") == ["none"]'
   local r

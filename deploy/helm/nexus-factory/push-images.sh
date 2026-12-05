@@ -24,7 +24,7 @@ PORT=${NEXUS_PUSH_PORT:-5000}
 REGISTRY=localhost:$PORT
 
 dirty=
-if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+if [ -n "$(git status --porcelain --untracked-files=no -- .)" ]; then
   [ "${ALLOW_DIRTY:-}" = 1 ] || fail "Des fichiers suivis par git sont modifiés : l'image ne correspondrait à aucun commit. Commitez-les, ou lancez le script depuis un worktree propre. ALLOW_DIRTY=1 pousse quand même, sous une étiquette -dirty."
   dirty=-dirty
 fi

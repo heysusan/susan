@@ -21,10 +21,12 @@ import (
 
 const chart = "../../../../deploy/helm/nexus-factory"
 
+const valuesNexus = "../../../../../nexus/deploy/values-nexus.yaml"
+
 // clusterObjects are the objects of kind in the rendering of the chart with the values of the nexus cluster.
 func clusterObjects(t *testing.T, kind string) []unstructured.Unstructured {
 	t.Helper()
-	objects, err := deploychart.Render(chart, filepath.Join(chart, "values.yaml"), filepath.Join(chart, "values-nexus.yaml"))
+	objects, err := deploychart.Render(chart, filepath.Join(chart, "values.yaml"), valuesNexus)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +84,7 @@ func TestThePolicyIsAClusterObjectOfTheChart(t *testing.T) {
 	if err := os.WriteFile(off, []byte("rbac: { createClusterObjects: false }\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	objects, err := deploychart.Render(chart, filepath.Join(chart, "values.yaml"), filepath.Join(chart, "values-nexus.yaml"), off)
+	objects, err := deploychart.Render(chart, filepath.Join(chart, "values.yaml"), valuesNexus, off)
 	if err != nil {
 		t.Fatal(err)
 	}

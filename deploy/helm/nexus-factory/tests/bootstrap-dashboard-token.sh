@@ -3,7 +3,7 @@
 #
 #   deploy/helm/nexus-factory/tests/bootstrap-dashboard-token.sh
 #
-# Run it from the root of the repository. A stub of kubectl goes first in PATH: it keeps the Secrets as files, answers the
+# Run it from susan/, the root of the product. A stub of kubectl goes first in PATH: it keeps the Secrets as files, answers the
 # token checks of Forgejo with the code a scenario sets per token, and logs the tokens it mints and the objects it patches
 # or restarts. It checks that the Job mints a new dashboard token:
 #   - when forgejo-forge has no annotation nexus.dashboard/token-scopes (a token minted before the annotation);
@@ -18,7 +18,7 @@ SCRIPT=deploy/helm/nexus-factory/files/bootstrap.sh
 SCOPES=read:repository,read:issue,read:organization
 
 fail() { echo "FAILED: $1" >&2; exit 1; }
-[ -f "$SCRIPT" ] || fail "$SCRIPT not found: run this script from the root of the repository"
+[ -f "$SCRIPT" ] || fail "$SCRIPT not found: run this script from susan/, the root of the product"
 
 stubs=$(mktemp -d)
 trap 'rm -rf "$stubs"' EXIT

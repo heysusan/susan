@@ -1,6 +1,8 @@
 package deploychart_test
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -19,6 +21,8 @@ import (
 
 const chart = "../../deploy/helm/nexus-factory"
 
+const valuesNexus = "../../../nexus/deploy/values-nexus.yaml"
+
 func render(t *testing.T, values ...string) []unstructured.Unstructured {
 	t.Helper()
 	objects, err := deploychart.Render(chart, values...)
@@ -29,7 +33,7 @@ func render(t *testing.T, values ...string) []unstructured.Unstructured {
 }
 
 func TestTheChartRendersWithTheValuesOfTheNexusCluster(t *testing.T) {
-	objects := render(t, filepath.Join(chart, "values.yaml"), filepath.Join(chart, "values-nexus.yaml"))
+	objects := render(t, filepath.Join(chart, "values.yaml"), valuesNexus)
 	kinds := map[string]int{}
 	for _, o := range objects {
 		kinds[o.GetKind()]++
@@ -49,7 +53,7 @@ func key(o unstructured.Unstructured) string { return o.GetKind() + "/" + o.GetN
 func TestTheChartRendersEveryObjectOfTheOldManifests(t *testing.T) {
 	// The namespace of the release is created by helm upgrade --install --create-namespace, not by a template.
 	rendered := map[string]bool{"Namespace/" + deploychart.Namespace: true}
-	for _, values := range [][]string{nil, {filepath.Join(chart, "values-nexus.yaml")}} {
+	for _, values := range [][]string{nil, {valuesNexus}} {
 		for _, o := range render(t, values...) {
 			rendered[key(o)] = true
 		}
@@ -91,7 +95,7 @@ func TestTheChartRendersEveryObjectOfTheOldManifests(t *testing.T) {
 // Scenario « Chart rendered » (spec project-registry): the dashboard reads the projects from the operator, so the chart
 // sets no list of repositories; NEXUS_DASHBOARD_REPOSITORY, the clone of the dashboard, stays.
 func TestTheDashboardHasNoRepositoryList(t *testing.T) {
-	d := find(render(t, filepath.Join(chart, "values.yaml"), filepath.Join(chart, "values-nexus.yaml")), "Deployment", "nexus-dashboard")
+	d := find(render(t, filepath.Join(chart, "values.yaml"), valuesNexus), "Deployment", "nexus-dashboard")
 	if d == nil {
 		t.Fatal("no Deployment nexus-dashboard in the rendering")
 	}
@@ -120,7 +124,7 @@ func TestTheDashboardHasNoRepositoryList(t *testing.T) {
 
 // The clone init container reruns in a pod whose emptyDir survives: it empties /repo/project before cloning into it.
 func TestTheDashboardCloneEmptiesTheRepositoryFirst(t *testing.T) {
-	d := find(render(t, filepath.Join(chart, "values.yaml"), filepath.Join(chart, "values-nexus.yaml")), "Deployment", "nexus-dashboard")
+	d := find(render(t, filepath.Join(chart, "values.yaml"), valuesNexus), "Deployment", "nexus-dashboard")
 	if d == nil {
 		t.Fatal("no Deployment nexus-dashboard in the rendering")
 	}
@@ -143,7 +147,7 @@ func TestTheDashboardCloneEmptiesTheRepositoryFirst(t *testing.T) {
 // The dashboard validates the change of an item in its repository on the forge: no working copy to fetch, and the clone,
 // left for the workflows, is read only.
 func TestTheDashboardValidatesChangesOnTheForge(t *testing.T) {
-	d := find(render(t, filepath.Join(chart, "values.yaml"), filepath.Join(chart, "values-nexus.yaml")), "Deployment", "nexus-dashboard")
+	d := find(render(t, filepath.Join(chart, "values.yaml"), valuesNexus), "Deployment", "nexus-dashboard")
 	if d == nil {
 		t.Fatal("no Deployment nexus-dashboard in the rendering")
 	}
@@ -182,7 +186,7 @@ func TestTheDashboardValidatesChangesOnTheForge(t *testing.T) {
 // Values files of the forge-volume scenarios (design, Test Strategy).
 var (
 	defaults   = filepath.Join(chart, "values.yaml")
-	nexus      = filepath.Join(chart, "values-nexus.yaml")
+	nexus      = valuesNexus
 	replicated = filepath.Join("testdata", "forge-volume-replicated.yaml")
 	hostpath   = filepath.Join("testdata", "forge-volume-hostpath.yaml")
 	classX     = filepath.Join("testdata", "storage-class-x.yaml")
@@ -349,9 +353,9 @@ func TestHostpathVolumeWithoutSchedulingConstraint(t *testing.T) {
 
 // Git over SSH on a MetalLB address (change metallb-git-ssh-ip, capability git-ssh-access).
 
-const inventory = "../../infra/inventory/group_vars/all/main.yml"
+const inventory = "../../../nexus/infra/inventory/group_vars/all/main.yml"
 
-var nexusValues = []string{filepath.Join(chart, "values.yaml"), filepath.Join(chart, "values-nexus.yaml")}
+var nexusValues = []string{filepath.Join(chart, "values.yaml"), valuesNexus}
 
 // sshAddresses reads forge_ssh_address from the inventory and forge.ssh.loadBalancerIP from a values file.
 func sshAddresses(t *testing.T, inventoryPath, valuesPath string) (inventory, chart string) {
@@ -429,7 +433,7 @@ func forgejoEnv(t *testing.T, objects []unstructured.Unstructured) map[string]an
 }
 
 func TestTheSSHServiceOfTheNexusValuesIsALoadBalancerOnItsAddress(t *testing.T) {
-	_, address := sshAddresses(t, inventory, filepath.Join(chart, "values-nexus.yaml"))
+	_, address := sshAddresses(t, inventory, valuesNexus)
 	service := mustFind(t, render(t, nexusValues...), "Service", "forgejo-ssh")
 	const scenario = "Address set in the nexus values"
 	if got, _, _ := unstructured.NestedString(service.Object, "spec", "type"); got != "LoadBalancer" {
@@ -485,7 +489,7 @@ func TestForgejoShowsCloneURLsOnTheGitHostAndPort22(t *testing.T) {
 }
 
 func TestTheNexusSSHAddressMatchesTheInventory(t *testing.T) {
-	if drift := sshAddressDrift(sshAddresses(t, inventory, filepath.Join(chart, "values-nexus.yaml"))); drift != "" {
+	if drift := sshAddressDrift(sshAddresses(t, inventory, valuesNexus)); drift != "" {
 		t.Errorf("Values out of step: %s", drift)
 	}
 }
@@ -499,7 +503,7 @@ func TestTheDriftCheckNamesBothAddressesWhenTheyDiffer(t *testing.T) {
 }
 
 func TestTheDriftCheckFailsOnAnEmptyChartValue(t *testing.T) {
-	address, _ := sshAddresses(t, inventory, filepath.Join(chart, "values-nexus.yaml"))
+	address, _ := sshAddresses(t, inventory, valuesNexus)
 	drift := sshAddressDrift(address, "")
 	if drift == "" || !strings.Contains(drift, "forge.ssh.loadBalancerIP") {
 		t.Errorf("Empty chart value: sshAddressDrift(%q, \"\") = %q, want a message naming forge.ssh.loadBalancerIP", address, drift)
@@ -649,5 +653,79 @@ func TestForgejoSyncsGitObjectsAndRefsToDisk(t *testing.T) {
 		if got := env["FORGEJO__git_0X2E_config__core_0X2E_fsyncMethod"]; got != "batch" {
 			t.Errorf("%s: core.fsyncMethod = %v, want batch", scenario, got)
 		}
+	}
+}
+
+// nexusctlFixture holds the chart as rendered for nexus, in the projection that the precheck of nexusctl reads. nexusctl
+// lives in another Go module and cannot import this package: it reads this file instead. UPDATE_NEXUSCTL_FIXTURE=1
+// rewrites it.
+const nexusctlFixture = "../../../nexus/cmd/nexusctl/testdata/chart-nexus-objets.json"
+
+// nexusctlObject is the projection of a rendered object that the precheck of nexusctl reads. The chart draws random
+// values (randAlphaNum, lookup without a cluster), so the fixture keeps none of the other fields.
+type nexusctlObject struct {
+	APIVersion string `json:"apiVersion"`
+	Kind       string `json:"kind"`
+	Metadata   struct {
+		Name      string `json:"name"`
+		Namespace string `json:"namespace"`
+	} `json:"metadata"`
+	Rules   []nexusctlRule `json:"rules"`
+	RoleRef struct {
+		Kind string `json:"kind"`
+		Name string `json:"name"`
+	} `json:"roleRef"`
+}
+
+type nexusctlRule struct {
+	APIGroups     []string `json:"apiGroups"`
+	Resources     []string `json:"resources"`
+	ResourceNames []string `json:"resourceNames"`
+	Verbs         []string `json:"verbs"`
+}
+
+func encodeNexusctlFixture(t *testing.T, rendered []unstructured.Unstructured) []byte {
+	t.Helper()
+	var out bytes.Buffer
+	for _, o := range rendered {
+		raw, err := json.Marshal(o.Object)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var v nexusctlObject
+		if err := json.Unmarshal(raw, &v); err != nil {
+			t.Fatal(err)
+		}
+		b, err := json.MarshalIndent(v, "", "    ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		out.Write(b)
+		out.WriteString("\n")
+	}
+	return out.Bytes()
+}
+
+func TestTheNexusctlFixtureMatchesTheChartRenderedForNexus(t *testing.T) {
+	got := encodeNexusctlFixture(t, render(t, filepath.Join(chart, "values.yaml"), valuesNexus))
+	if os.Getenv("UPDATE_NEXUSCTL_FIXTURE") == "1" {
+		if err := os.WriteFile(nexusctlFixture, got, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile(nexusctlFixture)
+	if err != nil {
+		t.Fatalf("%v: run UPDATE_NEXUSCTL_FIXTURE=1 go test ./internal/deploychart to write it", err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Errorf("%s differs from the chart rendered for nexus: run UPDATE_NEXUSCTL_FIXTURE=1 go test ./internal/deploychart, then commit it", nexusctlFixture)
+	}
+}
+
+func TestTheNexusctlFixtureEncodingIsDeterministic(t *testing.T) {
+	first := encodeNexusctlFixture(t, render(t, filepath.Join(chart, "values.yaml"), valuesNexus))
+	second := encodeNexusctlFixture(t, render(t, filepath.Join(chart, "values.yaml"), valuesNexus))
+	if !bytes.Equal(first, second) {
+		t.Error("two renders of the chart give two different fixtures: the projection keeps a random value")
 	}
 }

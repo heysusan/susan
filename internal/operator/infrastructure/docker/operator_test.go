@@ -41,7 +41,7 @@ func susanStack(t *testing.T, file string) *domain.Stack {
 // The stack of the project susan, as its repository holds it, starts a run with its repository and its image, without a
 // warning: the engine runs its idle service.
 func TestTheStackOfSusanStartsARunWithItsRepositoryAndItsImage(t *testing.T) {
-	file, err := os.ReadFile(filepath.Join("..", "..", "..", "..", ".awf", "stack.compose.yaml"))
+	file, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "..", ".awf", "stack.compose.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}

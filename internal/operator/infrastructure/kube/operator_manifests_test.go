@@ -291,7 +291,7 @@ func TestTheOperatorChecksTheImagesInTheRegistryTheNodesPullFrom(t *testing.T) {
 	if _, ok := def["NEXUS_OPERATOR_REGISTRY"]; ok {
 		t.Errorf("default values set the registry: %v", def["NEXUS_OPERATOR_REGISTRY"])
 	}
-	objects, err := deploychart.Render(chartDir, filepath.Join(chartDir, "values.yaml"), filepath.Join(chartDir, "values-nexus.yaml"))
+	objects, err := deploychart.Render(chartDir, filepath.Join(chartDir, "values.yaml"), valuesNexus)
 	if err != nil {
 		t.Fatal(err)
 	}
