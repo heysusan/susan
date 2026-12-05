@@ -1,4 +1,4 @@
-# Image d'agent du scénario de bout en bout : awf 0.11.0 (image awf-spike, voir spikes/workflow-operator/build-image.sh),
+# Image d'agent du scénario de bout en bout : awf 0.11.0 (image awf-spike, voir spikes/workflow-operator/build-image.sh de heysusan/susan-dev),
 # nexus-collector et un workflow qui tient le pod quelques secondes. Le binaire nexus-collector est compilé avant (e2e/run.sh).
 ARG AWF_BASE=awf-spike:0.11.0
 FROM ${AWF_BASE}

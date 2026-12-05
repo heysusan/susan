@@ -1,4 +1,4 @@
-/* Brand kit (marketing/marque.md): system fonts, one accent, flat, 6px radius.
+/* Brand kit (marketing/marque.md of heysusan/susan-dev): system fonts, one accent, flat, 6px radius.
    Sizes follow the Tailwind type scale, spacing the 2/4/8/12/16/24/32/48/64/80/96 scale (landing-page-design B1, B2). */
 :root {
   --ink: #111827; --muted: #6B7280; --line: #E5E7EB; --bg: #FFFFFF; --surface: #F9FAFB;

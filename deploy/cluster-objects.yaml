@@ -1,5 +1,5 @@
 # Cluster-scoped objects of the nexus-factory chart, rendered by `nexushelm template awf deploy/helm/nexus-factory -n nexus-system
-# -f deploy/helm/nexus-factory/values-nexus.yaml`: operator RBAC, Kueue metrics binding, nexus-ca authority of cert-manager,
+# -f ../nexus/deploy/values-nexus.yaml`: operator RBAC, Kueue metrics binding, nexus-ca authority of cert-manager,
 # Kueue ResourceFlavor and ClusterQueue. An administrator account creates them: the installation access of the agent, limited to
 # nexus-system and nexus-forge, can neither create them nor touch the cert-manager namespace. They also hold the admission
 # policy of nexus-exec.

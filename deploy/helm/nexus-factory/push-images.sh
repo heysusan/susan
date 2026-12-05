@@ -13,7 +13,7 @@
 # Variables : NEXUS_IMAGE_OWNER (par défaut nexus), NEXUS_REGISTRY_NAMESPACE (par défaut container-registry),
 # NEXUS_PUSH_PORT (port local du port-forward, par défaut 5000), NEXUS_ACCESS (un accès déjà accordé, à employer tel quel),
 # NEXUS_PUSH_TRIES (essais de push par image, par défaut 3 : le port-forward redémarre entre deux essais).
-# Après le push, déployez cette version, puis publiez la release : « Mettre à jour » de docs/installer-et-mettre-a-jour.md.
+# Après le push, déployez cette version, puis publiez la release : « Mettre à jour » de docs/installer-et-mettre-a-jour.md de heysusan/susan-dev.
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 . deploy/lib/nexus.sh
@@ -122,4 +122,4 @@ for name in "${IMAGES[@]}"; do
   echo "  $name:$tag"
 done
 
-echo "Déploiement de $tag, puis publication de la release : section « Mettre à jour » de docs/installer-et-mettre-a-jour.md."
+echo "Déploiement de $tag, puis publication de la release : section « Mettre à jour » de docs/installer-et-mettre-a-jour.md de heysusan/susan-dev."
