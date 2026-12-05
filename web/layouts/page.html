@@ -1,0 +1,8 @@
+{{ define "main" }}
+<article class="wrap prose">
+  <h1>{{ .Title }}</h1>
+  {{ with .Params.status }}<p><span class="tag">{{ . }}</span></p>{{ end }}
+  {{ .Content }}
+  {{ if and .Params.cta site.Params.contactURL }}<p><a class="button" href="{{ site.Params.contactURL }}">{{ i18n "contact" }}</a></p>{{ end }}
+</article>
+{{ end }}

@@ -1,0 +1,108 @@
+name: tdd-slice
+version: "1.2.0"
+description: >-
+  Une tranche TDD en trois phases, RED puis GREEN puis REVIEW. Le passage d'une phase à la suivante
+  dépend des outils (rapport de test, commandes de test et de revue de l'hexagone), jamais d'une déclaration de l'agent.
+  Après un échec de REVIEW, l'agent corrige au plus trois fois à partir de la sortie brute de l'outil.
+  Le statut de chaque phase est écrit dans .awf/status/tdd-slice.json, car le code de sortie d'awf ne reprend pas celui du workflow.
+
+inputs:
+  - name: change
+    type: string
+    required: true
+  - name: slice
+    type: string
+    required: true
+  - name: hexagon
+    type: string
+    required: true
+  - name: tests
+    type: string
+    default: ""
+    description: >-
+      Fichiers de test de la tranche, séparés par des espaces. Sans valeur, la garde RED prend les fichiers de test
+      nouveaux ou modifiés que git voit pour l'hexagone.
+  - name: agent
+    type: string
+    default: claude
+
+states:
+  initial: red
+
+  # RED : l'agent écrit le test, la garde exige qu'il échoue.
+  red:
+    type: agent
+    provider: "{{.inputs.agent}}"
+    prompt_file: "{{.awf.prompts_dir}}/tdd-red.md"
+    options:
+      allowed_tools: "Read,Grep,Glob,Edit,Write,Bash"
+    timeout: 1200
+    on_success: check_red
+    on_failure: {message: "RED : l'agent n'a pas terminé.", status: 3}
+
+  check_red:
+    type: step
+    command: bash {{.awf.scripts_dir}}/tdd-gate.sh red {{.inputs.hexagon}} {{.inputs.tests}}
+    on_success: green
+    on_failure: {message: "RED : {{.states.check_red.Output}}", status: 10}
+
+  # GREEN : l'agent écrit le code minimal, la garde exige que les tests passent.
+  green:
+    type: agent
+    provider: "{{.inputs.agent}}"
+    prompt_file: "{{.awf.prompts_dir}}/tdd-green.md"
+    options:
+      allowed_tools: "Read,Grep,Glob,Edit,Write,Bash"
+    timeout: 1200
+    on_success: check_green
+    on_failure: {message: "GREEN : l'agent n'a pas terminé.", status: 3}
+
+  check_green:
+    type: step
+    command: bash {{.awf.scripts_dir}}/tdd-gate.sh green {{.inputs.hexagon}}
+    on_success: review_loop
+    on_failure: {message: "GREEN : {{.states.check_green.Output}}", status: 20}
+
+  # REVIEW : les outils décident. À chaque échec, l'agent corrige à partir de la sortie brute de l'outil
+  # (.awf/status/review-last.txt), au plus trois fois ; la revue qui suit la dernière correction juge seule.
+  review_loop:
+    type: while
+    while: 'true'
+    break_when: 'states.review.ExitCode == 0'
+    max_iterations: 3
+    body:
+      - review
+      - fix
+    on_complete: final_review
+
+  review:
+    type: step
+    command: bash {{.awf.scripts_dir}}/tdd-gate.sh review {{.inputs.hexagon}}
+    timeout: 1800
+    continue_on_error: true
+    transitions:
+      - when: 'states.review.ExitCode == 0'
+        goto: done
+      - goto: fix
+    on_success: review_loop
+
+  fix:
+    type: agent
+    provider: "{{.inputs.agent}}"
+    prompt_file: "{{.awf.prompts_dir}}/tdd-fix.md"
+    options:
+      allowed_tools: "Read,Grep,Glob,Edit,Write,Bash"
+    timeout: 1200
+    on_success: review_loop
+    on_failure: {message: "REVIEW : l'agent de correction n'a pas terminé.", status: 3}
+
+  final_review:
+    type: step
+    command: bash {{.awf.scripts_dir}}/tdd-gate.sh final {{.inputs.hexagon}}
+    timeout: 1800
+    on_success: done
+    on_failure: {message: "REVIEW : toujours en échec après trois corrections. {{.states.final_review.Output}}", status: 30}
+
+  done:
+    type: terminal
+    status: success

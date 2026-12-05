@@ -1,0 +1,5 @@
+extends:
+  - recommended
+rules:
+  info-license: off          # dépôt privé
+  operation-4xx-response: off # GET /source ne peut pas échouer par la faute du client

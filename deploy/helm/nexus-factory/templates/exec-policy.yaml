@@ -1,0 +1,5 @@
+{{- /* Politique d'admission de nexus-exec : le fichier est inclus sans passer par le moteur de modèles, ses expressions CEL
+restent telles quelles. */ -}}
+{{- if .Values.rbac.createClusterObjects }}
+{{ .Files.Get "files/exec-policy.yaml" }}
+{{- end }}

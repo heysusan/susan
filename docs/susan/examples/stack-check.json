@@ -1,0 +1,18 @@
+{
+  "verdict": "refused",
+  "warnings": [
+    {
+      "severity": "error",
+      "service": "worker",
+      "feature": "privileged",
+      "reason": "privileged mode is not granted to the pod; remove it from the stack"
+    },
+    {
+      "severity": "warning",
+      "service": "api",
+      "feature": "ports.published",
+      "reason": "the port is not published outside the pod; reach it by the name of the service, inside the pod",
+      "detail": "8080:80"
+    }
+  ]
+}

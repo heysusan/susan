@@ -1,0 +1,68 @@
+# Site of the Susan suite. Build: hugo --source web (output in web/public/).
+baseURL = "https://heysusan.dev/"
+title = "Susan"
+defaultContentLanguage = "en"
+defaultContentLanguageInSubdir = false
+enableRobotsTXT = true
+disableKinds = ["taxonomy", "term", "rss"]
+
+[params]
+  # Empty values hide the matching link or button.
+  repoURL = ""
+  contactURL = ""
+  license = "Apache-2.0"
+  # false hides the "Try it" section of the home page until the images are published and the install script works.
+  installAvailable = false
+
+[languages.en]
+  contentDir = "content/en"
+  label = "English"
+  locale = "en-US"
+  weight = 1
+  [languages.en.params]
+    description = "AI software factory under the Apache License 2.0: development agents work on your code, on one workstation or on a homelab."
+
+[languages.fr]
+  contentDir = "content/fr"
+  label = "Français"
+  locale = "fr-FR"
+  weight = 2
+  [languages.fr.params]
+    description = "Usine logicielle IA sous licence Apache 2.0 : des agents de développement travaillent sur votre code, sur un poste ou sur un homelab."
+
+[menus]
+  [[languages.en.menus.main]]
+    name = "Setups"
+    pageRef = "/setups"
+    weight = 10
+  [[languages.en.menus.main]]
+    name = "Tools"
+    pageRef = "/tools"
+    weight = 20
+  [[languages.en.menus.main]]
+    name = "Operated for you"
+    pageRef = "/offer"
+    weight = 30
+  [[languages.en.menus.main]]
+    name = "Glossary"
+    pageRef = "/glossary"
+    weight = 40
+  [[languages.fr.menus.main]]
+    name = "Configurations"
+    pageRef = "/setups"
+    weight = 10
+  [[languages.fr.menus.main]]
+    name = "Outils"
+    pageRef = "/tools"
+    weight = 20
+  [[languages.fr.menus.main]]
+    name = "Exploité pour vous"
+    pageRef = "/offer"
+    weight = 30
+  [[languages.fr.menus.main]]
+    name = "Glossaire"
+    pageRef = "/glossary"
+    weight = 40
+
+[markup.goldmark.renderer]
+  unsafe = false

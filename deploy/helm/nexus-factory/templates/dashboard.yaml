@@ -1,0 +1,219 @@
+{{- $ns := .Release.Namespace }}
+{{- $forge := .Values.forge.namespace }}
+{{- $repo := .Values.forge.dashboardRepository | default (printf "%s/%s" .Values.forge.user .Values.forge.repository) }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: nexus-dashboard
+  namespace: {{ $ns }}
+automountServiceAccountToken: false
+---
+# Ce que le tableau de bord présente à Forgejo. L'adresse et le secret du webhook sont générés ici ; le jeton de lecture est posé par le
+# Job d'amorçage, et ce rendu le conserve aux mises à jour.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: forgejo-forge
+  namespace: {{ $ns }}
+  annotations: { helm.sh/resource-policy: keep }
+type: Opaque
+stringData:
+  FORGEJO_URL: "http://forgejo.{{ $forge }}.svc:3000"
+  FORGEJO_TOKEN: {{ include "nexus.keep" (dict "ns" $ns "name" "forgejo-forge" "key" "FORGEJO_TOKEN" "default" "") | quote }}
+  FORGEJO_WEBHOOK_SECRET: {{ include "nexus.keep" (dict "ns" $ns "name" "forgejo-forge" "key" "FORGEJO_WEBHOOK_SECRET" "default" (randAlphaNum 32)) | quote }}
+---
+# En-tête HTTP que git envoie pour cloner le dépôt privé, posé par le Job d'amorçage.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: nexus-dashboard-clone
+  namespace: {{ $ns }}
+  annotations: { helm.sh/resource-policy: keep }
+type: Opaque
+stringData:
+  header: {{ include "nexus.keep" (dict "ns" $ns "name" "nexus-dashboard-clone" "key" "header" "default" "") | quote }}
+---
+# Le jeton que susan présente au tableau de bord. Généré une fois, conservé aux mises à jour.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: nexus-dashboard-client-token
+  namespace: {{ $ns }}
+  annotations: { helm.sh/resource-policy: keep }
+type: Opaque
+stringData:
+  token: {{ include "nexus.keep" (dict "ns" $ns "name" "nexus-dashboard-client-token" "key" "token" "default" (randAlphaNum 48)) | quote }}
+---
+# La base SQLite : un volume, donc un seul réplica.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: nexus-dashboard-data
+  namespace: {{ $ns }}
+  annotations: { helm.sh/resource-policy: keep }
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- with .Values.persistence.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources: { requests: { storage: {{ .Values.dashboard.storage }} } }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nexus-dashboard
+  namespace: {{ $ns }}
+  labels: { app.kubernetes.io/name: nexus-dashboard }
+spec:
+  replicas: 1 # SQLite sur un volume : un seul processus écrit
+  strategy:
+    type: Recreate # le nouveau pod ne démarre pas avant l'arrêt de l'ancien, qui tient le volume
+  selector:
+    matchLabels: { app.kubernetes.io/name: nexus-dashboard }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: nexus-dashboard }
+    spec:
+      serviceAccountName: nexus-dashboard
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: { type: RuntimeDefault }
+      # The clone of the project, where the workflows are read (NEXUS_DASHBOARD_WORKFLOW_DIRS). It is made again at each start
+      # of the pod; the folder is emptied first, since the emptyDir survives a restart of the container.
+      initContainers:
+        - name: clone
+          image: {{ .Values.dashboard.cloneImage }}
+          command: [sh, -c]
+          args:
+            - >-
+              rm -rf /repo/project &&
+              git -c "http.extraHeader=$(cat /run/nexus/clone/header 2>/dev/null)"
+              clone --depth 1 "${FORGEJO_URL}/${NEXUS_DASHBOARD_REPOSITORY}.git" /repo/project
+          env:
+            - { name: NEXUS_DASHBOARD_REPOSITORY, value: {{ $repo | quote }} }
+            - name: FORGEJO_URL
+              valueFrom: { secretKeyRef: { name: forgejo-forge, key: FORGEJO_URL } }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: repo, mountPath: /repo }
+            - { name: clone, mountPath: /run/nexus/clone, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      containers:
+        - name: dashboard
+          image: {{ include "nexus.image" (dict "ctx" . "name" "nexus-dashboard") }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          ports:
+            - { name: http, containerPort: 8090 }
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 20
+          envFrom:
+            - secretRef: { name: forgejo-forge }
+          env:
+            - { name: NEXUS_DASHBOARD_ADDR, value: ":8090" }
+            - { name: NEXUS_DASHBOARD_EDITION, value: "nexus" } # nom et couleur d'accent de l'édition du cluster
+            - { name: NEXUS_DASHBOARD_DB, value: /var/lib/nexus-dashboard/dashboard.sqlite }
+            - { name: NEXUS_DASHBOARD_BASE_URL, value: "https://dashboard.{{ .Values.domain }}" }
+            # Address of the forge in a browser, for the links of the pages; FORGEJO_URL is the address inside the cluster.
+            - { name: NEXUS_DASHBOARD_FORGE_PUBLIC_URL, value: "https://forgejo.{{ .Values.domain }}" }
+            {{- if .Values.sso.enabled }}
+            - { name: NEXUS_DASHBOARD_SSO, value: "true" }
+            {{- end }}
+            # « Prêt » validates the change in the repository of the item on the forge, at the head of main, whatever the
+            # repository: a change accepted after the start of the pod is seen without a restart.
+            - { name: NEXUS_DASHBOARD_CHANGE_SOURCE, value: forge }
+            {{- with .Values.dashboard.costs }}
+            {{- if hasKey . "coreHourEur" }}
+            - { name: NEXUS_DASHBOARD_CORE_HOUR_EUR, value: {{ .coreHourEur | toString | quote }} }
+            {{- end }}
+            {{- if hasKey . "gibHourEur" }}
+            - { name: NEXUS_DASHBOARD_GIB_HOUR_EUR, value: {{ .gibHourEur | toString | quote }} }
+            {{- end }}
+            {{- end }}
+            # Dossiers de <nom>.yaml d'où se lit le workflow d'un run de l'opérateur, le premier qui a le fichier l'emportant.
+            - { name: NEXUS_DASHBOARD_WORKFLOW_DIRS, value: "/repo/project/.awf/workflows,/repo/project/packs/factory/workflows,/usr/share/nexus-dashboard/packs" }
+            - { name: NEXUS_OPERATOR_URL, value: "https://nexus-operator-api.{{ $ns }}.svc:8443" }
+            - { name: NEXUS_OPERATOR_API_TOKEN_FILE, value: /run/nexus/operator/token }
+            - { name: NEXUS_OPERATOR_TOKEN_KEY_FILE, value: /run/nexus/operator/key }
+            - { name: NEXUS_OPERATOR_CA, value: /run/nexus/operator-ca/ca.crt }
+            - { name: NEXUS_DASHBOARD_CLIENT_TOKEN_FILE, value: /run/nexus/client/token }
+            # Current runner image of the release, the same value as the operator's: the readiness of a repository compares
+            # runtime.image of .awf/factory.json with it.
+            - { name: NEXUS_DASHBOARD_RUNNER_IMAGE, value: {{ include "nexus.image" (dict "ctx" . "name" "nexus-runner-flow") | quote }} }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/nexus-dashboard }
+            - { name: repo, mountPath: /repo, readOnly: true }
+            - { name: operator, mountPath: /run/nexus/operator, readOnly: true }
+            - { name: operator-ca, mountPath: /run/nexus/operator-ca, readOnly: true }
+            - { name: client, mountPath: /run/nexus/client, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - { name: data, persistentVolumeClaim: { claimName: nexus-dashboard-data } }
+        - { name: repo, emptyDir: {} }
+        - { name: clone, secret: { secretName: nexus-dashboard-clone, optional: true } }
+        # Le jeton d'accès de l'API de l'opérateur et la clé des jetons de run : les secrets de l'opérateur, sans copie.
+        - name: operator
+          projected:
+            sources:
+              - secret: { name: nexus-operator-api-token, items: [{ key: token, path: token }] }
+              - secret: { name: nexus-operator-token-key, items: [{ key: key, path: key }] }
+        # L'autorité qui signe le certificat de l'API, telle que cert-manager la range dans le secret du certificat.
+        - name: operator-ca
+          secret: { secretName: nexus-operator-api, items: [{ key: ca.crt, path: ca.crt }] }
+        - name: client
+          secret: { secretName: nexus-dashboard-client-token, items: [{ key: token, path: token }] }
+        - { name: tmp, emptyDir: {} }
+---
+# The address the Ingress and the operator call. The pods of the runs do not reach it: their egress opens the operator
+# port only (spec run-network).
+apiVersion: v1
+kind: Service
+metadata:
+  name: nexus-dashboard
+  namespace: {{ $ns }}
+spec:
+  selector: { app.kubernetes.io/name: nexus-dashboard }
+  ports:
+    - { name: http, port: 8090, targetPort: http }
+---
+{{- $ingress := dict "ctx" . "name" "nexus-dashboard" "ns" $ns "host" (printf "dashboard.%s" .Values.domain) "service" "nexus-dashboard" "port" 8090 }}
+{{- if .Values.sso.enabled }}{{ $_ := set $ingress "middlewares" (printf "%s-dashboard-auth@kubernetescrd" $ns) }}{{ end }}
+{{ include "nexus.ingress" $ingress }}
+{{- with .Values.dashboard.networkPolicy }}{{ if .enabled }}
+---
+# Port 8090 of the dashboard pod accepts the ingress controller and the operator only. Any other pod of the cluster that
+# called the Service would skip the forwardAuth of the Ingress, and with NEXUS_DASHBOARD_SSO on the dashboard lets every
+# write through. Ingress only: the egress of the dashboard (clone, operator API, Forgejo) stays open. The kubelet (probes,
+# port-forward) is not subject to a NetworkPolicy.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: nexus-dashboard
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: nexus-dashboard }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: {{ required "dashboard.networkPolicy.ingressNamespace is required when dashboard.networkPolicy.enabled is true: set it to the namespace of the ingress controller" .ingressNamespace | quote }} }
+        - podSelector:
+            matchLabels: { app.kubernetes.io/name: nexus-operator }
+      ports:
+        - { protocol: TCP, port: 8090 }
+{{- end }}{{ end }}

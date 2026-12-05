@@ -1,0 +1,172 @@
+name: apply-change
+version: "1.1.0"
+description: >-
+  Applique un change OpenSpec tâche par tâche, depuis la racine d'un worktree (ou de main). Les tâches ouvertes de
+  tasks.md forment des lots, dans l'ordre : un lot séquentiel est une tâche, appliquée par apply-task (une tranche de
+  code par tdd-slice, une tâche manuelle par free-task, une REVIEW sautée) ; un lot parallèle est un groupe dont le
+  titre se termine par « (parallèle) », appliqué par worktree.sh run-tasks quand max_tasks vaut plus de 1 (un sous-worktree
+  par tâche, fusionné dans celui du change). Une tâche est cochée seulement quand sa porte a réussi. Les tâches de
+  REVIEW sont couvertes par la revue complète finale de chaque hexagone touché, puis cochées. Le workflow s'arrête
+  au premier lot en échec : les cases cochées servent de reprise, une relance repart de la première tâche ouverte.
+  Réglages : max_tasks et max_total, vides par défaut, résolus par worktree.sh settings (option, config, environnement).
+  Rapport : .awf/status/apply-change.json (change, tâches faites, tâche en échec avec sa phase, statut).
+
+inputs:
+  - name: change
+    type: string
+    required: true
+  - name: agent
+    type: string
+    default: claude
+  - name: max_tasks
+    type: string
+    default: ""
+    description: Tâches appliquées en même temps dans un groupe (parallèle). Vide, la valeur vient de worktree.sh settings.
+  - name: max_total
+    type: string
+    default: ""
+    description: Plafond global de tâches en cours sur la machine. Vide, la valeur vient de worktree.sh settings.
+
+states:
+  initial: init
+
+  # Efface le suivi du passage précédent, résout les réglages (une valeur invalide arrête tout ici), relève les
+  # hexagones touchés et rend les lots de tâches ouvertes.
+  init:
+    type: step
+    command: |
+      mkdir -p .awf/status
+      rm -f .awf/status/apply-change.done .awf/status/apply-change.current .awf/status/apply-change.json .awf/status/apply-change.settings .awf/status/run-tasks.json .awf/status/apply-task.json
+      args=""
+      if [ -n "{{.inputs.max_tasks}}" ]; then args="$args --max-tasks {{.inputs.max_tasks}}"; fi
+      if [ -n "{{.inputs.max_total}}" ]; then args="$args --max-total {{.inputs.max_total}}"; fi
+      ${WORKTREE_BIN:-{{.awf.scripts_dir}}/worktree.sh} settings $args > .awf/status/apply-change.settings || exit $?
+      bash {{.awf.scripts_dir}}/openspec-tasks.sh hexagons {{.inputs.change}} > .awf/status/apply-change.hexagons || exit $?
+      bash {{.awf.scripts_dir}}/openspec-tasks.sh batches {{.inputs.change}} --max-tasks "$(jq -r .max_tasks .awf/status/apply-change.settings)"
+    on_success: batches
+    on_failure: {message: "INIT : {{.states.init.Output}}", status: 1}
+
+  batches:
+    type: for_each
+    items: "{{.states.init.Output}}"
+    body:
+      - begin
+      - lot
+      - task_id
+      - run_task
+      - after_task
+      - run_parallel
+      - end_of_batch
+    on_complete: reviews
+    on_failure: report_failed
+
+  # Un lot est « seq:<numéro> » ou « par:<numéro> <numéro>... ».
+  begin:
+    type: step
+    command: |
+      item='{{.loop.Item}}'
+      printf '%s\n' "${item#seq:}" > .awf/status/apply-change.current
+    on_success: batches
+
+  lot:
+    type: step
+    command: |
+      item='{{.loop.Item}}'
+      printf '%s' "${item%%:*}"
+    transitions:
+      - when: 'states.lot.Output == "par"'
+        goto: run_parallel
+      - goto: task_id
+    on_success: batches
+
+  task_id:
+    type: step
+    command: |
+      item='{{.loop.Item}}'
+      printf '%s' "${item#seq:}"
+    on_success: batches
+
+  # apply-task choisit tdd-slice, free-task ou le saut d'une REVIEW, et coche la tâche quand sa porte a réussi.
+  run_task:
+    type: call_workflow
+    timeout: 28800
+    workflow: apply-task
+    inputs:
+      change: "{{.inputs.change}}"
+      task: "{{.states.task_id.Output}}"
+      agent: "{{.inputs.agent}}"
+    on_success: after_task
+
+  after_task:
+    type: step
+    command: |
+      if [ "$(jq -r .status .awf/status/apply-task.json)" = done ]; then
+        printf '%s\n' '{{.states.task_id.Output}}' >> .awf/status/apply-change.done
+      fi
+    transitions:
+      - goto: end_of_batch
+    on_success: batches
+
+  # Un groupe parallèle : un sous-worktree par tâche, fusionné dans celui du change ; le rapport de run-tasks dit
+  # quelles tâches sont fusionnées et laquelle a échoué, même quand la commande sort en erreur.
+  run_parallel:
+    type: step
+    command: |
+      item='{{.loop.Item}}'
+      ids="${item#par:}"
+      settings=.awf/status/apply-change.settings
+      ${WORKTREE_BIN:-{{.awf.scripts_dir}}/worktree.sh} run-tasks {{.inputs.change}} --max-tasks "$(jq -r .max_tasks $settings)" --max-total "$(jq -r .max_total $settings)" $ids
+      rc=$?
+      bash {{.awf.scripts_dir}}/openspec-tasks.sh record-run-tasks {{.inputs.change}}
+      exit $rc
+    timeout: 28800
+    transitions:
+      - goto: end_of_batch
+    on_success: batches
+
+  end_of_batch:
+    type: step
+    command: "true"
+    on_success: batches
+
+  # Revue complète de chaque hexagone touché (la dernière revue réussie dans la boucle de tdd-slice est reprise),
+  # puis les tâches de REVIEW sont cochées.
+  reviews:
+    type: step
+    command: |
+      for hexagon in $(cat .awf/status/apply-change.hexagons); do
+        bash {{.awf.scripts_dir}}/tdd-gate.sh final "$hexagon" || exit $?
+      done
+      bash {{.awf.scripts_dir}}/openspec-tasks.sh close-reviews {{.inputs.change}}
+    timeout: 3600
+    on_success: report_done
+    on_failure: report_failed_review
+
+  report_done:
+    type: step
+    command: bash {{.awf.scripts_dir}}/openspec-tasks.sh report {{.inputs.change}} done
+    on_success: done
+    on_failure: {message: "RAPPORT : {{.states.report_done.Output}}", status: 1}
+
+  # Échec pendant une tâche : la tâche en cours et la phase viennent des fichiers de statut.
+  report_failed:
+    type: step
+    command: bash {{.awf.scripts_dir}}/openspec-tasks.sh report {{.inputs.change}} failed
+    on_success: failed
+    on_failure: failed
+
+  report_failed_review:
+    type: step
+    command: |
+      printf '%s\n' 'revue-finale' > .awf/status/apply-change.current
+      bash {{.awf.scripts_dir}}/openspec-tasks.sh report {{.inputs.change}} failed
+    on_success: failed
+    on_failure: failed
+
+  failed:
+    type: terminal
+    status: failure
+
+  done:
+    type: terminal
+    status: success

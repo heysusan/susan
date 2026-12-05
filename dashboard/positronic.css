@@ -1,0 +1,151 @@
+/* Positronic design tokens. Each color is light-dark(light, dark); the "Jetons" table of
+   openspec/changes/dashboard-positronic/design.md is the reference, and theme.test.ts checks
+   the contrast of every couple it lists. */
+
+/* Base tokens, Solo accent. */
+:root {
+  color-scheme: light dark;
+
+  --pos-page: light-dark(#F4F6FA, #0D121C);
+  --pos-paper: light-dark(#FFFFFF, #151C2A);
+  --pos-surface: light-dark(#EEF1F6, #1B2333);
+  --pos-ink: light-dark(#111827, #E7EBF2);
+  --pos-muted: light-dark(#5B6474, #9AA4B5);
+  --pos-line: light-dark(#E3E7EE, #263044);
+  --pos-line-strong: light-dark(#CBD2DD, #34405A);
+  --pos-shadow-color: light-dark(rgb(17 24 39 / .04), transparent);
+  --pos-shadow: 0 3.5px 5.5px var(--pos-shadow-color), 0 1px 2px var(--pos-shadow-color);
+  --pos-edge: light-dark(transparent, rgb(255 255 255 / .06));
+  --pos-accent: light-dark(#2563EB, #7EA6FF);
+  --pos-accent-strong: light-dark(#1D4ED8, #A3BFFF);
+  --pos-accent-tint: light-dark(#EEF3FE, #1C2840);
+  --pos-on-accent: light-dark(#FFFFFF, #0D121C);
+  --pos-ok: light-dark(#166534, #4ADE80);
+  --pos-ok-tint: light-dark(#ECF8F0, #13261C);
+  --pos-err: light-dark(#B91C1C, #F87171);
+  --pos-err-tint: light-dark(#FDF0F0, #2A1618);
+  --pos-warn: light-dark(#854D0E, #FACC15);
+
+  --pos-s1: 4px;
+  --pos-s2: 8px;
+  --pos-s3: 12px;
+  --pos-s4: 16px;
+  --pos-s6: 24px;
+  --pos-s8: 32px;
+  --pos-fs-sm: 12px;
+  --pos-fs-body: 14px;
+  --pos-fs-lg: 16px;
+  --pos-fs-xl: 20px;
+  --pos-font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --pos-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --pos-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --pos-ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --pos-ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --pos-radius-control: 16px;
+  --pos-radius-card: 20px;
+  --pos-card-padding: 22px;
+  --pos-radius-icon: 12px;
+  --pos-icon-box-nav: 30px;
+  --pos-icon-box-stat: 45px;
+  --pos-sidebar: 240px;
+  --pos-rail: 72px;
+}
+
+/* Nexus accent. */
+:root[data-edition="nexus"] {
+  --pos-accent: light-dark(#6D28D9, #B69CFF);
+  --pos-accent-strong: light-dark(#5B21B6, #CDBBFF);
+  --pos-accent-tint: light-dark(#F3EFFD, #261E3D);
+}
+
+/* A recorded choice overrides prefers-color-scheme. */
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+/* Layout shared by the HTML pages. */
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--pos-page);
+  color: var(--pos-ink);
+  font: 400 var(--pos-fs-body)/1.5 var(--pos-font);
+}
+
+main {
+  display: block;
+  width: 100%;
+  padding: var(--pos-s8);
+}
+
+main:focus {
+  outline: none;
+}
+
+main.pos-home {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+  gap: var(--pos-s8) var(--pos-s6);
+  align-items: start;
+}
+
+.pos-home > nexus-overview {
+  grid-column: 1 / -1;
+}
+
+.skip-link {
+  position: absolute;
+  left: var(--pos-s4);
+  top: var(--pos-s2);
+  z-index: 10;
+  transform: translateY(-160%);
+  padding: var(--pos-s2) var(--pos-s4);
+  border: 1px solid var(--pos-line-strong);
+  border-radius: var(--pos-radius-control);
+  background: var(--pos-paper);
+  color: var(--pos-ink);
+  font-weight: 500;
+  text-decoration: none;
+  transition: transform 160ms var(--pos-ease-out);
+}
+
+.skip-link:focus {
+  transform: none;
+}
+
+.skip-link:focus-visible {
+  outline: 2px solid var(--pos-accent);
+  outline-offset: 2px;
+}
+
+@media (max-width: 1200px) {
+  main.pos-home {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--pos-s6);
+  }
+}
+
+@media (max-width: 900px) {
+  main {
+    padding: var(--pos-s6);
+  }
+}
+
+@media (max-width: 480px) {
+  main {
+    padding: var(--pos-s6) var(--pos-s4);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skip-link {
+    transition: none;
+  }
+}

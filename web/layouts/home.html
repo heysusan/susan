@@ -1,0 +1,197 @@
+{{ define "main" }}
+{{ $p := .Params }}
+{{ $try := relLangURL "setups/workstation/" }}
+
+{{/* 1. Hero: one action, one proof line, the run story. */}}
+<section class="hero wrap">
+  <div class="hero-text">
+    <h1 class="appear">{{ with $p.titleAccent }}{{ replace $.Title . (printf "<span class=\"hl\">%s</span>" .) | safeHTML }}{{ else }}{{ .Title }}{{ end }}</h1>
+    <p class="lead appear">{{ $p.lead }}</p>
+    {{ if site.Params.installAvailable }}<p class="actions appear"><a class="button" href="{{ $try }}">{{ $p.ctaPrimary }}</a>{{ with $p.ctaHomelab }}<a class="alt" href="{{ relLangURL "setups/homelab/" }}">{{ . }}{{ with $p.ctaHomelabTag }} <span class="soon">{{ . }}</span>{{ end }}</a>{{ end }}</p>{{ end }}
+    <p class="proof appear">{{ $p.proof }}</p>
+  </div>
+
+  {{/* Life cycle of a run, replayed by assets/js/main.js (classes a0 to a6, cumulative). */}}
+  {{ with $p.runviz }}
+  <figure class="runviz appear a0 a1 a2 a3 a4 a5 a6">
+    <div class="rv-stage" aria-hidden="true">
+      <div class="rv-card rv-run1">
+        <div class="rv-head"><span class="rv-name">run 1 · ask</span>
+          <span class="rv-pill"><span class="s0">{{ .queued }}</span><span class="s1">{{ .running }}</span><span class="s3">{{ .asked }}</span></span>
+        </div>
+        <ol class="rv-steps">
+          <li class="n1"><code>before</code><span class="rv-bar"></span></li>
+          <li class="n2"><code>check</code><span class="rv-bar"></span></li>
+          <li class="n3"><code>ask</code><span class="rv-bar"></span></li>
+        </ol>
+      </div>
+      <div class="rv-card rv-ask">
+        <div class="rv-head"><span class="rv-name">{{ .inbox }}</span></div>
+        <p class="rv-q">{{ .question }}</p>
+        <p class="rv-a"><span class="rv-btn">{{ .answer }}</span><span class="rv-given">{{ .given }}</span></p>
+      </div>
+      <div class="rv-card rv-run2">
+        <div class="rv-head"><span class="rv-name">run 2 · ask</span>
+          <span class="rv-pill"><span class="s5">{{ .running }}</span><span class="s6">{{ .completed }}</span></span>
+        </div>
+        <ol class="rv-steps"><li class="n5"><code>use</code><span class="rv-bar"></span></li></ol>
+      </div>
+    </div>
+    <figcaption>{{ .caption }}</figcaption>
+  </figure>
+  {{ end }}
+</section>
+
+{{/* 2. Tagline: words light up one by one as the section crosses the viewport. */}}
+<section class="tagline wrap" aria-label="{{ $p.tagline }}">
+  <p aria-hidden="true">{{ range split $p.tagline " " }}<span class="w">{{ . }}</span> {{ end }}</p>
+</section>
+
+{{/* 3. Problem, then what changes. */}}
+{{ with $p.problem }}
+<section class="wrap block reveal" aria-labelledby="problem-title">
+  <h2 id="problem-title">{{ .title }}</h2>
+  <div class="compare">
+    <div class="side before tile"><h3>{{ .before.label }}</h3>
+      <ul>{{ range .before.items }}<li>{{ . | markdownify }}</li>{{ end }}</ul></div>
+    <div class="side after tile"><h3>{{ .after.label }}</h3>
+      <ul>{{ range .after.items }}<li>{{ . | markdownify }}</li>{{ end }}</ul></div>
+  </div>
+</section>
+{{ end }}
+
+{{/* 4. Benefits. */}}
+{{ with $p.benefits }}
+<section class="wrap block reveal" aria-labelledby="benefits-title">
+  <h2 id="benefits-title">{{ .title }}</h2>
+  <div class="grid two">
+    {{ range $i, $b := .items }}
+    <div class="tile">{{ partial "benefit-visual.html" $b.visual }}<h3>{{ $b.title }}</h3><p>{{ $b.text | markdownify }}</p></div>
+    {{ end }}
+  </div>
+</section>
+{{ end }}
+
+{{/* 5. How it works. */}}
+{{ with $p.steps }}
+<section class="wrap block band reveal" aria-labelledby="steps-title">
+  <h2 id="steps-title">{{ .title }}</h2>
+  <ol class="grid three steps">
+    {{ range $i, $s := .items }}
+    <li class="tile"><span class="num" aria-hidden="true">{{ add $i 1 }}</span><h3>{{ $s.title }}</h3><p>{{ $s.text | markdownify }}</p></li>
+    {{ end }}
+  </ol>
+</section>
+{{ end }}
+
+{{/* 5 a. The recommended way of working, openspec-tdd. */}}
+{{ with $p.method }}
+<section class="wrap block reveal" aria-labelledby="method-title">
+  <h2 id="method-title">{{ .title }}</h2>
+  <p class="intro">{{ .intro }}</p>
+  <ol class="grid three phases">
+    {{ range $i, $s := .phases }}
+    <li class="tile"><span class="num" aria-hidden="true">{{ add $i 1 }}</span><h3>{{ $s.title }}</h3><p>{{ $s.text | markdownify }}</p></li>
+    {{ end }}
+  </ol>
+  <p class="method-note">{{ .note }} <a href="https://github.com/gplanchat/awf-workflow-openspec-tdd">{{ .link }}</a></p>
+</section>
+{{ end }}
+
+{{/* 5 bis. Workflow packs shipped in the run image. */}}
+{{ with $p.packs }}
+<section class="wrap block reveal" aria-labelledby="packs-title">
+  <h2 id="packs-title">{{ .title }}</h2>
+  <p class="intro">{{ .intro }}</p>
+  <div class="grid two packs">
+    {{ range .items }}
+    <div class="tile"><h3><code>{{ .name }}</code></h3><p>{{ .text }}</p>{{ with .url }}<p class="src"><a href="{{ . }}">{{ strings.TrimPrefix "https://" . }}</a></p>{{ end }}</div>
+    {{ end }}
+  </div>
+</section>
+{{ end }}
+
+{{/* 6. Try it. */}}
+{{ with and site.Params.installAvailable $p.try }}
+<section id="try" class="wrap block try reveal" aria-labelledby="try-title">
+  <h2 id="try-title">{{ .title }}</h2>
+  <p class="intro">{{ .intro }}</p>
+  {{ $copy := .copy }}{{ $copied := .copied }}
+  {{ $variants := slice }}
+  {{ range .variants }}{{ if or (not .needsRepo) site.Params.repoURL }}{{ $variants = $variants | append . }}{{ end }}{{ end }}
+  {{/* Tabs follow the ARIA tabs pattern; assets/js/main.js hides the inactive panels. Without JS every variant shows. */}}
+  <div class="tabs" role="tablist" aria-label="{{ .tabsLabel }}">
+    {{ range $i, $v := $variants }}
+    <button type="button" role="tab" data-os="{{ $v.id }}" id="tab-{{ $v.id }}" aria-controls="panel-{{ $v.id }}" aria-selected="{{ if eq $i 0 }}true{{ else }}false{{ end }}"{{ if ne $i 0 }} tabindex="-1"{{ end }}>{{ $v.label }}</button>
+    {{ end }}
+  </div>
+  {{ range $i, $v := $variants }}
+  <div class="tabpanel" role="tabpanel" id="panel-{{ $v.id }}" aria-labelledby="tab-{{ $v.id }}" tabindex="0">
+    <p class="variant-note">{{ $v.note }}</p>
+    <div class="term tile">
+      <button class="copy" type="button" data-done="{{ $copied }}">{{ $copy }}</button>
+      <pre><code>{{ range $v.commands }}<span class="cmd">{{ replace (replace . "SITE/" (absURL "")) "REPO" site.Params.repoURL }}</span>{{ end }}{{ range $v.outputs }}<span class="out">{{ . }}</span>{{ end }}</code></pre>
+    </div>
+  </div>
+  {{ end }}
+  <p class="intro">{{ .next | markdownify }}</p>
+</section>
+{{ end }}
+
+{{/* 6 bis. The commands of the suite, with a link to their reference. */}}
+{{ with $p.commands }}
+<section class="wrap block reveal" aria-labelledby="commands-title">
+  <h2 id="commands-title">{{ .title }}</h2>
+  <p class="intro">{{ .text | markdownify }}</p>
+  <p class="actions"><a class="button" href="{{ relLangURL "commands/" }}">{{ .link }}</a></p>
+</section>
+{{ end }}
+
+{{/* 7. One setup per team. */}}
+{{ with $p.setups }}
+<section class="wrap block setups reveal" aria-labelledby="setups-title">
+  <h2 id="setups-title">{{ .title }}</h2>
+  <p class="intro">{{ .intro }}</p>
+  <div class="grid two">
+    {{ range (site.GetPage "/setups").Pages.ByWeight }}
+    <a class="card tile" href="{{ .RelPermalink }}">
+      <span class="nodes" aria-hidden="true">{{ range seq (int .Params.nodes) }}<i></i>{{ end }}{{ if .Params.more }}<i class="more"></i><i class="more"></i>{{ end }}</span>
+      <span class="tag">{{ .Params.status }}</span>
+      <h3>{{ .Title }}</h3>
+      <p class="team">{{ .Params.team }}</p>
+      <p>{{ .Description }}</p>
+    </a>
+    {{ end }}
+  </div>
+</section>
+{{ end }}
+
+{{/* 8. Data flows. */}}
+{{ with $p.data }}
+<section class="wrap block reveal" aria-labelledby="data-title">
+  <h2 id="data-title">{{ .title }}</h2>
+  <dl class="grid three flows">
+    {{ range $i, $r := .rows }}<div class="tile {{ $r.kind }}"><span class="flow" aria-hidden="true"><i class="dot"></i><i class="wire"></i><i class="end"></i></span><dt>{{ $r.what }}</dt><dd>{{ $r.where }}</dd></div>{{ end }}
+  </dl>
+</section>
+{{ end }}
+
+{{/* 9. FAQ, native disclosure. */}}
+{{ with $p.faq }}
+<section class="wrap block reveal" aria-labelledby="faq-title">
+  <h2 id="faq-title">{{ .title }}</h2>
+  <div class="faq">
+    {{ range .items }}<details><summary>{{ .q }}</summary><p>{{ .a | markdownify }}</p></details>{{ end }}
+  </div>
+</section>
+{{ end }}
+
+{{/* 10. Risk reversal and final call, identical to the top. */}}
+{{ with $p.final }}
+<section class="wrap final reveal">
+  <h2 class="tile">{{ .title }}</h2>
+  <p class="tile">{{ .text | markdownify }}</p>
+  {{ if site.Params.installAvailable }}<p class="tile"><a class="button" href="{{ $try }}">{{ $p.ctaPrimary }}</a></p>{{ end }}
+</section>
+{{ end }}
+{{ end }}

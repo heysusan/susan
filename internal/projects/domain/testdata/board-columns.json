@@ -1,0 +1,21 @@
+[
+  {"name": "ready with a running run is in progress", "status": "ready", "progress": null, "runs": 1, "lastRun": {"kind": "listed", "status": "running"}, "column": "in-progress"},
+  {"name": "ready with a pending run is in progress", "status": "ready", "progress": null, "runs": 1, "lastRun": {"kind": "listed", "status": "pending"}, "column": "in-progress"},
+  {"name": "ready with a finished run stays ready", "status": "ready", "progress": null, "runs": 1, "lastRun": {"kind": "listed", "status": "completed"}, "column": "ready"},
+  {"name": "ready without run stays ready", "status": "ready", "progress": null, "runs": 0, "lastRun": {"kind": "none"}, "column": "ready"},
+  {"name": "ready with a run not listed stays ready", "status": "ready", "progress": null, "runs": 1, "lastRun": {"kind": "not-found"}, "column": "ready"},
+  {"name": "in progress keeps its status", "status": "in-progress", "progress": null, "runs": 1, "lastRun": {"kind": "listed", "status": "failed"}, "column": "in-progress"},
+  {"name": "awaiting an answer keeps its status", "status": "awaiting-answer", "progress": null, "runs": 1, "lastRun": {"kind": "listed", "status": "running"}, "column": "awaiting-answer"},
+  {"name": "in review keeps its status", "status": "in-review", "progress": null, "runs": 0, "lastRun": {"kind": "none"}, "column": "in-review"},
+  {"name": "done keeps its status", "status": "done", "progress": null, "runs": 0, "lastRun": {"kind": "none"}, "column": "done"},
+  {"name": "backlog without progress nor run is an idea", "status": "backlog", "progress": null, "runs": 0, "lastRun": {"kind": "none"}, "column": "idea"},
+  {"name": "backlog with an active run is in design", "status": "backlog", "progress": null, "runs": 1, "lastRun": {"kind": "listed", "status": "running"}, "column": "design"},
+  {"name": "backlog without progress and a finished run is an idea", "status": "backlog", "progress": null, "runs": 1, "lastRun": {"kind": "listed", "status": "completed"}, "column": "idea"},
+  {"name": "backlog with nothing on the forge is an idea", "status": "backlog", "progress": {"known": true, "draftingBranch": false, "accepted": "none", "archived": "none", "tasks": null}, "runs": 0, "lastRun": {"kind": "none"}, "column": "idea"},
+  {"name": "backlog with a drafting branch is in design", "status": "backlog", "progress": {"known": true, "draftingBranch": true, "accepted": "none", "archived": "none", "tasks": null}, "runs": 0, "lastRun": {"kind": "none"}, "column": "design"},
+  {"name": "backlog accepted on a branch is in design", "status": "backlog", "progress": {"known": true, "draftingBranch": false, "accepted": "branch", "archived": "none", "tasks": null}, "runs": 0, "lastRun": {"kind": "none"}, "column": "design"},
+  {"name": "backlog archived is in design", "status": "backlog", "progress": {"known": true, "draftingBranch": false, "accepted": "none", "archived": "main", "tasks": null}, "runs": 0, "lastRun": {"kind": "none"}, "column": "design"},
+  {"name": "backlog with tasks is in design", "status": "backlog", "progress": {"known": true, "draftingBranch": false, "accepted": "none", "archived": "none", "tasks": {"done": 0, "total": 3}}, "runs": 0, "lastRun": {"kind": "none"}, "column": "design"},
+  {"name": "backlog with an unknown progress and runs is in design", "status": "backlog", "progress": {"known": false, "reason": "forge-unavailable"}, "runs": 2, "lastRun": {"kind": "listed", "status": "failed"}, "column": "design"},
+  {"name": "backlog with an unknown progress and no run is an idea", "status": "backlog", "progress": {"known": false, "reason": "untracked-project"}, "runs": 0, "lastRun": {"kind": "none"}, "column": "idea"}
+]

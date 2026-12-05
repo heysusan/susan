@@ -1,0 +1,165 @@
+asyncapi: 3.0.0
+info:
+  title: Nexus Dashboard events
+  version: 0.1.0
+  description: >-
+    State changes of the runs, published on Mercure. Each update is a Server-Sent Events
+    event whose data field is the JSON of the message; its id serves to resume with
+    Last-Event-ID.
+servers:
+  mercure:
+    host: localhost:2019
+    pathname: /.well-known/mercure
+    protocol: https
+    description: >-
+      Mercure hub built into Caddy. The client subscribes with the query parameter match (exact topic,
+      for example /runs) or match_urlpattern (pattern, for example /runs/:id).
+channels:
+  runs:
+    address: /runs
+    description: Global topic, all runs.
+    messages:
+      runStarted: { $ref: '#/components/messages/runStarted' }
+      stepChanged: { $ref: '#/components/messages/stepChanged' }
+      runFinished: { $ref: '#/components/messages/runFinished' }
+  run:
+    address: /runs/{id}
+    description: Topic of a run.
+    parameters:
+      id:
+        description: Identifier of the run.
+    messages:
+      runStarted: { $ref: '#/components/messages/runStarted' }
+      stepChanged: { $ref: '#/components/messages/stepChanged' }
+      runFinished: { $ref: '#/components/messages/runFinished' }
+  requests:
+    address: /requests
+    description: Global topic of the requests asked by the runs.
+    messages:
+      requestOpened: { $ref: '#/components/messages/requestOpened' }
+      requestAnswered: { $ref: '#/components/messages/requestAnswered' }
+      requestOverdue: { $ref: '#/components/messages/requestOverdue' }
+  items:
+    address: /items
+    description: Global topic of the items.
+    messages:
+      itemStatusChanged: { $ref: '#/components/messages/itemStatusChanged' }
+operations:
+  receiveRequests:
+    action: receive
+    channel: { $ref: '#/channels/requests' }
+    summary: Follow the requests, to keep the "Waiting for you" view up to date.
+  receiveItems:
+    action: receive
+    channel: { $ref: '#/channels/items' }
+    summary: Follow the status changes of the items.
+  receiveRuns:
+    action: receive
+    channel: { $ref: '#/channels/runs' }
+    summary: Follow all runs.
+  receiveRun:
+    action: receive
+    channel: { $ref: '#/channels/run' }
+    summary: Follow one run.
+components:
+  messages:
+    runStarted:
+      name: RunStarted
+      summary: A run is known to the dashboard.
+      payload: { $ref: '#/components/schemas/RunStarted' }
+    stepChanged:
+      name: StepChanged
+      summary: A step changed status.
+      payload: { $ref: '#/components/schemas/StepChanged' }
+    runFinished:
+      name: RunFinished
+      summary: A run reached a terminal status.
+      payload: { $ref: '#/components/schemas/RunFinished' }
+    requestOpened:
+      name: RequestOpened
+      summary: A run asks a question and stops on waiting.
+      payload: { $ref: '#/components/schemas/RequestOpened' }
+    requestAnswered:
+      name: RequestAnswered
+      summary: A request receives its answer; the run resumes.
+      payload: { $ref: '#/components/schemas/RequestAnswered' }
+    requestOverdue:
+      name: RequestOverdue
+      summary: The deadline of a request has passed and the request is still waiting for your answer.
+      payload: { $ref: '#/components/schemas/RequestOverdue' }
+    itemStatusChanged:
+      name: ItemStatusChanged
+      summary: The computed status of an item changed, or its blocked flag.
+      payload: { $ref: '#/components/schemas/ItemStatusChanged' }
+  schemas:
+    RequestOpened:
+      type: object
+      required: [type, requestId, itemId, runId, kind, question, deadline, at]
+      properties:
+        type: { const: request.opened }
+        requestId: { type: string }
+        itemId: { type: string }
+        runId: { type: string }
+        kind: { type: string, enum: [decision, validation, failure-triage] }
+        question: { type: string }
+        deadline: { type: string, format: date-time }
+        at: { type: string, format: date-time }
+    RequestAnswered:
+      type: object
+      required: [type, requestId, itemId, runId, at]
+      properties:
+        type: { const: request.answered }
+        requestId: { type: string }
+        itemId: { type: string }
+        runId: { type: string }
+        at: { type: string, format: date-time }
+    RequestOverdue:
+      type: object
+      required: [type, requestId, itemId, runId, kind, at]
+      properties:
+        type: { const: request.overdue }
+        requestId: { type: string }
+        itemId: { type: string }
+        runId: { type: string }
+        kind: { type: string, enum: [decision, validation, failure-triage] }
+        at: { type: string, format: date-time }
+    ItemStatusChanged:
+      type: object
+      required: [type, itemId, status, blocked, at]
+      properties:
+        type: { const: item.status_changed }
+        itemId: { type: string }
+        status: { type: string, enum: [backlog, ready, in-progress, awaiting-answer, in-review, done] }
+        blocked: { type: boolean }
+        at: { type: string, format: date-time }
+    RunStarted:
+      type: object
+      required: [type, runId, workflow, at]
+      properties:
+        type: { const: run.started }
+        runId: { type: string }
+        workflow: { type: string }
+        project:
+          type: string
+          description: Project of the run, when a source knows it.
+        workflowReadable:
+          type: boolean
+          description: True when a registered awf serve server can give the workflow of the run; absent means false.
+        at: { type: string, format: date-time }
+    StepChanged:
+      type: object
+      required: [type, runId, step, status, at]
+      properties:
+        type: { const: step.changed }
+        runId: { type: string }
+        step: { type: string }
+        status: { type: string, enum: [pending, running, completed, failed, unknown] }
+        at: { type: string, format: date-time }
+    RunFinished:
+      type: object
+      required: [type, runId, status, at]
+      properties:
+        type: { const: run.finished }
+        runId: { type: string }
+        status: { type: string, enum: [completed, failed, cancelled, lost, unknown] }
+        at: { type: string, format: date-time }

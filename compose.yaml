@@ -1,0 +1,120 @@
+# Local development of the factory on Docker Compose: the dashboard, the operator on its docker engine, and the
+# nexus-runner image of the runs, built here. Each run runs in a container that the operator starts through the Docker
+# socket of the computer, without nexus-collector or durable log. The streams and the APIs go in clear on two networks
+# that do not leave the computer: nexus-runs between the runs and the operator, nexus-local between the operator and the
+# dashboard. How to use it: docs/lancer-un-run-en-local.md.
+#
+#   docker compose up --build
+#
+# Once the stack is up, `susan solo login --project nexus-local` reads the client token in the dashboard container and
+# records the address of the dashboard for the susan command; with NEXUS_DASHBOARD_PORT, add
+# --endpoint http://127.0.0.1:<port>.
+#
+# The forge is optional and is not started here. Without FORGEJO_URL, the dashboard follows no pull request; with it, the
+# dashboard reads an existing Forgejo or Gitea forge, whose token and webhook secret come from the environment
+# (FORGEJO_URL, FORGEJO_TOKEN, FORGEJO_WEBHOOK_SECRET). NEXUS_FORGE_CA_FILE, optional, names the certificate of the
+# authority of this forge on the computer.
+#
+# The runs of a project that declares a stack (runtime of .awf/factory.json) clone its repository from the forge and push
+# their branch there. They read the credentials of the project in NEXUS_CREDENTIALS_DIR/<project>/{anthropic-api-key,
+# forge-user,forge-token}; without NEXUS_CREDENTIALS_DIR, a run request with a stack is rejected.
+
+name: nexus-local
+
+services:
+  # L'image des runs. Le service ne fait que la construire : l'opérateur la lance pour chaque run.
+  runner:
+    image: nexus-runner:local
+    build: { context: ., dockerfile: deploy/runner/Dockerfile }
+    entrypoint: ["true"]
+    restart: "no"
+
+  # Prépare les volumes au premier lancement : la clé qui signe les jetons des runs et le jeton de l'API de l'opérateur,
+  # qu'aucun fichier du dépôt ne contient, et le dossier de données du tableau de bord, à son utilisateur.
+  keys:
+    image: nexus-runner:local
+    depends_on: { runner: { condition: service_completed_successfully } }
+    user: "0:0"
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        set -e
+        for name in token-key api-token client-token; do
+          [ -s /keys/$$name ] || head -c 48 /dev/urandom | base64 -w0 > /keys/$$name
+        done
+        chmod 0444 /keys/token-key /keys/api-token /keys/client-token
+        chown 65532:65532 /dashboard-data
+    volumes: [keys:/keys, dashboard-data:/dashboard-data]
+    restart: "no"
+
+  operator:
+    restart: unless-stopped
+    image: nexus-operator:local
+    build: { context: ., dockerfile: deploy/operator/Dockerfile }
+    depends_on: { keys: { condition: service_completed_successfully } }
+    # ponytail: root dans le conteneur pour lire la socket Docker du poste, dont le groupe change d'un poste à l'autre.
+    # Ce moteur est fait pour le développement local ; un group_add avec le groupe docker du poste s'il doit en sortir.
+    user: "0:0"
+    environment:
+      NEXUS_OPERATOR_ENGINE: docker
+      NEXUS_OPERATOR_DATABASE: /data/operator.db
+      NEXUS_OPERATOR_RUNNER_IMAGE: nexus-runner:local
+      NEXUS_OPERATOR_DOCKER_NETWORK: nexus-runs
+      # Runtime of the run containers: runsc runs them under gVisor (see docs/lancer-un-run-en-local.md).
+      NEXUS_OPERATOR_DOCKER_RUNTIME: ${NEXUS_DOCKER_RUNTIME:-}
+      NEXUS_OPERATOR_ENDPOINT: operator:7443
+      # Relay of nexus-exec: the agents of the runs reach it at operator:7444, on nexus-runs; the port is not published.
+      NEXUS_OPERATOR_EXEC_ADDR: ":7444"
+      # Projects served, separated by commas: <project>[=<repository>], for example park=gplanchat/park.
+      NEXUS_OPERATOR_PROJECTS: ${NEXUS_PROJECTS:-local}
+      NEXUS_OPERATOR_DASHBOARD_URL: http://dashboard:8090
+      NEXUS_OPERATOR_TOKEN_KEY_FILE: /keys/token-key
+      NEXUS_OPERATOR_API_TOKEN_FILE: /keys/api-token
+      # Dossier des identifiants des projets, et autorité de la forge : vides quand les variables du poste ne sont pas posées.
+      NEXUS_OPERATOR_CREDENTIALS_DIR: ${NEXUS_CREDENTIALS_DIR:+/credentials}
+      NEXUS_OPERATOR_FORGE_CA_FILE: ${NEXUS_FORGE_CA_FILE:+/etc/nexus/forge-ca.crt}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - keys:/keys:ro
+      - operator-data:/data
+      # Sans la variable, /dev/null tient la place du montage : l'opérateur ne le lit pas.
+      - ${NEXUS_CREDENTIALS_DIR:-/dev/null}:/credentials:ro
+      - ${NEXUS_FORGE_CA_FILE:-/dev/null}:/etc/nexus/forge-ca.crt:ro
+    networks: [default, runs]
+
+  dashboard:
+    restart: unless-stopped
+    image: nexus-dashboard:local
+    build: { context: ., dockerfile: deploy/dashboard/Dockerfile }
+    depends_on: { operator: { condition: service_started }, keys: { condition: service_completed_successfully } }
+    ports: ["127.0.0.1:${NEXUS_DASHBOARD_PORT:-8090}:8090"]
+    environment:
+      NEXUS_DASHBOARD_DB: /data/dashboard.db
+      NEXUS_DASHBOARD_BASE_URL: http://localhost:${NEXUS_DASHBOARD_PORT:-8090}
+      NEXUS_DASHBOARD_WORKFLOW_DIRS: /repo/packs/factory/workflows
+      NEXUS_OPERATOR_URL: http://operator:8443
+      NEXUS_OPERATOR_PLAINTEXT: "true"
+      NEXUS_OPERATOR_API_TOKEN_FILE: /keys/api-token
+      NEXUS_OPERATOR_TOKEN_KEY_FILE: /keys/token-key
+      NEXUS_DASHBOARD_CLIENT_TOKEN_FILE: /keys/client-token
+      FORGEJO_URL: ${FORGEJO_URL:-}
+      FORGEJO_TOKEN: ${FORGEJO_TOKEN:-}
+      FORGEJO_WEBHOOK_SECRET: ${FORGEJO_WEBHOOK_SECRET:-local}
+      SSL_CERT_FILE: ${NEXUS_FORGE_CA_FILE:+/etc/nexus/forge-ca.crt}
+    volumes:
+      # Le dépôt lu par le tableau de bord : celui de ce poste, en lecture seule.
+      - .:/repo:ro
+      - keys:/keys:ro
+      - dashboard-data:/data
+      - ${NEXUS_FORGE_CA_FILE:-/dev/null}:/etc/nexus/forge-ca.crt:ro
+
+networks:
+  default:
+    name: nexus-local
+  runs:
+    name: nexus-runs
+
+volumes:
+  keys:
+  operator-data:
+  dashboard-data:

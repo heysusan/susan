@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="fr" data-edition="solo" data-mercure-hub="/.well-known/mercure" data-local-writes="false">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- servie à /runs/<id> : la base ramène les scripts et les liens relatifs au dossier du tableau de bord -->
+  <base href="../">
+  <title>Run · Hey Susan</title>
+  <script src="prefs.js"></script>
+  <link rel="stylesheet" href="positronic.css">
+</head>
+<body>
+  <a class="skip-link" href="#contenu">Aller au contenu</a>
+  <nexus-shell current="dashboard">
+    <main id="contenu" tabindex="-1">
+      <nexus-run-page></nexus-run-page>
+    </main>
+  </nexus-shell>
+  <script type="module">
+    // L'identifiant du run est le dernier segment de l'adresse : /runs/<id>.
+    const id = decodeURIComponent(location.pathname.replace(/\/+$/, '').split('/').pop() ?? '');
+    document.title = `Run ${id} · Hey Susan`;
+    document.querySelector('nexus-run-page').setAttribute('run-id', id);
+    // Le fil d'Ariane du shell montre l'identifiant court du run.
+    document.querySelector('nexus-shell').setAttribute('crumb', id.slice(0, 7));
+  </script>
+  <script type="module" src="./nexus-dashboard.js"></script>
+</body>
+</html>

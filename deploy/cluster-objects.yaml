@@ -1,0 +1,277 @@
+# Cluster-scoped objects of the nexus-factory chart, rendered by `nexushelm template awf deploy/helm/nexus-factory -n nexus-system
+# -f deploy/helm/nexus-factory/values-nexus.yaml`: operator RBAC, Kueue metrics binding, nexus-ca authority of cert-manager,
+# Kueue ResourceFlavor and ClusterQueue. An administrator account creates them: the installation access of the agent, limited to
+# nexus-system and nexus-forge, can neither create them nor touch the cert-manager namespace. They also hold the admission
+# policy of nexus-exec.
+#
+#   kubectl apply -f deploy/cluster-objects.yaml
+#   kubectl apply --server-side -f deploy/helm/nexus-factory/crds/
+#
+# Then install the chart with --set rbac.createClusterObjects=false --skip-crds.
+# Review it against the chart before each apply: this file does not follow the changes of the templates.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: nexus-operator
+rules:
+  - apiGroups: [nexus.dashboard]
+    resources: [workflowruns]
+    verbs: [get, list, watch]
+  - apiGroups: [nexus.dashboard]
+    resources: [workflowruns/status]
+    verbs: [get, update]
+  # The registry of the projects (GET /v1/projects, POST /v1/projects).
+  - apiGroups: [nexus.dashboard]
+    resources: [projects]
+    verbs: [get, list, create]
+  - apiGroups: [""]
+    resources: [namespaces]
+    verbs: [get]
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [list]
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [list]
+  - apiGroups: [""]
+    resources: [persistentvolumeclaims]
+    verbs: [list]
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [get, create, update]
+  # Préparation des projets (POST /v1/projects). La politique nexus-operator-provisioning borne ces écritures aux namespaces
+  # marqués projet et aux liaisons vers nexus-operator-project ou vers un Role.
+  - apiGroups: [""]
+    resources: [namespaces]
+    verbs: [create, update]
+  - apiGroups: [kueue.x-k8s.io]
+    resources: [localqueues]
+    verbs: [get, create, update]
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    verbs: [get, create, update]
+  - apiGroups: [cert-manager.io]
+    resources: [certificates]
+    verbs: [get, create, update]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [rolebindings]
+    verbs: [get, create, update, delete]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [clusterroles]
+    resourceNames: [nexus-operator-project]
+    verbs: [bind]
+  # Adresses du serveur d'API, que la politique réseau d'un projet ouvre à nexus-exec.
+  - apiGroups: [""]
+    resources: [endpoints]
+    resourceNames: [kubernetes]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: nexus-operator-project
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get, create, update, delete]
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [get, create, update, delete]
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [create, delete]
+  - apiGroups: [""]
+    resources: [persistentvolumeclaims]
+    verbs: [create, delete]
+  - apiGroups: [""]
+    resources: [serviceaccounts]
+    verbs: [create, delete]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [roles, rolebindings]
+    verbs: [create, get, update, delete]
+  - apiGroups: [""]
+    resources: [pods/exec]
+    verbs: [create]
+  - apiGroups: [nexus.dashboard]
+    resources: [workflowruns]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: nexus-operator
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: nexus-operator
+subjects:
+  - kind: ServiceAccount
+    name: nexus-operator
+    namespace: nexus-system
+---
+# Le compte de Prometheus lit les métriques de Kueue. Le ClusterRole kueue-metrics-reader vient de l'installation de Kueue.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: nexus-prometheus-kueue-metrics
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: kueue-metrics-reader
+subjects:
+  - kind: ServiceAccount
+    name: kube-prom-stack-kube-prome-prometheus
+    namespace: observability
+---
+---
+# Autorité interne auto-signée (dix ans), puis les certificats de l'opérateur (un an, renouvelés trente jours avant l'échéance).
+# Les pods de l'opérateur lisent leurs certificats au démarrage : après un renouvellement, redémarrez-le
+# (kubectl -n nexus-system rollout restart deploy/nexus-operator).
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: nexus-selfsigned
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: nexus-ca
+  namespace: cert-manager # namespace des ressources de cluster de cert-manager
+spec:
+  isCA: true
+  commonName: nexus-ca
+  duration: 87600h
+  renewBefore: 8760h
+  secretName: nexus-ca
+  privateKey: { algorithm: ECDSA, size: 256 }
+  issuerRef: { name: nexus-selfsigned, kind: ClusterIssuer }
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: nexus-ca
+spec:
+  ca:
+    secretName: nexus-ca
+---
+# Plafond global des runs : les Jobs de tous les projets passent par cette ClusterQueue.
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: ResourceFlavor
+metadata:
+  name: default-flavor
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: ClusterQueue
+metadata:
+  name: nexus-cq
+spec:
+  namespaceSelector: {}
+  resourceGroups:
+    - coveredResources: ["cpu", "memory"]
+      flavors:
+        - name: default-flavor
+          resources:
+            - { name: cpu, nominalQuota: "10" }
+            - { name: memory, nominalQuota: "24Gi" }
+---
+# Commandes que nexus-exec peut lancer dans le pod d'un run (copie de deploy/helm/nexus-factory/files/exec-policy.yaml, qui
+# les explique ; un test vérifie que les deux sont identiques).
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: nexus-exec-commands
+spec:
+  failurePolicy: Fail
+  paramKind:
+    apiVersion: v1
+    kind: ConfigMap
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CONNECT]
+        resources: [pods/exec]
+  matchConditions:
+    - name: run-account
+      expression: "request.userInfo.username.startsWith('system:serviceaccount:' + request.namespace + ':nexus-exec-')"
+  validations:
+    # Chaque liste du namespace est un paramètre ; seule celle du compte qui appelle compte. Si sa liste manque, le droit RBAC
+    # n'est pas encore posé non plus : l'opérateur crée la liste avant tout droit.
+    - expression: >-
+        params.metadata.name != request.userInfo.username.split(':')[3] ||
+        (object.container in params.data && object.command.size() >= 6 && object.command[0] == 'sh' && object.command[1] == '-c' && (
+          (object.command.size() >= 7 && object.command[2] == r'cd "$1" && f=$2 && shift 2 && echo $$ >"$f" && exec "$@"' &&
+           object.command[3] == 'nexus-exec' && object.command[5].startsWith('/tmp/nexus-exec-') &&
+           object.command[6] in params.data[object.container].split('\n')) ||
+          (object.command.size() == 6 && object.command[2] == r'p=$(cat "$1") && { kill -s "$2" -- "-$p" || kill -s "$2" "$p"; } 2>/dev/null' &&
+           object.command[3] == 'nexus-exec-stop' && object.command[4].startsWith('/tmp/nexus-exec-') && object.command[5] in ['TERM', 'KILL'])))
+      reason: Invalid
+      messageExpression: >-
+        'nexus-exec: ' + (object.command.size() >= 7 ? object.command[6] : 'this command') +
+        ' is not declared for the container ' + object.container + ' (label nexus.exec of its service)'
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: nexus-exec-commands
+spec:
+  policyName: nexus-exec-commands
+  validationActions: [Deny, Audit]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        nexus.dashboard/project: "true"
+  paramRef:
+    selector:
+      matchLabels:
+        nexus.dashboard/exec-commands: "true"
+    parameterNotFoundAction: Deny
+---
+# Admission policy of the preparation of projects (templates/provisioning-policy.yaml).
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: nexus-operator-provisioning
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["*"]
+        resources: [namespaces]
+        operations: [CREATE, UPDATE, DELETE]
+      - apiGroups: [kueue.x-k8s.io, networking.k8s.io, cert-manager.io, rbac.authorization.k8s.io]
+        apiVersions: ["*"]
+        resources: [localqueues, networkpolicies, certificates, rolebindings]
+        operations: [CREATE, UPDATE, DELETE]
+  matchConditions:
+    - name: operator
+      expression: request.userInfo.username == 'system:serviceaccount:nexus-system:nexus-operator'
+  validations:
+    - expression: >-
+        request.resource.resource != 'namespaces' ||
+        (request.operation != 'DELETE' && has(object.metadata.labels) &&
+        'nexus.dashboard/project' in object.metadata.labels && object.metadata.labels['nexus.dashboard/project'] == 'true')
+      message: The operator writes only namespaces marked as projects, and deletes none.
+    - expression: >-
+        request.resource.resource == 'namespaces' ||
+        (namespaceObject != null && has(namespaceObject.metadata.labels) &&
+        'nexus.dashboard/project' in namespaceObject.metadata.labels && namespaceObject.metadata.labels['nexus.dashboard/project'] == 'true')
+      message: The operator writes these objects only in the namespaces marked as projects.
+    - expression: >-
+        request.resource.resource != 'rolebindings' || request.operation == 'DELETE' || object.roleRef.kind == 'Role' ||
+        (object.roleRef.kind == 'ClusterRole' && object.roleRef.name == 'nexus-operator-project')
+      message: The operator binds only the ClusterRole nexus-operator-project or a Role of the namespace.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: nexus-operator-provisioning
+spec:
+  policyName: nexus-operator-provisioning
+  validationActions: [Deny]

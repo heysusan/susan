@@ -1,0 +1,27 @@
+{
+  "name": "nexus-dashboard-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "gen": "openapi-typescript ../api/openapi.yaml -o src/infrastructure/openapi.gen.d.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "build": "bash ../scripts/build-web.sh"
+  },
+  "dependencies": {
+    "@viz-js/viz": "3.2.4",
+    "d3": "^7.9.0",
+    "js-yaml": "4.3.2",
+    "rxjs": "^7.8.2"
+  },
+  "devDependencies": {
+    "@types/d3": "^7.4.3",
+    "@types/js-yaml": "4.0.9",
+    "@types/node": "^26.6.5",
+    "esbuild": "^0.28.2",
+    "jsdom": "^29.1.1",
+    "openapi-typescript": "^7.13.0",
+    "typescript": "5.9",
+    "vitest": "^5.0.4"
+  }
+}

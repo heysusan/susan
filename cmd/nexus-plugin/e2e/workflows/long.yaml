@@ -1,0 +1,7 @@
+name: long
+version: "1.0.0"
+states:
+  initial: wait
+  wait: {type: step, command: "sleep 60", on_success: done, on_failure: err}
+  done: {type: terminal, status: success}
+  err: {type: terminal, status: failure}

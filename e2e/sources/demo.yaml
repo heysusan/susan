@@ -1,0 +1,19 @@
+name: demo
+version: "1.0.0"
+description: Scénario de bout en bout des sources (awf serve et OTel), deux étapes en shell
+
+states:
+  initial: build
+
+  build:
+    type: step
+    command: 'sleep 1; echo built'
+    on_success: ship
+
+  ship:
+    type: step
+    command: 'sleep 1; echo shipped'
+    on_success: done
+
+  done:
+    type: terminal

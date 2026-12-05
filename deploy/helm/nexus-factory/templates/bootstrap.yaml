@@ -1,0 +1,109 @@
+{{- $ns := .Release.Namespace }}
+{{- $forge := .Values.forge.namespace }}
+# Job d'amorçage de Forgejo (hook après installation et après mise à jour). Il passe par `kubectl exec` dans le pod de Forgejo : le volume
+# de Forgejo n'est monté qu'une fois. Ses droits se limitent aux Secrets nommés et au redémarrage du tableau de bord.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: nexus-bootstrap
+  namespace: {{ $ns }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: nexus-bootstrap
+  namespace: {{ $ns }}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [forgejo-forge, nexus-dashboard-clone, nexus-operator-forge]
+    verbs: [get, patch]
+  - apiGroups: [apps]
+    resources: [deployments]
+    resourceNames: [nexus-dashboard, nexus-operator]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: nexus-bootstrap
+  namespace: {{ $ns }}
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: nexus-bootstrap }
+subjects:
+  - { kind: ServiceAccount, name: nexus-bootstrap, namespace: {{ $ns }} }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: nexus-bootstrap
+  namespace: {{ $forge }}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [forgejo-admin, forgejo-runner]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [forgejo-bootstrap]
+    verbs: [get, patch]
+  - apiGroups: [apps]
+    resources: [deployments]
+    resourceNames: [forgejo]
+    verbs: [get, list, watch]
+  - apiGroups: [apps]
+    resources: [replicasets]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list]
+  - apiGroups: [""]
+    resources: [pods/exec]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: nexus-bootstrap
+  namespace: {{ $forge }}
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: nexus-bootstrap }
+subjects:
+  - { kind: ServiceAccount, name: nexus-bootstrap, namespace: {{ $ns }} }
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nexus-bootstrap
+  namespace: {{ $ns }}
+data:
+  bootstrap.sh: |
+{{ .Files.Get "files/bootstrap.sh" | indent 4 }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: nexus-bootstrap
+  namespace: {{ $ns }}
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  backoffLimit: 6
+  ttlSecondsAfterFinished: 86400
+  template:
+    spec:
+      restartPolicy: OnFailure
+      serviceAccountName: nexus-bootstrap
+      containers:
+        - name: bootstrap
+          image: {{ .Values.bootstrap.image }}
+          command: [bash, /scripts/bootstrap.sh]
+          env:
+            - { name: NS_SYSTEM, value: {{ $ns | quote }} }
+            - { name: NS_FORGE, value: {{ $forge | quote }} }
+            - { name: FORGE_USER, value: {{ .Values.forge.user | quote }} }
+            - { name: FORGE_REPO, value: {{ .Values.forge.repository | quote }} }
+            - { name: RUNNER_NAME, value: {{ if .Values.forge.runner.enabled }}{{ .Values.forge.runner.node | default "runner" | quote }}{{ else }}""{{ end }} }
+          volumeMounts:
+            - { name: scripts, mountPath: /scripts, readOnly: true }
+      volumes:
+        - { name: scripts, configMap: { name: nexus-bootstrap } }

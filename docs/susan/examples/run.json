@@ -1,0 +1,1 @@
+{"id":"wr-7f3a","project":"nexus-dashboard","workflow":"factory/apply-change","state":"queued","queue_position":2,"exit_code":null,"inputs":["change","max_tasks"],"created_at":"2026-10-14T09:12:00Z","started_at":null,"finished_at":null,"usage":{"total":0,"breakdown":"unknown"},"usage_by_model":[],"reserved":null}

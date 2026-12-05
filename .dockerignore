@@ -1,0 +1,8 @@
+# Contexte de construction des images : ni les caches, ni les worktrees, ni les dépendances de développement.
+.git
+.go
+.worktrees
+.claude
+.agents
+.vibe
+**/node_modules

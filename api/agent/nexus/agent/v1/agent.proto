@@ -1,0 +1,217 @@
+// Protocole des messages d'un run. Trois émetteurs le parlent : nexus-agent, nexus-plugin et nexus-collector.
+// Deux destinataires le servent : nexus-collector, sur la socket locale du pod, et nexus-operator, en TLS mutuel.
+// Un flux bidirectionnel par émetteur, ouvert par lui (connexion sortante).
+// Contrat : openspec/specs/nexus-collector, run-agent, run-outbox et run-event-relay ; guide : docs/protocole-du-run.md
+syntax = "proto3";
+
+package nexus.agent.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/gplanchat/susan/internal/agentproto/nexus/agent/v1;agentv1";
+
+service ControlPlane {
+  // Connect porte tout l'échange d'un émetteur pour un run : l'émetteur parle en premier (Hello).
+  rpc Connect(stream AgentMessage) returns (stream ControlMessage);
+}
+
+message AgentMessage {
+  oneof body {
+    Hello hello = 1;
+    Event event = 2;
+    Heartbeat heartbeat = 3;
+    Result result = 4;
+    Request request = 5;
+    UsageReport usage_report = 6;
+    StateFile state_file = 7;
+    PluginAbsent plugin_absent = 8;
+    StateFileQuery state_file_query = 9;
+    DeliveryQuery delivery_query = 10;
+    Lost lost = 11;
+  }
+  // Émetteur d'origine d'un message que nexus-collector relaie ; non renseigné quand l'émetteur du flux en est l'auteur.
+  Emitter origin = 15;
+}
+
+message ControlMessage {
+  oneof body {
+    Ack ack = 1;
+    Cancel cancel = 2;
+    Pause pause = 3;
+    Resume resume = 4;
+    Delivered delivered = 5;
+    StateFile state_file = 6;
+    Resend resend = 7;
+  }
+}
+
+// Emitter nomme qui parle sur un flux. Les numéros de séquence sont propres à un émetteur : le destinataire identifie
+// un message par (run, émetteur, séquence). Un numéro déjà reçu est un rejeu : il est acquitté sans être appliqué. Un numéro
+// en avance révèle un trou : voir Resend et Lost.
+enum Emitter {
+  EMITTER_UNSPECIFIED = 0;
+  EMITTER_AGENT = 1;
+  EMITTER_PLUGIN = 2;
+  EMITTER_COLLECTOR = 3;
+}
+
+// Hello ouvre le flux. Le jeton est court et propre au run ; sa définition revient au change de sécurité.
+message Hello {
+  string run_id = 1;
+  string token = 2;
+  string agent_version = 3;
+  string awf_version = 4;
+  // Dernier message acquitté avant une coupure ; l'émetteur renvoie les suivants dans l'ordre.
+  uint64 resume_after_seq = 5;
+  Emitter emitter = 6;
+}
+
+enum StepStatus {
+  STEP_STATUS_UNSPECIFIED = 0;
+  STEP_STATUS_RUNNING = 1;
+  STEP_STATUS_COMPLETED = 2;
+  STEP_STATUS_FAILED = 3;
+}
+
+// Usage est la consommation d'un appel d'agent. Quand la source ne donne qu'un total (AWF 0.11.0),
+// breakdown_known vaut false et input, output et cache sont à zéro : ils ne sont pas inventés.
+message Usage {
+  string provider = 1;
+  string model = 2;
+  uint64 total_tokens = 3;
+  bool breakdown_known = 4;
+  uint64 input_tokens = 5;
+  uint64 output_tokens = 6;
+  uint64 cache_tokens = 7;
+}
+
+// Event est un changement d'état d'une étape. Il ne porte jamais la commande de l'étape ; il ne porte sa sortie que pour
+// une étape en échec (failure_output).
+message Event {
+  uint64 seq = 1; // croissant et sans trou dans un run ; sert à l'acquittement et au renvoi
+  string step = 2;
+  StepStatus status = 3;
+  google.protobuf.Timestamp started_at = 4;
+  google.protobuf.Timestamp completed_at = 5;
+  Usage usage = 6; // présent pour une étape d'agent terminée
+  // Fin de la sortie d'une étape en échec : stdout puis stderr, au plus 40 lignes et 4 096 octets, en UTF-8 valide. Le jeton
+  // du run, la clé du modèle, les fichiers d'identifiants de l'agent et les valeurs des entrées y sont remplacés par
+  // « [masqué] » avant la coupe. Vide pour une autre étape.
+  string failure_output = 7;
+}
+
+// Heartbeat n'a pas de numéro de séquence : il n'entre ni dans le journal du collecteur ni dans le rejeu.
+message Heartbeat {
+  google.protobuf.Timestamp at = 1;
+}
+
+// Result clôt le run : code de sortie d'awf run, ou signal qui l'a tué.
+message Result {
+  int32 exit_code = 1;
+  string signal = 2; // vide sauf mort par signal, par exemple "SIGKILL"
+  bool cancelled = 3; // vrai quand l'arrêt répond à un Cancel
+  uint64 seq = 4; // le résultat s'acquitte et se rejoue comme un autre message
+  Push push = 5; // compte rendu du push de la branche du clone ; absent pour un run sans dépôt
+}
+
+// PushStatus dit ce que l'espace de travail a fait de la branche courante du clone à la fin du run.
+enum PushStatus {
+  PUSH_STATUS_UNSPECIFIED = 0;
+  PUSH_STATUS_PUSHED = 1; // la branche est poussée sous son nom, en avance rapide
+  PUSH_STATUS_UNCHANGED = 2; // la branche n'a aucun commit que la forge n'a pas : rien n'est poussé
+  PUSH_STATUS_DEFAULT_BRANCH = 3; // le run a fini sur la branche par défaut : rien n'est poussé
+  PUSH_STATUS_DETACHED = 4; // la tête est détachée : rien n'est poussé
+  PUSH_STATUS_REJECTED = 5; // la forge refuse un push qui n'est pas en avance rapide
+  PUSH_STATUS_FAILED = 6; // le push a échoué pour une autre raison, ou l'espace de travail n'a pas répondu
+}
+
+// Push est le compte rendu du push. message porte la fin de la sortie de git, sans le jeton de la forge.
+message Push {
+  PushStatus status = 1;
+  string branch = 2;
+  string commit = 3;
+  string message = 4;
+}
+
+// Request est la question que nexus.ask pose à une personne. Le run s'arrête ensuite sur son état `waiting`.
+message Request {
+  uint64 seq = 1;
+  string question_id = 2;
+  string kind = 3; // decision, validation ou triage d'échec
+  string question = 4;
+  repeated string options = 5;
+  string recommended = 6;
+  string resume_step = 7;
+}
+
+// UsageReport porte les jetons d'une étape sans événement d'étape : c'est ce qu'envoie nexus.report.
+message UsageReport {
+  uint64 seq = 1;
+  string step = 2;
+  Usage usage = 3;
+}
+
+// StateFile transporte le fichier d'état d'awf, dans les deux sens : vers le plan de contrôle quand un run s'arrête sur
+// `waiting`, vers l'agent avant un `awf resume`. De nexus-agent à nexus-collector, dans le même pod, seul `path` est
+// renseigné : le collecteur lit le fichier au moment de l'envoi. Ailleurs, le contenu voyage par morceaux.
+message StateFile {
+  uint64 seq = 1;
+  string execution_id = 2; // identifiant d'exécution d'awf, distinct de l'identifiant du run
+  uint64 size = 3;
+  bytes sha256 = 4;
+  string path = 5;
+  uint64 offset = 6;
+  bytes chunk = 7;
+  bool last = 8;
+}
+
+// PluginAbsent signale qu'awf tourne sans nexus-plugin : awf poursuit le run sans erreur quand un plugin ne démarre pas.
+message PluginAbsent {
+  uint64 seq = 1;
+}
+
+// StateFileQuery demande le fichier d'état du run à reprendre. Le destinataire répond par des StateFile.
+message StateFileQuery {}
+
+// DeliveryQuery demande si tout ce que l'émetteur a remis est acquitté par l'opérateur. Le destinataire répond par
+// Delivered.
+message DeliveryQuery {}
+
+// Lost déclare les numéros que l'émetteur ne peut plus renvoyer : il les a abandonnés, faute de place. Le destinataire
+// enregistre la perte sur le run et reprend à last_seq + 1. Une perte se déclare toujours : elle ne se déduit pas d'un
+// silence.
+// Quand nexus-collector relaie la perte d'un émetteur du pod, la plage reste celle de cet émetteur, nommé par origin, et
+// seq donne à la déclaration sa place dans la séquence du collecteur : elle s'acquitte et se rejoue alors comme un autre
+// message. Un émetteur qui déclare sa propre perte laisse seq à zéro.
+message Lost {
+  uint64 first_seq = 1;
+  uint64 last_seq = 2;
+  uint64 seq = 3;
+}
+
+// Resend demande à l'émetteur de renvoyer ses messages après after_seq. Le destinataire l'envoie quand il reçoit un
+// numéro en avance : il n'applique ni n'acquitte ce message, et l'émetteur répond par les messages manquants ou par Lost.
+message Resend {
+  uint64 after_seq = 1;
+}
+
+// Ack confirme la réception des messages de l'émetteur jusqu'à seq inclus.
+message Ack {
+  uint64 seq = 1;
+}
+
+message Cancel {
+  string reason = 1;
+}
+
+// Pause et Resume viennent de nexus-collector : son journal atteint 90 % de sa limite, puis redescend sous 30 %.
+// nexus-agent suspend puis relance awf.
+message Pause {}
+
+message Resume {}
+
+// Delivered répond à DeliveryQuery.
+message Delivered {
+  bool complete = 1;
+  uint64 pending = 2; // messages non encore acquittés par l'opérateur
+}

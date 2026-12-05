@@ -1,0 +1,29 @@
+L'usine est installée dans {{ .Release.Namespace }} (Forgejo dans {{ .Values.forge.namespace }}).
+
+  Tableau de bord   https://dashboard.{{ .Values.domain }}
+  Forgejo           https://forgejo.{{ .Values.domain }}   (compte {{ .Values.forge.user }})
+{{- if or .Values.observability.enabled .Values.observability.external.enabled }}
+  Grafana           https://grafana.{{ .Values.domain }}
+{{- end }}
+
+Sur le cluster nexus, remplacez helm par nexushelm et kubectl par nexusctl (README, section "On the nexus cluster").
+
+Le tableau de bord et l'opérateur restent en attente (ErrImagePull) tant que leurs images ne sont pas dans le registre :
+
+  deploy/helm/nexus-factory/push-images.sh
+
+Mot de passe de Forgejo :
+
+  kubectl -n {{ .Values.forge.namespace }} get secret forgejo-admin -o jsonpath='{.data.password}' | base64 -d; echo
+{{- if .Values.observability.enabled }}
+
+Mot de passe de Grafana (compte admin) :
+
+  kubectl -n {{ .Release.Namespace }} get secret grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d; echo
+{{- end }}
+
+Le dépôt {{ .Values.forge.user }}/{{ .Values.forge.repository }} est vide. Poussez-y le projet, puis redémarrez le tableau de bord :
+
+  git remote add forge https://forgejo.{{ .Values.domain }}/{{ .Values.forge.user }}/{{ .Values.forge.repository }}.git
+  git push forge main
+  kubectl -n {{ .Release.Namespace }} rollout restart deploy/nexus-dashboard

@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Builds the Hugo site of web/ and mirrors web/public/ to OVH_SFTP_DIR on the hosting over SFTP. Used by
+# .forgejo/workflows/publish-web.yml; locally, put the variables in web/.env (ignored by git).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+[[ -f .env ]] && source .env
+
+fail() { echo "The site was not published. $1" >&2; exit 1; }
+
+[[ -n "${OVH_SFTP_HOST:-}" ]] || fail "Set OVH_SFTP_HOST to the SSH server of the hosting."
+[[ -n "${OVH_SFTP_USER:-}" ]] || fail "Set OVH_SFTP_USER to the SFTP user."
+[[ -n "${OVH_SFTP_PASS:-}" ]] || fail "Set OVH_SFTP_PASS to the SFTP password."
+# mirror --delete removes everything the site does not hold: the folder must be this site's own. On this hosting, the site
+# owns www/; a subdomain gets a folder next to www/ at the root of the account, never inside it.
+[[ -n "${OVH_SFTP_DIR:-}" ]] || fail "Set OVH_SFTP_DIR to the folder of this site on the hosting."
+case "${OVH_SFTP_DIR%/}" in
+  .|/|"") fail "OVH_SFTP_DIR is \"$OVH_SFTP_DIR\", the root of the hosting account: publishing there would delete its files. Set the folder of this site, www for example." ;;
+esac
+if grep -qE '^baseURL *= *"https://example\.org/"' hugo.toml; then
+  fail "baseURL in web/hugo.toml is still the placeholder https://example.org/. Set the domain of the site first."
+fi
+command -v lftp >/dev/null || fail "lftp is missing. Install it (sudo apt install lftp) and run again."
+
+hugo --gc --minify --cleanDestinationDir
+lftp -u "$OVH_SFTP_USER","$OVH_SFTP_PASS" -p "${OVH_SFTP_PORT:-22}" "sftp://$OVH_SFTP_HOST" <<LFTP
+set sftp:auto-confirm no
+mirror --reverse --delete --verbose public/ ${OVH_SFTP_DIR%/}/
+bye
+LFTP

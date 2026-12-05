@@ -1,0 +1,158 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "susan-output",
+  "title": "Sorties JSON de susan (--output json)",
+  "$defs": {
+    "state": { "enum": ["queued", "starting", "running", "completed", "failed", "cancelled", "lost"] },
+    "tokens": {
+      "type": "object",
+      "required": ["total", "breakdown"],
+      "additionalProperties": false,
+      "properties": {
+        "total": { "type": "integer", "minimum": 0 },
+        "breakdown": {
+          "description": "« unknown » quand la source ne donne qu'un total (AWF 0.11.0).",
+          "oneOf": [
+            { "const": "unknown" },
+            {
+              "type": "object",
+              "required": ["input", "output", "cache"],
+              "additionalProperties": false,
+              "properties": { "input": { "type": "integer", "minimum": 0 }, "output": { "type": "integer", "minimum": 0 }, "cache": { "type": "integer", "minimum": 0 } }
+            }
+          ]
+        }
+      }
+    },
+    "run": {
+      "type": "object",
+      "required": ["id", "project", "workflow", "state", "queue_position", "exit_code", "inputs", "created_at", "started_at", "finished_at", "usage"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "project": { "type": "string", "minLength": 1 },
+        "workflow": { "type": "string", "minLength": 1 },
+        "state": { "$ref": "#/$defs/state" },
+        "queue_position": { "type": ["integer", "null"], "minimum": 1, "description": "Rang dans la file du projet, seulement en état queued." },
+        "exit_code": { "type": ["integer", "null"], "description": "Code de sortie d'awf run, seulement en état terminal." },
+        "inputs": { "type": "array", "items": { "type": "string" }, "description": "Noms des entrées. Jamais leurs valeurs." },
+        "created_at": { "type": "string", "format": "date-time" },
+        "started_at": { "type": ["string", "null"], "format": "date-time" },
+        "finished_at": { "type": ["string", "null"], "format": "date-time" },
+        "usage": { "$ref": "#/$defs/tokens" },
+        "usage_by_model": {
+          "type": "array",
+          "description": "The tokens of the run per model, ordered by model name.",
+          "items": { "type": "object", "required": ["model", "tokens"], "additionalProperties": false, "properties": { "model": { "type": "string" }, "tokens": { "$ref": "#/$defs/tokens" } } }
+        },
+        "reserved": {
+          "type": ["object", "null"],
+          "description": "CPU and memory the pod of the run requests, recorded at its start on Kubernetes. Null on Docker.",
+          "required": ["cpu_millicores", "memory_bytes"],
+          "additionalProperties": false,
+          "properties": { "cpu_millicores": { "type": "integer", "minimum": 0 }, "memory_bytes": { "type": "integer", "minimum": 0 } }
+        }
+      }
+    },
+    "runs": { "type": "object", "required": ["runs"], "additionalProperties": false, "properties": { "runs": { "type": "array", "items": { "$ref": "#/$defs/run" } } } },
+    "event": {
+      "description": "Une ligne par changement, au format NDJSON, pour susan watch.",
+      "type": "object",
+      "required": ["at", "run_id", "state"],
+      "additionalProperties": false,
+      "properties": {
+        "at": { "type": "string", "format": "date-time" },
+        "run_id": { "type": "string" },
+        "state": { "$ref": "#/$defs/state" },
+        "step": { "type": "string" },
+        "exit_code": { "type": "integer" }
+      }
+    },
+    "submission": {
+      "description": "Sortie de susan submit : le run tel que l'opérateur l'a rendu, l'item du run, et item_created, vrai quand le tableau de bord vient de créer l'item.",
+      "type": "object",
+      "required": ["run", "item", "item_created"],
+      "additionalProperties": false,
+      "properties": {
+        "run": { "$ref": "#/$defs/run" },
+        "item": { "type": "string", "minLength": 1 },
+        "item_created": { "type": "boolean" }
+      }
+    },
+    "login": {
+      "description": "Sortie de susan solo login : l'adresse écrite et le chemin du fichier de configuration. Jamais le jeton.",
+      "type": "object",
+      "required": ["login"],
+      "additionalProperties": false,
+      "properties": {
+        "login": {
+          "type": "object",
+          "required": ["endpoint", "config"],
+          "additionalProperties": false,
+          "properties": { "endpoint": { "type": "string", "minLength": 1 }, "config": { "type": "string", "minLength": 1 } }
+        }
+      }
+    },
+    "usage": {
+      "type": "object",
+      "required": ["project", "since", "until", "groups"],
+      "additionalProperties": false,
+      "properties": {
+        "project": { "type": "string" },
+        "since": { "type": "string", "format": "date-time" },
+        "until": { "type": "string", "format": "date-time" },
+        "groups": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["model", "runs", "tokens"],
+            "additionalProperties": false,
+            "properties": { "model": { "type": "string" }, "runs": { "type": "integer", "minimum": 0 }, "tokens": { "$ref": "#/$defs/tokens" } }
+          }
+        }
+      }
+    },
+    "stack_check": {
+      "description": "Rapport de susan stack check, égal à la réponse de l'opérateur. warnings vaut [] sans constat.",
+      "type": "object",
+      "required": ["verdict", "warnings"],
+      "additionalProperties": false,
+      "properties": {
+        "verdict": { "enum": ["accepted", "refused"] },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["severity", "feature", "reason"],
+            "additionalProperties": false,
+            "properties": {
+              "severity": { "enum": ["warning", "error"] },
+              "service": { "type": "string", "description": "Absent pour un constat qui ne vise pas un service (runtime.image)." },
+              "feature": { "type": "string" },
+              "reason": { "type": "string" },
+              "detail": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "error": {
+      "description": "Sortie d'erreur avec --output json, sur la sortie d'erreur standard.",
+      "type": "object",
+      "required": ["error"],
+      "additionalProperties": false,
+      "properties": {
+        "error": {
+          "type": "object",
+          "required": ["code", "title", "hint"],
+          "additionalProperties": false,
+          "properties": {
+            "code": { "enum": ["usage", "config_missing", "config_invalid", "config_insecure", "insecure_endpoint", "unreachable", "operator_unreachable", "unauthorized", "project_unknown", "input_invalid", "run_unknown", "run_terminal", "item_unknown", "item_ambiguous", "item_mismatch", "run_not_started", "operator_unauthorized", "solo_docker_missing", "solo_not_running", "solo_token_missing", "stack_invalid", "stack_unsupported", "stack_config_invalid"] },
+            "title": { "type": "string", "minLength": 1 },
+            "hint": { "type": "string", "minLength": 1 }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,230 @@
+# Valeurs du chart nexus-factory. Les clés sous kube-prometheus-stack, loki, tempo et alloy sont celles des sous-charts.
+
+# Domaine des services publics : forgejo.<domain>, nexus-dashboard.<domain>, grafana.<domain>.
+domain: kube.home
+
+# Vérifie au rendu que cert-manager et Kueue sont installés (CRD cert-manager.io/v1 et kueue.x-k8s.io/v1beta2).
+# Passez false pour `helm template` sans cluster, ou donnez --api-versions.
+requirements:
+  check: true
+
+ingress:
+  className: nginx
+  # Forgejo reçoit des pushes d'images : la taille du corps n'est pas limitée.
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-body-size: "0"
+  tls:
+    enabled: true
+    # ClusterIssuer qui signe les certificats des Ingress. nexus-ca est créé par ce chart (autorité interne).
+    clusterIssuer: nexus-ca
+
+persistence:
+  storageClass: "" # vide : classe par défaut du cluster
+
+# Images construites par ce dépôt, poussées dans le registre de paquets de Forgejo (deploy/helm/nexus-factory/push-images.sh).
+images:
+  registry: "" # vide : forgejo.<domain>
+  owner: ""    # vide : forge.user
+  tag: 0.1.0
+  pullPolicy: IfNotPresent
+
+forge:
+  namespace: nexus-forge
+  image: codeberg.org/forgejo/forgejo:17
+  user: gplanchat
+  repository: nexus-dashboard # dépôt cloné par le tableau de bord, sous forge.user
+  dashboardRepository: "" # <owner>/<repo> cloned by the dashboard instead of forge.user/forge.repository; empty: that one
+  storage: 10Gi
+  volume:
+    replicated: false          # true: Forgejo mounts forgejo-data-replicated; false: forgejo-data
+    replicatedStorageClass: "" # not empty: render forgejo-data-replicated in this class
+  # Git over SSH, off by default (Forgejo then hides the SSH clone URL). nodePort is open on every node.
+  # A non-empty loadBalancerIP turns forgejo-ssh into a LoadBalancer Service on port 22 with the MetalLB annotation
+  # metallb.io/loadBalancerIPs, keeps nodePort pinned for the transition, and moves the clone URL to git.<domain>.
+  ssh: { enabled: false, nodePort: 30022, loadBalancerIP: "" }
+  # Forgejo Actions runner, registered by the bootstrap Job. Jobs run in a Docker-in-Docker sidecar, without Docker access.
+  runner:
+    enabled: true
+    node: herbie # kubernetes.io/hostname; empty: any node
+    image: data.forgejo.org/forgejo/runner:13.2.0
+    dindImage: docker:29.9.3-dind
+    capacity: 1
+    mtu: 1300 # job networks; below Calico's VXLAN MTU, with margin for Wi-Fi and WireGuard links
+    labels: ["test:docker://node:20-bookworm"]
+  # Second factor Forgejo requires at sign-in (FORGEJO__security__GLOBAL_TWO_FACTOR_REQUIREMENT): none or all.
+  # Independent of sso.enabled: turning SSO off keeps the second factor that protects the repositories.
+  twoFactorRequirement: none
+  oauth2:
+    # Lifetime in seconds of the Forgejo access token, and so of its ID token (FORGEJO__oauth2__ACCESS_TOKEN_EXPIRATION_TIME).
+    # Twice the hourly session refresh of oauth2-proxy: a refresh that fails during an outage leaves the session valid.
+    accessTokenExpiration: 7200
+    # false keeps a refresh token valid after its use (FORGEJO__oauth2__INVALIDATE_REFRESH_TOKENS), so a sign-in from a
+    # second device, or two refreshes at the same time, does not end the other dashboard sessions of the account.
+    invalidateRefreshTokens: false
+  adminSecret:
+    # false: the chart renders the Secret forgejo-admin with a generated password. true: the chart does not render it,
+    # and the owner writes it from the keyring; the bootstrap Job reads it by name.
+    existing: false
+
+# Single sign-on of the dashboard through Forgejo (OpenID Connect): an oauth2-proxy behind a Traefik forwardAuth
+# Middleware on the dashboard Ingress. Needs a Traefik ingress class (ingress.className public or traefik).
+sso:
+  enabled: false
+  oauth2Proxy:
+    image: quay.io/oauth2-proxy/oauth2-proxy:v7.12.0
+    resources: { requests: { cpu: 10m, memory: 32Mi }, limits: { memory: 128Mi } }
+
+dashboard:
+  storage: 1Gi
+  cloneImage: alpine/git:2.47.2
+  # Rates the dashboard prices the usage of a run with, in euros: coreHourEur per CPU core hour, gibHourEur per GiB of
+  # memory per hour, both as quoted decimal strings ("0.001875"). Each one reaches the dashboard only when it is set.
+  costs: {}
+  # NetworkPolicy of the dashboard pod: port 8090 accepts the pods of ingressNamespace (the ingress controller) and the
+  # operator, and refuses every other pod of the cluster, which would otherwise skip the forwardAuth of the Ingress. The
+  # kubelet (probes, port-forward) is not subject to it. The controller must not run with hostNetwork: from another node,
+  # its requests would carry the node address. ingressNamespace is required when enabled.
+  networkPolicy:
+    enabled: false
+    ingressNamespace: ""
+
+operator:
+  replicas: 2
+  # Registry where the nodes pull the image a project declares for its agent (runtime.image): its name in image references
+  # and its address inside the cluster. The operator refuses a run whose image is missing from it. Empty: no check.
+  registry: { name: "", url: "" }
+
+rbac:
+  # Creates the cluster-scoped objects of the chart: operator ClusterRole and ClusterRoleBinding, Kueue metrics binding,
+  # ClusterIssuer and Certificate of the nexus-ca authority, Kueue ResourceFlavor and ClusterQueue. Pass false if an administrator
+  # created them beforehand (deploy/cluster-objects.yaml); add --skip-crds then, as the workflowruns CRD is created too.
+  createClusterObjects: true
+
+# Plafond global des runs (ClusterQueue nexus-cq).
+kueue:
+  cpu: "10"
+  memory: 24Gi
+
+# Job d'amorçage (hook post-install et post-upgrade) : compte administrateur, jeton de lecture, dépôt.
+bootstrap:
+  image: alpine/k8s:1.31.4
+
+observability:
+  enabled: true
+  # Pile déjà présente sur le cluster (kube-prometheus-stack, Loki, Tempo). Avec enabled: false, le chart ne déploie
+  # que ses ServiceMonitor, la liaison RBAC des métriques de Kueue et l'Ingress de Grafana, rattachés à cette pile.
+  external:
+    enabled: false
+    namespace: observability
+    release: kube-prom-stack                          # label `release` que le Prometheus de la pile exige sur les ServiceMonitor
+    prometheusServiceAccount: kube-prom-stack-kube-prome-prometheus
+    grafanaService: kube-prom-stack-grafana
+
+# --- sous-charts -------------------------------------------------------------------------------------------------------------------
+
+kube-prometheus-stack:
+  fullnameOverride: kps
+  prometheus:
+    # Nom fixe : le ClusterRoleBinding des métriques de Kueue y renvoie.
+    serviceAccount: { name: nexus-prometheus }
+    prometheusSpec:
+      # Sans ces trois lignes, Prometheus ignore les ServiceMonitor qui ne portent pas le label de ce release.
+      serviceMonitorSelectorNilUsesHelmValues: false
+      podMonitorSelectorNilUsesHelmValues: false
+      ruleSelectorNilUsesHelmValues: false
+      retention: 15d
+      storageSpec:
+        volumeClaimTemplate:
+          spec:
+            accessModes: [ReadWriteOnce]
+            resources: { requests: { storage: 20Gi } }
+  grafana:
+    fullnameOverride: grafana
+    admin: { existingSecret: grafana-admin, userKey: admin-user, passwordKey: admin-password }
+    ingress: { enabled: false } # l'Ingress est rendu par ce chart (templates/observability.yaml)
+    persistence: { enabled: true, size: 2Gi }
+    additionalDataSources:
+      - { name: Loki, type: loki, access: proxy, url: "http://loki:3100" }
+      - { name: Tempo, type: tempo, access: proxy, url: "http://tempo:3200" }
+
+loki:
+  fullnameOverride: loki
+  deploymentMode: SingleBinary
+  loki:
+    auth_enabled: false
+    commonConfig: { replication_factor: 1 }
+    storage:
+      type: filesystem
+      bucketNames: { chunks: chunks, ruler: ruler, admin: admin }
+    schemaConfig:
+      configs:
+        - from: "2024-04-01"
+          store: tsdb
+          object_store: filesystem
+          schema: v13
+          index: { prefix: loki_index_, period: 24h }
+  singleBinary:
+    replicas: 1
+    persistence: { enabled: true, size: 20Gi }
+  backend: { replicas: 0 }
+  read: { replicas: 0 }
+  write: { replicas: 0 }
+  gateway: { enabled: false }
+  chunksCache: { enabled: false }
+  resultsCache: { enabled: false }
+  minio: { enabled: false }
+  lokiCanary: { enabled: false }
+  test: { enabled: false }
+
+tempo:
+  fullnameOverride: tempo
+  persistence: { enabled: true, size: 10Gi }
+  tempo:
+    retention: 168h # OTLP gRPC sur 4317, HTTP sur 4318 (valeurs par défaut du sous-chart)
+
+# Un Alloy par nœud lit les journaux des pods de son nœud par l'API Kubernetes et les envoie à Loki.
+alloy:
+  fullnameOverride: alloy
+  controller: { type: daemonset }
+  alloy:
+    mounts: { varlog: false }
+    extraEnv:
+      - name: NODE_NAME
+        valueFrom: { fieldRef: { fieldPath: spec.nodeName } }
+    configMap:
+      content: |
+        discovery.kubernetes "pods" {
+          role = "pod"
+          selectors {
+            role  = "pod"
+            field = "spec.nodeName=" + sys.env("NODE_NAME")
+          }
+        }
+        discovery.relabel "pods" {
+          targets = discovery.kubernetes.pods.targets
+          rule {
+            source_labels = ["__meta_kubernetes_namespace"]
+            target_label  = "namespace"
+          }
+          rule {
+            source_labels = ["__meta_kubernetes_pod_name"]
+            target_label  = "pod"
+          }
+          rule {
+            source_labels = ["__meta_kubernetes_pod_container_name"]
+            target_label  = "container"
+          }
+          rule {
+            source_labels = ["__meta_kubernetes_pod_label_app_kubernetes_io_name"]
+            target_label  = "app"
+          }
+        }
+        loki.source.kubernetes "pods" {
+          targets    = discovery.relabel.pods.output
+          forward_to = [loki.write.default.receiver]
+        }
+        loki.write "default" {
+          endpoint {
+            url = "http://loki:3100/loki/api/v1/push"
+          }
+        }

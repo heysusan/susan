@@ -1,0 +1,404 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/gplanchat/susan/cmd/nexus-dashboard/wiring"
+	opapp "github.com/gplanchat/susan/internal/operator/application"
+	opdomain "github.com/gplanchat/susan/internal/operator/domain"
+	opapi "github.com/gplanchat/susan/internal/operator/ui/httpapi"
+	"github.com/gplanchat/susan/internal/projects/application"
+	projdomain "github.com/gplanchat/susan/internal/projects/domain"
+	"github.com/gplanchat/susan/internal/projects/infrastructure/openspec"
+)
+
+var t0 = time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)
+
+// operator is the real HTTP handler of the operator over a minimal application: it holds one failed run, and a resume request
+// creates run-9.
+type operator struct {
+	mu        sync.Mutex
+	runs      map[opdomain.RunID]*opdomain.Run
+	requested []opapp.RequestRun
+	cancelled []opdomain.RunID
+}
+
+func (o *operator) Request(_ context.Context, req opapp.RequestRun) (opapp.View, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.requested = append(o.requested, req)
+	run, err := opdomain.RequestResume("run-9", req.Project, req.Workflow, req.Inputs.Names(), *req.Resume, t0)
+	if err == nil {
+		o.runs[run.ID()] = run
+	}
+	return opapp.View{Run: run}, err
+}
+func (o *operator) Cancel(_ context.Context, id opdomain.RunID) (opapp.View, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.cancelled = append(o.cancelled, id)
+	return opapp.View{}, nil
+}
+func (o *operator) Get(_ context.Context, id opdomain.RunID) (opapp.Detail, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	run, ok := o.runs[id]
+	if !ok {
+		return opapp.Detail{}, &opapp.RunNotFoundError{Run: id}
+	}
+	return opapp.Detail{View: opapp.View{Run: run}, Usage: opapp.RunUsage{BreakdownKnown: true}}, nil
+}
+func (o *operator) List(context.Context, opapp.ListFilter) ([]opapp.Detail, error) { return nil, nil }
+func (o *operator) Consumption(context.Context, opdomain.UsageQuery) ([]opdomain.Bucket, error) {
+	return nil, nil
+}
+
+func (o *operator) CheckStack(context.Context, opdomain.ProjectID, opdomain.Stack) (opapp.StackReport, error) {
+	return opapp.StackReport{}, nil
+}
+
+type noForge struct{}
+
+func (noForge) PullRequest(context.Context, string, int) (application.PullRequest, error) {
+	return application.PullRequest{}, nil
+}
+func (noForge) OpenPullRequests(context.Context, string) ([]application.PullRequest, error) {
+	return nil, nil
+}
+func (noForge) Decode(application.Webhook) (application.WebhookNotice, bool, error) {
+	return application.WebhookNotice{}, false, &application.InvalidWebhookError{}
+}
+
+type dashboard struct {
+	srv    *httptest.Server
+	app    *app
+	op     *operator
+	tokens *opapp.RunTokens
+}
+
+func newDashboard(t *testing.T) *dashboard {
+	t.Helper()
+	return newDashboardWith(t, nil)
+}
+
+// newDashboardWith builds the dashboard with extra environment variables on top of the ones of newDashboard.
+func newDashboardWith(t *testing.T, extra map[string]string) *dashboard {
+	t.Helper()
+	failed, err := opdomain.Request("run-1", "p", "factory/ask", []string{"reponse_0"}, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	op := &operator{runs: map[opdomain.RunID]*opdomain.Run{"run-1": failed}}
+	operatorSrv := httptest.NewServer(opapi.NewHandler(op, opapi.BearerToken("operator-secret"), opapi.Options{}))
+	t.Cleanup(operatorSrv.Close)
+	key := []byte(strings.Repeat("k", 32))
+	vars := map[string]string{
+		"NEXUS_DASHBOARD_DB": filepath.Join(t.TempDir(), "db.sqlite"), "NEXUS_OPERATOR_URL": operatorSrv.URL,
+	}
+	for k, v := range extra {
+		vars[k] = v
+	}
+	cfg, err := parse(env(vars), func(name string) ([]byte, error) {
+		if name == "token-key" {
+			return key, nil
+		}
+		if name == "client-token" {
+			return []byte("client-secret\n"), nil
+		}
+		return []byte("operator-secret"), nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := build(cfg, noForge{}, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { a.db.Close() })
+	srv := httptest.NewServer(a.handler)
+	t.Cleanup(srv.Close)
+	tokens, _ := opapp.NewRunTokens(key)
+	return &dashboard{srv: srv, app: a, op: op, tokens: tokens}
+}
+
+func (d *dashboard) call(t *testing.T, method, path string, body any, token string) (int, []byte) {
+	t.Helper()
+	var reader io.Reader
+	contentType := "application/json"
+	switch b := body.(type) {
+	case nil:
+	case []byte:
+		reader, contentType = bytes.NewReader(b), "application/octet-stream"
+	default:
+		raw, _ := json.Marshal(b)
+		reader = bytes.NewReader(raw)
+	}
+	req, _ := http.NewRequest(method, d.srv.URL+path, reader)
+	req.Header.Set("Content-Type", contentType)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	out, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, out
+}
+
+func TestAQuestionIsDepositedAnsweredAndTheRunResumesInANewRunThatFetchesTheState(t *testing.T) {
+	d := newDashboard(t)
+	ctx := context.Background()
+	status, body := d.call(t, "POST", "/api/items", map[string]any{"type": "Task", "title": "essai", "priority": "P1"}, "")
+	var item struct{ ID string }
+	if err := json.Unmarshal(body, &item); err != nil || status != 201 || item.ID == "" {
+		t.Fatalf("item : %d %s", status, body)
+	}
+	if err := d.app.db.Links().Link(ctx, "run-1", projdomain.ItemID(item.ID), "run-1", projdomain.WorkRun); err != nil {
+		t.Fatal(err)
+	}
+	run1 := d.tokens.Token("run-1")
+
+	status, body = d.call(t, "POST", "/api/runs/run-1/requests", map[string]any{
+		"run_id": "run-1", "question_id": "q1", "kind": "decision", "question": "A ou B ?", "options": []string{"A", "B"}, "resume_step": "decide",
+	}, run1)
+	if status != 201 {
+		t.Fatalf("dépôt : %d %s", status, body)
+	}
+	if status, _ = d.call(t, "PUT", "/api/runs/run-1/state", []byte(`{"WorkflowID":"exec-1","CurrentStep":"waiting"}`), run1); status != 204 {
+		t.Fatalf("état : %d", status)
+	}
+	if status, body = d.call(t, "GET", "/api/requests?state=open", nil, ""); status != 200 || !strings.Contains(string(body), "run-1/q1") {
+		t.Fatalf("liste : %d %s", status, body)
+	}
+
+	if status, body = d.call(t, "POST", "/api/requests/run-1%2Fq1/answer", map[string]any{"answer": "A"}, ""); status != 202 {
+		t.Fatalf("réponse : %d %s", status, body)
+	}
+
+	if len(d.op.requested) != 1 {
+		t.Fatalf("demandes à l'opérateur : %d", len(d.op.requested))
+	}
+	req := d.op.requested[0]
+	if req.Project != "p" || req.Workflow != "factory/ask" || req.Resume.Predecessor != "run-1" || req.Resume.From != "decide" || req.Inputs.Names()[0] != "reponse_1" {
+		t.Errorf("demande de reprise : %+v", req)
+	}
+	// The resumed pod, with the token of run-9, fetches the state of the chain.
+	status, body = d.call(t, "GET", "/api/runs/run-9/state", nil, d.tokens.Token("run-9"))
+	if status != 200 || !strings.Contains(string(body), "exec-1") {
+		t.Fatalf("état du run repris : %d %s", status, body)
+	}
+	// The token of another run does not open it.
+	if status, _ = d.call(t, "GET", "/api/runs/run-9/state", nil, run1); status != 401 {
+		t.Errorf("jeton d'un autre run : %d", status)
+	}
+}
+
+func TestTheHealthEndpointAndAnUnsignedWebhookAnswerWithoutTheForge(t *testing.T) {
+	d := newDashboard(t)
+
+	if status, _ := d.call(t, "GET", "/healthz", nil, ""); status != 204 {
+		t.Errorf("santé : %d", status)
+	}
+	if status, _ := d.call(t, "POST", "/api/forge/webhook", map[string]any{}, ""); status != 401 {
+		t.Errorf("webhook sans signature : %d", status)
+	}
+}
+
+// changeForge is a fake forge that can read heads, files and directories, as the Forgejo adapter does.
+type changeForge struct{ noForge }
+
+func (changeForge) Commit(context.Context, string, string) (string, bool, error) {
+	return "", false, nil
+}
+func (changeForge) File(context.Context, string, string, string) ([]byte, bool, error) {
+	return nil, false, nil
+}
+func (changeForge) CloneURL(string) string { return "" }
+func (changeForge) Entries(context.Context, string, string, string) ([]string, bool, error) {
+	return nil, false, nil
+}
+func (changeForge) BranchURL(string, string) string { return "" }
+
+type treeForge struct{ changeForge }
+
+func (treeForge) Tree(context.Context, string, string, string) ([]string, bool, error) {
+	return nil, false, nil
+}
+
+// NEXUS_DASHBOARD_CHANGE_SOURCE picks the validator of « Prêt »: the working copy in NEXUS_DASHBOARD_REPO_DIR, or the
+// repository of the item on the forge, at the head of the branch the board reads.
+func TestChangeValidatorWiring(t *testing.T) {
+	t.Run("repo-dir validates in the working copy", func(t *testing.T) {
+		v, err := changeValidator(Config{ChangeSource: changeSourceRepoDir, RepoDir: "/repo"}, noForge{})
+		local, ok := v.(*openspec.Validator)
+		if err != nil || !ok || local.Dir != "/repo" {
+			t.Fatalf("validator %#v, error %v", v, err)
+		}
+	})
+	t.Run("forge validates in the repository of the item at the head of the stack branch", func(t *testing.T) {
+		v, err := changeValidator(Config{ChangeSource: changeSourceForge, StackBranch: "trunk"}, treeForge{})
+		remote, ok := v.(*openspec.ForgeValidator)
+		if err != nil || !ok || remote.Branch != "trunk" || remote.Files == nil {
+			t.Fatalf("validator %#v, error %v", v, err)
+		}
+	})
+	t.Run("forge without a forge that reads trees stops the startup", func(t *testing.T) {
+		_, err := changeValidator(Config{ChangeSource: changeSourceForge}, noForge{})
+		var usage *UsageError
+		if !errors.As(err, &usage) || usage.Variable != "NEXUS_DASHBOARD_CHANGE_SOURCE" || !errors.Is(err, errNoForgeFiles) {
+			t.Fatalf("error: %v", err)
+		}
+	})
+}
+
+func TestChangeProgressWiring(t *testing.T) {
+	cfg := Config{StackBranch: "main"}
+
+	directory := &application.ProjectDirectory{}
+
+	t.Run("a forge that reads files and directories gives a reader kept 30 s on the project directory", func(t *testing.T) {
+		reader := changeProgress(cfg, changeForge{}, directory)
+		if reader == nil {
+			t.Fatal("changeProgress returned nil for a forge that implements wiring.ChangeFiles")
+		}
+		if got, ok := reader.Directory.(*application.ProjectDirectory); !ok || got != directory {
+			t.Errorf("Directory = %#v, want the project directory given to changeProgress", reader.Directory)
+		}
+		if reader.TTL != 30*time.Second {
+			t.Errorf("TTL = %v, want 30s", reader.TTL)
+		}
+		if reader.Branch != "main" {
+			t.Errorf("Branch = %q, want main", reader.Branch)
+		}
+		if reader.Files == nil || reader.Now == nil {
+			t.Errorf("Files and Now must be set, got Files=%v Now set=%v", reader.Files, reader.Now != nil)
+		}
+	})
+
+	t.Run("the fake forge of the tests gives no reader", func(t *testing.T) {
+		if reader := changeProgress(cfg, noForge{}, directory); reader != nil {
+			t.Errorf("changeProgress = %+v, want nil", reader)
+		}
+	})
+
+	t.Run("build with the fake forge leaves the progress of the items unset", func(t *testing.T) {
+		d := newDashboard(t)
+		if d.app.svc.Progress != nil {
+			t.Errorf("svc.Progress = %#v, want nil", d.app.svc.Progress)
+		}
+	})
+}
+
+func TestProgressEvictionWired(t *testing.T) {
+	cfg, err := parse(env(map[string]string{
+		"NEXUS_DASHBOARD_DB": filepath.Join(t.TempDir(), "db.sqlite"), "NEXUS_OPERATOR_URL": "http://operator.test",
+		"NEXUS_DASHBOARD_REPOSITORIES": "gplanchat/susan",
+	}), func(name string) ([]byte, error) {
+		if name == "token-key" {
+			return []byte(strings.Repeat("k", 32)), nil
+		}
+		return []byte("secret"), nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := build(cfg, changeForge{}, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { a.db.Close() })
+
+	eviction, ok := a.runs.publisher.(wiring.ProgressEviction)
+	if !ok {
+		t.Fatalf("publisher of the runs = %T, want a wiring.ProgressEviction wrapping it", a.runs.publisher)
+	}
+	if eviction.Progress == nil || application.ChangeProgressReader(eviction.Progress) != a.svc.Progress {
+		t.Errorf("eviction.Progress = %p, want the reader of svc.Progress", eviction.Progress)
+	}
+	if _, silent := eviction.Next.(silentPublisher); !silent {
+		t.Errorf("eviction.Next = %T, want the silent publisher without a Mercure hub", eviction.Next)
+	}
+	if eviction.Runs == nil || eviction.Items == nil || eviction.Log == nil {
+		t.Errorf("eviction = %+v, want Runs, Items and Log set", eviction)
+	}
+}
+
+func TestEstimateCostsWired(t *testing.T) {
+	d := newDashboard(t)
+
+	costs, ok := d.app.svc.Costs.(wiring.EstimateCosts)
+	if !ok {
+		t.Fatalf("svc.Costs = %T, want a wiring.EstimateCosts", d.app.svc.Costs)
+	}
+	if costs.Repo != d.app.runs.repo {
+		t.Errorf("costs.Repo = %v, want the runs repository of the dashboard", costs.Repo)
+	}
+	if costs.Now == nil {
+		t.Error("costs.Now is nil, want the clock")
+	}
+}
+
+// Design D11: the dashboard checks the last run of an item at the operator before it starts another one.
+func TestRunActiveWired(t *testing.T) {
+	d := newDashboard(t)
+
+	activity, ok := d.app.svc.Activity.(wiring.RunActivity)
+	if !ok {
+		t.Fatalf("svc.Activity = %T, want a wiring.RunActivity", d.app.svc.Activity)
+	}
+	if activity.Op == nil {
+		t.Error("activity.Op is nil, want the operator client")
+	}
+}
+
+// Design D9: build sets LocalWrites, so that off a loopback host a cancellation needs NEXUS_DASHBOARD_SSO set to true.
+func TestWriteGateWired(t *testing.T) {
+	cancel := func(t *testing.T, d *dashboard) (int, []byte) {
+		t.Helper()
+		req, _ := http.NewRequest("POST", d.srv.URL+"/api/runs/r1/cancellation", nil)
+		req.Host = "dashboard.nexus.kube.home"
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		out, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, out
+	}
+
+	t.Run("without the sign-in a cancellation off a loopback host answers 403 sign_in_required", func(t *testing.T) {
+		d := newDashboardWith(t, map[string]string{"NEXUS_DASHBOARD_SSO": "false"})
+		status, body := cancel(t, d)
+		if status != http.StatusForbidden || !strings.Contains(string(body), `"sign_in_required"`) {
+			t.Errorf("cancellation = %d %s, want 403 sign_in_required", status, body)
+		}
+		if len(d.op.cancelled) != 0 {
+			t.Errorf("operator cancelled %v, want nothing", d.op.cancelled)
+		}
+	})
+
+	t.Run("behind the sign-in a cancellation off a loopback host reaches the operator", func(t *testing.T) {
+		d := newDashboardWith(t, map[string]string{"NEXUS_DASHBOARD_SSO": "true"})
+		status, body := cancel(t, d)
+		if status == http.StatusForbidden {
+			t.Errorf("cancellation = %d %s, want it passed on to the operator", status, body)
+		}
+		if len(d.op.cancelled) != 1 || d.op.cancelled[0] != "r1" {
+			t.Errorf("operator cancelled %v, want [r1]", d.op.cancelled)
+		}
+	})
+}

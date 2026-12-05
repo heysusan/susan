@@ -1,0 +1,130 @@
+{{- if .Values.forge.runner.enabled }}
+{{- $ns := .Values.forge.namespace }}
+{{- $r := .Values.forge.runner }}
+{{- $host := printf "forgejo.%s" .Values.domain }}
+{{- /* Offline registration: 40 hex characters shared by Forgejo (forgejo-cli actions register, run by the bootstrap Job) and
+the runner. The runner UUID is the hex of the first 16 characters, as forgejo-cli prints it; the bootstrap Job checks that. */}}
+{{- $secret := include "nexus.keep" (dict "ns" $ns "name" "forgejo-runner" "key" "secret" "default" (sha1sum (randAlphaNum 40))) }}
+{{- $id := printf "%x" (substr 0 16 $secret) }}
+{{- $uuid := printf "%s-%s-%s-%s-%s" (substr 0 8 $id) (substr 8 12 $id) (substr 12 16 $id) (substr 16 20 $id) (substr 20 32 $id) }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: forgejo-runner
+  namespace: {{ $ns }}
+  annotations: { helm.sh/resource-policy: keep }
+type: Opaque
+stringData:
+  secret: {{ $secret | quote }} # also the runner token: the whole 40 characters, not the part after the identifier
+---
+# Jobs run in containers of the Docker-in-Docker sidecar. They get no Docker access (docker_host "-"). Their only extra
+# mount is the public certificate of nexus-ca, so that checkout trusts https://{{ $host }}/, the ROOT_URL Forgejo gives them;
+# --add-host points that name at Traefik on the node (@HOST_IP@ is replaced at start with the node address).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: forgejo-runner
+  namespace: {{ $ns }}
+data:
+  config.yml: |
+    log: { level: info }
+    runner:
+      file: /data/.runner
+      capacity: {{ $r.capacity }}
+      timeout: 3h
+      envs:
+        NODE_EXTRA_CA_CERTS: /etc/nexus-ca/ca.crt
+        GIT_CONFIG_COUNT: "1"
+        GIT_CONFIG_KEY_0: http.https://{{ $host }}/.sslCAInfo
+        GIT_CONFIG_VALUE_0: /etc/nexus-ca/ca.crt
+      labels:
+        {{- range $r.labels }}
+        - {{ . | quote }}
+        {{- end }}
+    cache: { enabled: false }
+    container:
+      network: ""
+      privileged: false
+      options: "--add-host={{ $host }}:@HOST_IP@ --volume=/etc/nexus-ca:/etc/nexus-ca:ro"
+      valid_volumes: [/etc/nexus-ca]
+      docker_host: "-"
+    server:
+      connections:
+        forgejo:
+          url: http://forgejo.{{ $ns }}.svc:3000/
+          uuid: {{ $uuid }}
+          token_url: file:/secrets/token
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: forgejo-runner
+  namespace: {{ $ns }}
+  labels: { app.kubernetes.io/name: forgejo-runner }
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: { app.kubernetes.io/name: forgejo-runner }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: forgejo-runner }
+      annotations:
+        checksum/config: {{ printf "%s%v" $uuid $r | sha256sum }}
+    spec:
+      {{- with $r.node }}
+      nodeSelector: { kubernetes.io/hostname: {{ . }} }
+      {{- end }}
+      containers:
+        - name: runner
+          image: {{ $r.image }}
+          command: [/bin/sh, -c]
+          args:
+            - sed "s/@HOST_IP@/$HOST_IP/" /config/config.yml > /tmp/config.yml
+              && until nc -z 127.0.0.1 2375; do sleep 1; done
+              && exec forgejo-runner daemon --config /tmp/config.yml
+          env:
+            - { name: DOCKER_HOST, value: "tcp://127.0.0.1:2375" } # the runner only; jobs get no Docker host
+            - name: HOST_IP
+              valueFrom: { fieldRef: { fieldPath: status.hostIP } }
+          securityContext:
+            runAsUser: 1000
+            runAsGroup: 1000
+            allowPrivilegeEscalation: false
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { memory: 256Mi }
+          volumeMounts:
+            - { name: config, mountPath: /config, readOnly: true }
+            - { name: token, mountPath: /secrets, readOnly: true }
+            - { name: data, mountPath: /data }
+        # Docker daemon of the jobs. Privileged, listening on the pod loopback only, without TLS. Its images and containers
+        # live in an emptyDir: a restart of the pod starts from a clean daemon.
+        - name: dind
+          image: {{ $r.dindImage }}
+          # MTU under the one of Calico (VXLAN, at most 1450): with Docker's 1500, large packets of downloads from the
+          # internet are dropped and the connection is reset. It applies to the default bridge and to the networks the runner
+          # creates for each job.
+          args:
+            - dockerd
+            - --host=tcp://127.0.0.1:2375
+            - --tls=false
+            - --mtu={{ $r.mtu }}
+            - --default-network-opt=bridge=com.docker.network.driver.mtu={{ $r.mtu }}
+          env:
+            - { name: DOCKER_TLS_CERTDIR, value: "" }
+          securityContext: { privileged: true }
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+          volumeMounts:
+            - { name: docker, mountPath: /var/lib/docker }
+            - { name: nexus-ca, mountPath: /etc/nexus-ca, readOnly: true }
+      volumes:
+        - { name: config, configMap: { name: forgejo-runner } }
+        - name: token
+          secret: { secretName: forgejo-runner, items: [{ key: secret, path: token }] }
+        - name: nexus-ca
+          secret: { secretName: forgejo-tls, items: [{ key: ca.crt, path: ca.crt }] }
+        - { name: data, emptyDir: {} }
+        - { name: docker, emptyDir: {} }
+{{- end }}

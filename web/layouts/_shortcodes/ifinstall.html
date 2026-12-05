@@ -1,0 +1,2 @@
+{{/* Content shown only once the install is available (site.Params.installAvailable): {{< ifinstall >}}…{{< /ifinstall >}}. */}}
+{{ if site.Params.installAvailable }}{{ .Inner | .Page.RenderString }}{{ end }}

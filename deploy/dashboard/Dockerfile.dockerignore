@@ -1,0 +1,13 @@
+.git
+.go
+.worktrees
+.claude
+node_modules
+dashboard/node_modules
+spikes
+spike
+docs
+packs
+!packs/factory/workflows
+.npm-cache
+.cache

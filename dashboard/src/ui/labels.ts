@@ -1,0 +1,161 @@
+import type { ItemStatus } from '../domain/backlog';
+import type { BoardAction, Column } from '../domain/board';
+import type { Run, RunRequest, RunStatus, SourceEntry, StepStatus } from '../domain/run';
+import type { ConnectionState } from '../application/ports';
+import type { LoadFailure } from '../application/usecases';
+
+/** Le glyphe double la couleur : un statut ne repose jamais sur la couleur seule. */
+export const STATUS: Record<RunStatus | StepStatus, { glyph: string; label: string }> = {
+  pending: { glyph: '○', label: 'En attente' },
+  running: { glyph: '▶', label: 'En cours' },
+  completed: { glyph: '✓', label: 'Terminé' },
+  failed: { glyph: '✕', label: 'En échec' },
+  cancelled: { glyph: '–', label: 'Annulé' },
+  lost: { glyph: '?', label: 'Perdu' },
+  unknown: { glyph: '~', label: 'Issue inconnue' },
+};
+
+/** Un run qui a posé une question s'affiche par l'état de sa demande, jamais comme un échec. */
+export const REQUEST_STATUS: Record<RunRequest['state'], { glyph: string; label: string }> = {
+  open: { glyph: '⏸', label: 'En attente de votre réponse' },
+  answered: { glyph: '↪', label: 'Question répondue' },
+};
+
+/**
+ * Le statut d'un élément du backlog. U+FE0E force la présentation texte de ▶ et ⏸,
+ * que certains systèmes affichent sinon en emoji coloré.
+ */
+export const ITEM_STATUS: Record<ItemStatus, { glyph: string; label: string }> = {
+  backlog: { glyph: '○', label: 'Idée' },
+  ready: { glyph: '●', label: 'Prêt' },
+  'in-progress': { glyph: '▶︎', label: 'En cours' },
+  'awaiting-answer': { glyph: '⏸︎', label: 'En attente de votre réponse' },
+  'in-review': { glyph: '◎', label: 'En revue' },
+  done: { glyph: '✓', label: 'Terminé' },
+};
+
+/** Les colonnes du tableau, dans l'ordre de `COLUMNS`. U+FE0E force la présentation texte de ▶ et ⏸. */
+export const COLUMN: Record<Column, { glyph: string; label: string }> = {
+  idea: { glyph: '○', label: 'Idée' },
+  design: { glyph: '◐', label: 'Conception' },
+  ready: { glyph: '●', label: 'Prêt' },
+  'in-progress': { glyph: '▶︎', label: 'En cours' },
+  'awaiting-answer': { glyph: '⏸︎', label: 'Réponse attendue' },
+  'in-review': { glyph: '◎', label: 'En relecture' },
+  done: { glyph: '✓', label: 'Fait' },
+};
+
+/** Le libellé des actions d'une carte. */
+export const ACTION: Record<BoardAction, string> = {
+  draft: 'Rédiger le change',
+  review: 'Faire relire',
+  accept: 'Accepter',
+  revise: 'Traiter les remarques',
+  apply: 'Tout réaliser',
+  sync: 'Mettre à jour les spécifications',
+  archive: 'Archiver',
+  confirm: 'Prêt',
+  'pull-request': 'Ouvrir la pull request',
+};
+
+/** Le stade d'une carte du tableau, lu en texte. */
+export const STAGE = {
+  draft: 'Brouillon',
+  'accepted-on-branch': 'Acceptation à fusionner',
+  accepted: 'Accepté',
+  'archive-to-merge': 'Archive à fusionner',
+  'pull-request-to-open': 'Pull request à ouvrir',
+  unknown: 'progression inconnue',
+} as const;
+
+/** Le marqueur d'un élément bloqué. */
+export const BLOCKED: { glyph: string; label: string } = { glyph: '⊘', label: 'Bloqué' };
+
+/** Le statut affiché d'un run et sa classe CSS : la demande du run passe avant son statut. */
+export function runStatus(run: Run): { glyph: string; label: string; css: string } {
+  if (run.request != null) {
+    return { ...REQUEST_STATUS[run.request.state], css: run.request.state === 'open' ? 'status-waiting' : 'status-answered' };
+  }
+  return { ...STATUS[run.status], css: `status-${run.status}` };
+}
+
+/** Le lien vers la question d'une demande, dans la page « À traiter par vous ». Relatif, comme la navigation (shell.ts). */
+export const questionHref = (request: RunRequest): string => `requests#${encodeURIComponent(request.id)}`;
+
+/** La page d'un run. Relatif, comme la navigation : il vaut depuis `/` et depuis `/runs/<id>`, qui porte `<base href="../">`. */
+export const runHref = (id: string): string => `runs/${encodeURIComponent(id)}`;
+
+export const SOURCE_NAME: Record<SourceEntry['name'], string> = {
+  states: "Dossier d'états",
+  serve: 'Serveurs awf serve',
+  otlp: 'Traces OpenTelemetry',
+  operator: 'Opérateur',
+};
+
+export const SOURCE_STATE: Record<SourceEntry['state'], string> = {
+  available: 'disponible',
+  unavailable: 'indisponible',
+  disabled: 'désactivée',
+};
+
+export const CONNECTION: Record<ConnectionState, string> = {
+  idle: 'inactif',
+  connecting: 'connexion en cours',
+  connected: 'connecté',
+  reconnecting: 'reconnexion en cours',
+};
+
+/** Ce qui s'est passé, pourquoi, quoi faire. `subject` complète « n'a pas pu être chargé(e) ». */
+export function failureMessage(subject: string, reason: LoadFailure): { what: string; why: string; todo: string } {
+  switch (reason) {
+    case 'unreachable':
+      return {
+        what: `${subject} n'a pas pu être chargé.`,
+        why: 'Le serveur du dashboard ne répond pas.',
+        todo: 'Vérifiez que le dashboard est démarré et que votre connexion fonctionne, puis réessayez.',
+      };
+    case 'rejected':
+      return {
+        what: `${subject} n'a pas pu être chargé.`,
+        why: 'Le serveur du dashboard a rencontré un problème en traitant la demande.',
+        todo: 'Réessayez dans un instant. Si le problème continue, consultez les journaux du serveur.',
+      };
+    case 'not-found':
+      return {
+        what: `${subject} n'a pas été trouvé.`,
+        why: "Ce run n'existe pas ou n'est plus dans l'historique d'AWF.",
+        todo: 'Choisissez un autre run dans la liste.',
+      };
+  }
+}
+
+export const formatTime = (d: Date): string => d.toLocaleTimeString('fr-FR');
+
+export function formatDuration(ms: number): string {
+  const s = Math.round(ms / 1000);
+  if (s < 60) {
+    return `${s} s`;
+  }
+  const m = Math.floor(s / 60);
+  return m < 60 ? `${m} min ${s % 60} s` : `${Math.floor(m / 60)} h ${m % 60} min`;
+}
+
+const RELATIVE = new Intl.RelativeTimeFormat('fr', { numeric: 'auto' });
+const UNITS: readonly [Intl.RelativeTimeFormatUnit, number][] = [
+  ['year', 365 * 86_400_000],
+  ['month', 30 * 86_400_000],
+  ['day', 86_400_000],
+  ['hour', 3_600_000],
+  ['minute', 60_000],
+];
+
+/** « il y a 3 heures », « hier », « maintenant » : how long before `now` the date is, in the largest unit that fits. */
+export function formatRelative(date: Date, now: Date): string {
+  const elapsed = now.getTime() - date.getTime();
+  for (const [unit, ms] of UNITS) {
+    if (Math.abs(elapsed) >= ms) {
+      return RELATIVE.format(-Math.trunc(elapsed / ms), unit);
+    }
+  }
+  return 'maintenant';
+}

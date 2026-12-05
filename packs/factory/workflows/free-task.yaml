@@ -1,0 +1,86 @@
+name: free-task
+version: "1.0.0"
+description: >-
+  Une tâche d'un change qui n'est pas une tranche de code testée en RED puis GREEN : documentation, stack, essai.
+  Un agent la mène. Pour le code d'un hexagone (décrit dans .awf/factory.json), la revue complète de l'hexagone est la seule porte, avec la
+  même boucle de correction que tdd-slice (trois essais au plus). Pour les autres natures, aucun outil ne juge :
+  la tâche est cochée sans revue de code, et le message de l'étape de porte le dit.
+
+inputs:
+  - name: change
+    type: string
+    required: true
+  - name: slice
+    type: string
+    required: true
+    description: Le texte de la tâche.
+  - name: hexagon
+    type: string
+    required: true
+  - name: agent
+    type: string
+    default: claude
+
+states:
+  initial: work
+
+  work:
+    type: agent
+    provider: "{{.inputs.agent}}"
+    prompt_file: "{{.awf.prompts_dir}}/free-task.md"
+    options:
+      allowed_tools: "Read,Grep,Glob,Edit,Write,Bash"
+    timeout: 1800
+    on_success: gate_loop
+    on_failure: {message: "TÂCHE : l'agent n'a pas terminé.", status: 3}
+
+  # Porte : la revue de l'hexagone si la tâche touche du code, rien sinon.
+  gate_loop:
+    type: while
+    while: 'true'
+    break_when: 'states.gate.ExitCode == 0'
+    max_iterations: 3
+    body:
+      - gate
+      - fix
+    on_complete: final_gate
+
+  gate:
+    type: step
+    command: |
+      case "{{.inputs.hexagon}}" in
+        e2e|stack|docs) echo "Aucun outil ne juge une tâche de nature {{.inputs.hexagon}} : elle est cochée sans revue de code." ;;
+        *) bash {{.awf.scripts_dir}}/tdd-gate.sh review {{.inputs.hexagon}} ;;
+      esac
+    timeout: 1800
+    continue_on_error: true
+    transitions:
+      - when: 'states.gate.ExitCode == 0'
+        goto: done
+      - goto: fix
+    on_success: gate_loop
+
+  fix:
+    type: agent
+    provider: "{{.inputs.agent}}"
+    prompt_file: "{{.awf.prompts_dir}}/tdd-fix.md"
+    options:
+      allowed_tools: "Read,Grep,Glob,Edit,Write,Bash"
+    timeout: 1200
+    on_success: gate_loop
+    on_failure: {message: "TÂCHE : l'agent de correction n'a pas terminé.", status: 3}
+
+  final_gate:
+    type: step
+    command: |
+      case "{{.inputs.hexagon}}" in
+        e2e|stack|docs) echo "Aucun outil ne juge une tâche de nature {{.inputs.hexagon}}." ;;
+        *) bash {{.awf.scripts_dir}}/tdd-gate.sh final {{.inputs.hexagon}} ;;
+      esac
+    timeout: 1800
+    on_success: done
+    on_failure: {message: "REVIEW : toujours en échec après trois corrections. {{.states.final_gate.Output}}", status: 30}
+
+  done:
+    type: terminal
+    status: success

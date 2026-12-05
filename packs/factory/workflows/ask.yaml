@@ -1,0 +1,75 @@
+name: ask
+version: "1.0.0"
+description: >-
+  Workflow type d'une demande à une personne : le run pose sa question par le plugin nexus, s'arrête sur l'état terminal
+  `waiting` (le pod se termine, rien n'est occupé), puis reprend avec la réponse par `awf resume <run> --from check --input reponse_1=<réponse>`.
+  Copiez ses états `check`, `ask`, `pause`, `use`, `waiting` et `err` dans un workflow qui doit demander quelque chose ;
+  la convention complète est dans docs/demander-a-une-personne.md.
+
+inputs:
+  # Une entrée de réponse par question : les entrées d'un run persistent d'une reprise à l'autre.
+  - name: reponse_1
+    type: string
+    default: "none"
+    description: La réponse à la première question. La reprise la fournit ; ne la passez pas au lancement.
+
+states:
+  initial: before
+
+  # Le travail fait avant la question n'est pas rejoué à la reprise.
+  before:
+    type: step
+    command: echo avant >> trace.txt
+    on_success: check
+    on_failure: err
+
+  # L'étape de décision nommée : à la reprise (`--from check`) elle lit la réponse. Sans réponse, elle échoue et mène à la question.
+  # `awf resume` ne repart que d'une étape déjà exécutée, c'est pourquoi la reprise se fait ici et pas sur `use`.
+  check:
+    type: step
+    command: "test '{{.inputs.reponse_1}}' != 'none'"
+    on_success: use
+    on_failure: ask
+
+  # Le dépôt de la demande, par l'opération `ask` du plugin nexus. Le plugin la remet au destinataire du run, nexus-collector
+  # dans le pod ou nexus-operator, et l'opération ne réussit qu'à son accusé de réception. Le workflow ne nomme ni le run,
+  # ni une adresse, ni un jeton : le plugin les tient de l'environnement d'awf. `question_id` vaut `resume_step` quand il
+  # n'est pas donné ; les options s'écrivent séparées par des virgules.
+  ask:
+    type: operation
+    operation: nexus.ask
+    inputs:
+      kind: decision
+      question: "Quelle option choisir ?"
+      options: "A,B"
+      recommended: "A"
+      resume_step: check
+    on_success: pause
+    # Un dépôt en échec mène à l'état d'erreur, jamais à `waiting` : sinon le run attendrait une réponse que personne n'a reçue.
+    on_failure: err
+
+  # Sort en code 75 pour s'arrêter ; seul un dépôt confirmé arrive ici.
+  pause:
+    type: step
+    command: exit 75
+    on_success: use
+    on_failure: waiting
+
+  use:
+    type: step
+    command: echo "ANSWER={{.inputs.reponse_1}}"
+    on_success: done
+    on_failure: err
+
+  done:
+    type: terminal
+    status: success
+
+  # Le run attend une réponse. Se reconnaît à son nom, pas à son code de sortie (3, comme toute erreur).
+  waiting:
+    type: terminal
+    status: failure
+
+  err:
+    type: terminal
+    status: failure

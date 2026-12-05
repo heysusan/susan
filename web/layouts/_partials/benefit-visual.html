@@ -1,0 +1,20 @@
+{{/* Small looping visual of a benefit tile; decorative, its story is described by the tile text. */}}
+{{ if eq . "line" }}
+<div class="viz viz-line" aria-hidden="true">
+  <span class="track"><span class="pulse"></span></span>
+  <span class="node">worktree</span><span class="node">red</span><span class="node">green</span><span class="node">merge</span>
+</div>
+{{ else if eq . "runs" }}
+<div class="viz viz-runs" aria-hidden="true">
+  <span class="hi"></span>
+  <span class="row"><code>run 3</code><b class="chip c-run">running</b></span>
+  <span class="row"><code>run 2</code><b class="chip c-ask">question</b></span>
+  <span class="row"><code>run 1</code><b class="chip c-ok">completed</b></span>
+</div>
+{{ else if eq . "ask" }}
+<div class="viz viz-ask" aria-hidden="true">
+  <span class="live"><i></i></span><code>branch?</code><b class="chip c-ok answer">main</b>
+</div>
+{{ else if eq . "boxes" }}
+<div class="viz viz-boxes" aria-hidden="true">{{ range seq 8 }}<i></i>{{ end }}</div>
+{{ end }}

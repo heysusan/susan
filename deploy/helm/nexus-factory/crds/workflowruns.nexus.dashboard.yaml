@@ -1,0 +1,188 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: workflowruns.nexus.dashboard
+spec:
+  group: nexus.dashboard
+  scope: Namespaced
+  names:
+    kind: WorkflowRun
+    listKind: WorkflowRunList
+    plural: workflowruns
+    singular: workflowrun
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Workflow
+          type: string
+          jsonPath: .spec.workflow
+        - name: State
+          type: string
+          jsonPath: .status.state
+        - name: Step
+          type: string
+          jsonPath: .status.currentStep
+        - name: Age
+          type: date
+          jsonPath: .metadata.creationTimestamp
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          properties:
+            spec:
+              description: The request. It holds the names of the inputs and never their values, which live in a Secret.
+              type: object
+              required: [workflow]
+              x-kubernetes-validations:
+                - rule: self == oldSelf
+                  message: The spec of a WorkflowRun cannot change after its creation. Create another run instead.
+              properties:
+                workflow:
+                  type: string
+                  minLength: 1
+                inputNames:
+                  type: array
+                  items:
+                    type: string
+                    pattern: '^[-._a-zA-Z0-9]{1,253}$'
+                resume:
+                  description: Set by the operator for a run that resumes a suspended one. A client cannot set it.
+                  type: object
+                  required: [predecessor, from]
+                  properties:
+                    predecessor:
+                      type: string
+                      minLength: 1
+                    from:
+                      type: string
+                      minLength: 1
+            status:
+              description: What the operator writes back about the run.
+              type: object
+              properties:
+                state:
+                  type: string
+                  enum: [queued, starting, running, completed, failed, cancelled, lost]
+                currentStep:
+                  type: string
+                steps:
+                  description: Steps the agent reported, oldest first, at most 500. A step of a sub-workflow is named "<sub-workflow>/<step>".
+                  type: array
+                  maxItems: 500
+                  items:
+                    type: object
+                    required: [name, status]
+                    properties:
+                      name:
+                        type: string
+                      status:
+                        type: string
+                        enum: [running, completed, failed]
+                      startedAt:
+                        type: string
+                        format: date-time
+                      finishedAt:
+                        type: string
+                        format: date-time
+                      output:
+                        description: Fin de la sortie d'une étape en échec, bornée et masquée par l'agent ; gardée pour les 5 dernières.
+                        type: string
+                        maxLength: 4096
+                stepAt:
+                  type: string
+                  format: date-time
+                pluginAbsent:
+                  type: boolean
+                lastSeq:
+                  type: integer
+                  format: int64
+                  minimum: 0
+                seqs:
+                  description: Dernier numéro de séquence reçu de chaque émetteur autre que l'agent (plugin, collector).
+                  type: object
+                  additionalProperties:
+                    type: integer
+                    format: int64
+                    minimum: 0
+                lost:
+                  description: Plages de messages qu'un émetteur a déclarées perdues, de la plus ancienne à la plus récente.
+                  type: array
+                  maxItems: 32
+                  items:
+                    type: object
+                    required: [emitter, first, last]
+                    properties:
+                      emitter:
+                        type: string
+                      first:
+                        type: integer
+                        format: int64
+                        minimum: 1
+                      last:
+                        type: integer
+                        format: int64
+                        minimum: 1
+                lostCount:
+                  description: Nombre de messages perdus par émetteur sur tout le run.
+                  type: object
+                  additionalProperties:
+                    type: integer
+                    format: int64
+                    minimum: 0
+                requestedAt:
+                  type: string
+                  format: date-time
+                startedAt:
+                  type: string
+                  format: date-time
+                finishedAt:
+                  type: string
+                  format: date-time
+                lastBeat:
+                  type: string
+                  format: date-time
+                exitCode:
+                  type: integer
+                signal:
+                  type: string
+                cancelRequested:
+                  type: boolean
+                reason:
+                  type: string
+                field:
+                  type: string
+                message:
+                  description: Pourquoi le run a échoué hors d'awf (clone du dépôt, services, push de sa branche), avec `reason`. Ne contient aucun secret.
+                  type: string
+                push:
+                  description: Ce que l'espace de travail a fait de la branche courante du clone à la fin du run.
+                  type: object
+                  required: [status]
+                  properties:
+                    status:
+                      type: string
+                      enum: [pushed, unchanged, default_branch, detached, rejected, failed]
+                    branch:
+                      type: string
+                    commit:
+                      type: string
+                    message:
+                      type: string
+                reserved:
+                  description: The CPU and memory the pod of the run requests, recorded at its start.
+                  type: object
+                  required: [cpuMillicores, memoryBytes]
+                  properties:
+                    cpuMillicores:
+                      type: integer
+                      format: int64
+                      minimum: 0
+                    memoryBytes:
+                      type: integer
+                      format: int64
+                      minimum: 0

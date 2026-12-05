@@ -1,0 +1,332 @@
+// Package memory holds the in-memory adapters of the projects ports, for the tests of the application. They pass the same
+// contract suite as the SQLite adapter.
+package memory
+
+import (
+	"context"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/gplanchat/susan/internal/projects/application"
+	"github.com/gplanchat/susan/internal/projects/domain"
+)
+
+// DuplicateRequestError means a request already exists for this run and question id.
+type DuplicateRequestError struct {
+	Run        domain.RunID
+	QuestionID string
+}
+
+func (*DuplicateRequestError) Error() string {
+	return "A request already exists for this run and this question."
+}
+
+// Store holds items, requests and state files behind one lock.
+type Store struct {
+	mu        sync.Mutex
+	items     map[domain.ItemID]*domain.Item
+	requests  map[domain.RequestID]*domain.Request
+	states    map[domain.RunID][]byte
+	removals  map[domain.RunID]time.Time
+	confirmed map[domain.ItemID]domain.Creator
+	links     []runLink         // in the order they were linked
+	favorites map[string]string // owner in lower case -> the first spelling added
+}
+
+type runLink struct {
+	run, root domain.RunID
+	item      domain.ItemID
+	kind      domain.RunKind
+}
+
+func New() *Store {
+	return &Store{
+		items: map[domain.ItemID]*domain.Item{}, requests: map[domain.RequestID]*domain.Request{},
+		states: map[domain.RunID][]byte{}, removals: map[domain.RunID]time.Time{}, confirmed: map[domain.ItemID]domain.Creator{},
+	}
+}
+
+func (s *Store) Items() *ItemRepository        { return &ItemRepository{s} }
+func (s *Store) Requests() *RequestRepository  { return &RequestRepository{s} }
+func (s *Store) States() *StateStore           { return &StateStore{s} }
+func (s *Store) Confirmations() *Confirmations { return &Confirmations{s} }
+func (s *Store) Links() *RunLinks              { return &RunLinks{s} }
+
+var (
+	_ application.ItemRepository    = (*ItemRepository)(nil)
+	_ application.RequestRepository = (*RequestRepository)(nil)
+	_ application.StateStore        = (*StateStore)(nil)
+	_ application.Confirmations     = (*Confirmations)(nil)
+	_ application.RunLinks          = (*RunLinks)(nil)
+	_ application.FavoriteClients   = (*FavoriteClients)(nil)
+)
+
+type ItemRepository struct{ s *Store }
+
+func (r *ItemRepository) Save(_ context.Context, item *domain.Item) error {
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	r.s.items[item.ID()] = item
+	return nil
+}
+
+func (r *ItemRepository) Find(_ context.Context, id domain.ItemID) (*domain.Item, bool, error) {
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	item, ok := r.s.items[id]
+	return item, ok, nil
+}
+
+func (r *ItemRepository) All(context.Context) ([]*domain.Item, error) {
+	return r.filter(func(*domain.Item) bool { return true }), nil
+}
+
+func (r *ItemRepository) ByParent(_ context.Context, parent domain.ItemID) ([]*domain.Item, error) {
+	return r.filter(func(i *domain.Item) bool { return i.Parent() == parent }), nil
+}
+
+func (r *ItemRepository) filter(keep func(*domain.Item) bool) []*domain.Item {
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	var out []*domain.Item
+	for _, i := range r.s.items {
+		if keep(i) {
+			out = append(out, i)
+		}
+	}
+	sort.Slice(out, func(a, b int) bool { return out[a].ID() < out[b].ID() })
+	return out
+}
+
+type RequestRepository struct{ s *Store }
+
+func (r *RequestRepository) Deposit(_ context.Context, q *domain.Request, state []byte) error {
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	for _, other := range r.s.requests {
+		if other.Run() == q.Run() && other.QuestionID() == q.QuestionID() {
+			return &DuplicateRequestError{Run: q.Run(), QuestionID: q.QuestionID()}
+		}
+	}
+	r.s.requests[q.ID()] = q
+	if _, kept := r.s.states[q.Run()]; len(state) > 0 || !kept {
+		r.s.states[q.Run()] = append([]byte(nil), state...)
+	}
+	delete(r.s.removals, q.Run())
+	return nil
+}
+
+func (r *RequestRepository) Save(_ context.Context, q *domain.Request) error {
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	r.s.requests[q.ID()] = q
+	return nil
+}
+
+func (r *RequestRepository) Find(_ context.Context, id domain.RequestID) (*domain.Request, bool, error) {
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	q, ok := r.s.requests[id]
+	return q, ok, nil
+}
+
+func (r *RequestRepository) FindByQuestion(_ context.Context, run domain.RunID, questionID string) (*domain.Request, bool, error) {
+	found := r.filter(func(q *domain.Request) bool { return q.Run() == run && q.QuestionID() == questionID })
+	if len(found) == 0 {
+		return nil, false, nil
+	}
+	return found[0], true, nil
+}
+
+func (r *RequestRepository) Open(context.Context) ([]*domain.Request, error) {
+	return r.filter(func(q *domain.Request) bool { return q.State() == domain.RequestOpen }), nil
+}
+
+func (r *RequestRepository) ByItem(_ context.Context, item domain.ItemID) ([]*domain.Request, error) {
+	return r.filter(func(q *domain.Request) bool { return q.Item() == item }), nil
+}
+
+func (r *RequestRepository) ByRun(_ context.Context, run domain.RunID) ([]*domain.Request, error) {
+	out := r.filter(func(q *domain.Request) bool { return q.Run() == run })
+	sort.Slice(out, func(a, b int) bool { return out[a].Sequence() < out[b].Sequence() })
+	return out, nil
+}
+
+func (r *RequestRepository) filter(keep func(*domain.Request) bool) []*domain.Request {
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	var out []*domain.Request
+	for _, q := range r.s.requests {
+		if keep(q) {
+			out = append(out, q)
+		}
+	}
+	sort.Slice(out, func(a, b int) bool { return out[a].ID() < out[b].ID() })
+	return out
+}
+
+type StateStore struct{ s *Store }
+
+func (st *StateStore) State(_ context.Context, run domain.RunID) ([]byte, bool, error) {
+	st.s.mu.Lock()
+	defer st.s.mu.Unlock()
+	data, ok := st.s.states[run]
+	return append([]byte(nil), data...), ok, nil
+}
+
+func (st *StateStore) Put(_ context.Context, run domain.RunID, data []byte) error {
+	st.s.mu.Lock()
+	defer st.s.mu.Unlock()
+	st.s.states[run] = append([]byte(nil), data...)
+	delete(st.s.removals, run)
+	return nil
+}
+
+func (st *StateStore) Expire(_ context.Context, run domain.RunID, at time.Time) error {
+	st.s.mu.Lock()
+	defer st.s.mu.Unlock()
+	st.s.removals[run] = at
+	return nil
+}
+
+// Purge removes the state files whose removal time has passed, as the SQLite adapter does.
+func (st *StateStore) Purge(_ context.Context, now time.Time) (int64, error) {
+	st.s.mu.Lock()
+	defer st.s.mu.Unlock()
+	var n int64
+	for run, at := range st.s.removals {
+		if !at.After(now) {
+			delete(st.s.states, run)
+			delete(st.s.removals, run)
+			n++
+		}
+	}
+	return n, nil
+}
+
+type Confirmations struct{ s *Store }
+
+func (c *Confirmations) Confirmed(_ context.Context, id domain.ItemID) (bool, error) {
+	c.s.mu.Lock()
+	defer c.s.mu.Unlock()
+	_, ok := c.s.confirmed[id]
+	return ok, nil
+}
+
+func (c *Confirmations) Record(_ context.Context, id domain.ItemID, by domain.Creator, _ time.Time) error {
+	c.s.mu.Lock()
+	defer c.s.mu.Unlock()
+	if _, ok := c.s.confirmed[id]; !ok {
+		c.s.confirmed[id] = by
+	}
+	return nil
+}
+
+// RunLinks keeps the item and the chain of each run.
+type RunLinks struct{ s *Store }
+
+func (l *RunLinks) Link(_ context.Context, run domain.RunID, item domain.ItemID, root domain.RunID, kind domain.RunKind) error {
+	l.s.mu.Lock()
+	defer l.s.mu.Unlock()
+	for _, k := range l.s.links {
+		if k.run == run {
+			return nil
+		}
+	}
+	l.s.links = append(l.s.links, runLink{run: run, item: item, root: root, kind: kind})
+	return nil
+}
+
+func (l *RunLinks) ItemOf(_ context.Context, run domain.RunID) (domain.ItemID, bool, error) {
+	l.s.mu.Lock()
+	defer l.s.mu.Unlock()
+	for _, k := range l.s.links {
+		if k.run == run {
+			return k.item, true, nil
+		}
+	}
+	return "", false, nil
+}
+
+func (l *RunLinks) Root(_ context.Context, run domain.RunID) (domain.RunID, bool, error) {
+	l.s.mu.Lock()
+	defer l.s.mu.Unlock()
+	for _, k := range l.s.links {
+		if k.run == run {
+			return k.root, true, nil
+		}
+	}
+	return "", false, nil
+}
+
+func (l *RunLinks) Latest(_ context.Context, root domain.RunID) (domain.RunID, bool, error) {
+	l.s.mu.Lock()
+	defer l.s.mu.Unlock()
+	for i := len(l.s.links) - 1; i >= 0; i-- {
+		if l.s.links[i].root == root {
+			return l.s.links[i].run, true, nil
+		}
+	}
+	return "", false, nil
+}
+
+// Classify writes kind on the link of run when that link has an empty kind.
+func (l *RunLinks) Classify(_ context.Context, run domain.RunID, kind domain.RunKind) error {
+	l.s.mu.Lock()
+	defer l.s.mu.Unlock()
+	for i := range l.s.links {
+		if l.s.links[i].run == run && l.s.links[i].kind == "" {
+			l.s.links[i].kind = kind
+		}
+	}
+	return nil
+}
+
+func (l *RunLinks) LinksOf(_ context.Context, item domain.ItemID) ([]application.RunLink, error) {
+	l.s.mu.Lock()
+	defer l.s.mu.Unlock()
+	out := []application.RunLink{}
+	for _, k := range l.s.links {
+		if k.item == item {
+			out = append(out, application.RunLink{Run: k.run, Kind: k.kind})
+		}
+	}
+	return out, nil
+}
+
+// FavoriteClients implements application.FavoriteClients in memory.
+type FavoriteClients struct{ s *Store }
+
+func (s *Store) Favorites() *FavoriteClients { return &FavoriteClients{s} }
+
+func (f *FavoriteClients) Add(_ context.Context, owner string, _ time.Time) error {
+	f.s.mu.Lock()
+	defer f.s.mu.Unlock()
+	if f.s.favorites == nil {
+		f.s.favorites = map[string]string{}
+	}
+	if _, ok := f.s.favorites[strings.ToLower(owner)]; !ok {
+		f.s.favorites[strings.ToLower(owner)] = owner
+	}
+	return nil
+}
+
+func (f *FavoriteClients) Remove(_ context.Context, owner string) error {
+	f.s.mu.Lock()
+	defer f.s.mu.Unlock()
+	delete(f.s.favorites, strings.ToLower(owner))
+	return nil
+}
+
+func (f *FavoriteClients) All(context.Context) ([]string, error) {
+	f.s.mu.Lock()
+	defer f.s.mu.Unlock()
+	out := make([]string, 0, len(f.s.favorites))
+	for _, owner := range f.s.favorites {
+		out = append(out, owner)
+	}
+	sort.Slice(out, func(i, j int) bool { return strings.ToLower(out[i]) < strings.ToLower(out[j]) })
+	return out, nil
+}

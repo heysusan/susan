@@ -1,0 +1,36 @@
+# Stack of the runs of the test project: a database with a healthcheck, initialised from the repository, and a tool service
+# built from the repository, kept alive for nexus-exec.
+services:
+  db:
+    image: postgres:16-alpine
+    user: "70:70" # the postgres user of the alpine image: no capability needed to start
+    environment:
+      POSTGRES_PASSWORD: postgres
+    ports: ["5432:5432"] # not published by the docker engine
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      - ./docker/postgres/init.sql:/docker-entrypoint-initdb.d/10-init.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-h", "127.0.0.1"]
+      interval: 1s
+      retries: 60
+  tools:
+    build: ./docker/tools
+    user: "${UID}:${GID}"
+    working_dir: /app
+    command: ["sleep", "infinity"]
+    environment:
+      PGPASSWORD: postgres
+    labels:
+      nexus.exec: "sh,psql"
+    volumes:
+      - ./app:/app
+    networks: [default, proxy]
+    depends_on:
+      db:
+        condition: service_healthy
+volumes:
+  db-data: {}
+networks:
+  proxy:
+    external: true

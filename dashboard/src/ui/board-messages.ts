@@ -1,0 +1,241 @@
+import type { BacklogFailure } from '../application/backlog';
+import type { Estimate, PlanFailure } from '../application/board';
+import type { OperatorRefusal } from '../application/errors';
+import type { CancelOutcome } from '../application/run-control';
+import type { BacklogItem } from '../domain/backlog';
+import { WORKFLOW_OF, type ActionOffer, type BoardAction, type Column, type DisabledReason, type RunAction } from '../domain/board';
+import { formatEuros, formatTokens } from '../domain/costs';
+import { backlogFailure, UNTYPED_NAME } from './backlog-messages';
+import type { RunCause, RunProgress } from '../domain/kanban';
+import { ACTION, STATUS } from './labels';
+
+/** What brings a card into each column, shown when the column is empty. */
+export const EMPTY_COLUMN: Record<Column, string> = {
+  idea: "Une idée saisie sur la page Backlog apparaît ici tant qu'aucun change n'est rédigé pour elle.",
+  design: 'Une idée apparaît ici dès que « Rédiger le change » lance la rédaction de son change.',
+  ready: 'Un change accepté apparaît ici une fois que vous le confirmez avec « Prêt ».',
+  'in-progress': 'Un change apparaît ici quand « Tout réaliser » lance son run.',
+  'awaiting-answer': "Un change apparaît ici quand son run attend votre réponse à une question.",
+  'in-review': 'Un change apparaît ici quand son run termine et attend votre relecture.',
+  done: 'Un change apparaît ici une fois livré.',
+};
+
+const branch = (item: BacklogItem): string => `docs/propose-${item.change ?? ''}`;
+
+const openTasks = (count: number): string => (count === 1 ? '1 tâche encore ouverte' : `${count} tâches encore ouvertes`);
+
+/** The text next to a disabled action: what happened and what to do. */
+export function disabledReason(reason: DisabledReason, offer: ActionOffer, item: BacklogItem): string {
+  switch (reason) {
+    case 'no-project':
+      return `Cette idée n'a pas de projet : le run ne sait pas dans quel dépôt travailler. Attribuez-lui un projet ci-dessous, puis cliquez sur « ${ACTION[offer.action]} ».`;
+    case 'open-tasks':
+      return `Le change a ${openTasks(offer.openTasks)} dans tasks.md. Terminez-les avec « Tout réaliser », puis cliquez sur « ${ACTION[offer.action]} ».`;
+    case 'no-tasks':
+      return "Aucune tâche numérotée n'a été lue dans le tasks.md du change. Vérifiez que tasks.md existe sur la branche du change et que ses tâches sont numérotées.";
+    case 'drafting-branch-left':
+      return `La branche ${branch(item)} existe encore alors que l'acceptation est sur main. Si elle porte une mise à jour des spécifications, fusionnez-la sur la forge ; supprimez-la ensuite, puis cliquez de nouveau sur « ${ACTION[offer.action]} ».`;
+    case 'review-not-in-runs':
+      return `La relecture ne se lance pas encore depuis le tableau : elle vous pose ses remarques bloquantes, et le tableau ne les affiche pas encore. Lancez /flow:review ${item.change ?? ''} depuis Claude Code, puis cliquez sur « Accepter ».`;
+    case 'untyped-name':
+      return UNTYPED_NAME;
+    case 'no-build-branch':
+      return "La branche de build du change n'apparaît pas encore sur la forge : la pull request n'a pas de branche à fusionner. Rechargez la page dans un instant ; si la branche manque toujours, relancez l'application du change.";
+    case 'all-tasks-done': {
+      const tasks = item.progress?.known === true ? item.progress.tasks : null;
+      const count = tasks === null ? '' : ` (${tasks.done} / ${tasks.total})`;
+      return `Toutes les tâches de tasks.md sont cochées${count} : un nouveau run n'aurait rien à réaliser. Ouvrez la pull request du change sur la forge.`;
+    }
+  }
+}
+
+/** Why the progress of a card is unknown, and what to do. */
+export function progressReason(reason: 'untracked-project' | 'forge-unavailable', item: BacklogItem): string {
+  return reason === 'untracked-project'
+    ? `L'opérateur ne déclare aucun dépôt de la forge du cluster pour le projet ${item.project ?? ''}. Déclarez-le avec nexusadm project create --repository, ou ajoutez-le à NEXUS_PROJECTS, puis rechargez la page.`
+    : "L'état du change ne peut pas être lu sur la forge pour le moment. Rechargez la page dans un instant.";
+}
+
+export type StageLine = 'accepted-on-branch' | 'accepted' | 'archive-to-merge' | 'pull-request-to-open';
+
+/** The line under the stage of a card. */
+export function stageLine(stage: StageLine, item: BacklogItem): string {
+  switch (stage) {
+    case 'accepted-on-branch':
+      return `L'acceptation est sur la branche ${branch(item)}. Fusionnez-la sur la forge.`;
+    case 'accepted':
+      return `« Prêt » valide le change sur la branche main du dépôt ${item.project ?? ''}, sur la forge : une fusion y est vue tout de suite. Sur le poste, le tableau de bord le valide dans sa copie locale du dépôt : faites-y d'abord un git pull.`;
+    case 'archive-to-merge':
+      return `L'archive est sur la branche ${branch(item)}. Fusionnez-la sur la forge.`;
+    case 'pull-request-to-open': {
+      const changeBranch = item.progress?.known === true ? item.progress.changeBranch : null;
+      return changeBranch === null
+        ? 'Toutes les tâches sont faites. La pull request de sa branche reste à ouvrir.'
+        : `Toutes les tâches sont faites sur la branche ${changeBranch}. Sa pull request reste à ouvrir.`;
+    }
+  }
+}
+
+export const NO_ESTIMATE = "Pas encore d'estimation";
+
+/** The launch button while the first run of a repository prepares its cluster project, before the run starts. */
+export const PREPARING_PROJECT = 'Préparation du projet…';
+
+/** The estimate after a launching action: median amount and tokens, or `NO_ESTIMATE`. */
+export function formatEstimate(estimate: Estimate | null): string {
+  const median = estimate?.median ?? null;
+  return median === null ? NO_ESTIMATE : `${formatEuros(median.totalMicros)} · ${formatTokens(median.tokens)} · estimation`;
+}
+
+export const CORRECTIONS_REQUIRED = 'Saisissez les corrections à apporter au change.';
+
+export const RUN_ACTIVE =
+  "Aucun nouveau run n'a démarré : un run de cette idée est déjà en cours, lancé depuis une autre page. Rechargez la page pour le suivre.";
+
+/** The refusal of the operator for a launch: its title, then what to do. */
+export function launchNotStarted(action: BoardAction, refusal: OperatorRefusal | null): string {
+  return refusal === null
+    ? `Le run n'a pas démarré : l'opérateur l'a refusé sans en donner la raison. Consultez ses journaux, puis cliquez de nouveau sur « ${ACTION[action]} ».`
+    : `Le run n'a pas démarré. ${refusal.title.replace(/\.$/, '')}. ${refusal.hint}`;
+}
+
+/** Why the pull request of a card was not opened: the refusal of the server when it gives one, else the failure of the call. */
+export function pullRequestNotOpened(reason: BacklogFailure, refusal: OperatorRefusal | null, change: string | null): string {
+  if (refusal !== null) {
+    return `La pull request n'a pas été ouverte. ${refusal.title.replace(/\.$/, '')}. ${refusal.hint}`;
+  }
+  return reason === 'unreachable'
+    ? "Le serveur du tableau de bord ne répond pas : la pull request a pu s'ouvrir ou non. Vérifiez que le serveur tourne, puis rechargez la page ; si la carte est toujours « En cours », cliquez de nouveau sur « Ouvrir la pull request »."
+    : backlogFailure(reason, change);
+}
+
+/** Why the board could not read the items, and what to do. */
+export function boardReadFailure(reason: 'unreachable' | 'rejected'): string {
+  return reason === 'unreachable'
+    ? "Le serveur du tableau de bord ne répond pas : le tableau n'a pas pu lire les idées. Vérifiez que le serveur tourne, puis rechargez la page."
+    : "Le serveur du tableau de bord a refusé la lecture des idées. Rechargez la page dans un instant.";
+}
+
+/** What became of the cancellation of a run, and what to do. */
+export function cancelMessage(outcome: CancelOutcome): string {
+  if (outcome.kind === 'requested') {
+    return "Annulation demandée. Le run s'arrête dans quelques secondes, et cette page l'affiche alors comme annulé.";
+  }
+  switch (outcome.reason) {
+    case 'run-finished':
+      return "Le run s'est terminé avant l'annulation, rien n'a été arrêté. Son résultat reste affiché sur cette page.";
+    case 'run-not-found':
+      return "L'opérateur ne liste plus ce run, rien n'a été arrêté. Rechargez la page pour voir son dernier état.";
+    case 'unreachable':
+      return "L'opérateur n'a pas répondu, rien n'a été arrêté. Réessayez dans un moment.";
+    case 'cross-site':
+      return "L'annulation venait d'une autre page que celle du tableau de bord, rien n'a été arrêté. Rechargez la page du run, puis recommencez.";
+    case 'rejected':
+      return "Le serveur du tableau de bord a renvoyé une erreur à l'annulation, rien n'a été arrêté. Rechargez la page, puis recommencez.";
+  }
+}
+
+/** The line under the title of the kanban page. */
+export const boardSummary = (cards: number, clients: number): string =>
+  `${cards} ${cards === 1 ? 'carte' : 'cartes'}, ${clients} ${clients === 1 ? 'client' : 'clients'}`;
+
+/** The button under a column that holds more cards than it shows. */
+export const moreCards = (count: number): string => (count === 1 ? 'Afficher 1 carte de plus' : `Afficher ${count} cartes de plus`);
+
+/** The error of the view form sent without a name. */
+export const VIEW_NAME_REQUIRED = 'Saisissez un nom pour la vue, par exemple « Acme en retard », puis enregistrez.';
+
+/** The notice of a view saved while the browser blocks its storage. */
+export const viewKeptOnPage = (name: string): string =>
+  `La vue « ${name} » n'est gardée que sur cette page : le navigateur bloque le stockage local de ce site. Autorisez-le dans les réglages du navigateur pour la retrouver à votre prochaine visite.`;
+
+/** Where a run failed outside awf, by the reason code the operator gives. */
+const FAILED_AT: Readonly<Record<string, string>> = {
+  WorkspaceCloneFailed: 'au clonage du dépôt',
+  BranchPushRejected: "à l'envoi de la branche",
+  BranchPushFailed: "à l'envoi de la branche",
+};
+
+/** The line of a failed or lost run on its card: its status, where it failed, and the summary of the failure. */
+export function failureLine(status: 'failed' | 'lost', cause: RunCause): string {
+  const where = cause.step !== null ? `à l'étape ${cause.step}` : cause.reason === null ? undefined : FAILED_AT[cause.reason];
+  const head = where === undefined ? STATUS[status].label : `${STATUS[status].label} ${where}`;
+  return cause.summary === null ? head : `${head} : ${cause.summary}`;
+}
+
+const PLAN_FIELD: Record<'priority' | 'milestone', string> = { priority: 'La priorité', milestone: 'La milestone' };
+
+/** Why a change of the priority or the milestone of a card was not saved, the value the card shows again, and what to do. */
+export function planFailure(field: 'priority' | 'milestone', reason: PlanFailure, shown: string): string {
+  const head = `${PLAN_FIELD[field]} n'a pas été modifiée`;
+  switch (reason) {
+    case 'unreachable':
+      return `${head} : le serveur du tableau de bord ne répond pas. La carte reprend ${shown}. Vérifiez que le serveur tourne, puis choisissez de nouveau.`;
+    case 'rejected':
+      return `${head} : le serveur du tableau de bord a renvoyé une erreur. La carte reprend ${shown}. Rechargez la page, puis choisissez de nouveau.`;
+    case 'cross-site':
+      return `${head} : la demande venait d'une autre page que celle du tableau de bord. La carte reprend ${shown}. Rechargez la page du tableau de bord, puis choisissez de nouveau.`;
+    case 'item-not-found':
+      return `${head} : cette carte n'existe plus, elle a été supprimée depuis l'affichage de la page. Rechargez la page.`;
+    case 'milestone-unknown':
+      return `${head} : cette milestone n'appartient plus au dépôt de la carte. La carte reprend ${shown}. Refermez puis rouvrez « Modifier » pour relire les milestones, puis choisissez-en une autre.`;
+  }
+}
+
+/** The note of the panel « Modifier » of a card without repository. */
+export const NO_REPOSITORY_MILESTONES = "Cette carte n'a pas de dépôt de la forge : aucune milestone n'est à proposer. Donnez-lui comme projet un dépôt de la forge pour en choisir une.";
+
+export const MILESTONES_LOADING = 'Lecture des milestones…';
+
+/** The note of the panel « Modifier » when the milestones of the repository could not be read. */
+export const milestonesUnread = (repository: string): string =>
+  `Les milestones de ${repository} n'ont pas pu être lues : le serveur du tableau de bord ne répond pas ou a renvoyé une erreur. La milestone de la carte reste inchangée. Refermez puis rouvrez « Modifier » pour réessayer.`;
+
+/** The note of the panel « Modifier » when the forge was never read for the repository. */
+export const milestonesUnavailable = (repository: string): string =>
+  `La forge n'a pas encore pu être lue pour ${repository} : aucune milestone n'est à proposer. Refermez puis rouvrez « Modifier » dans quelques minutes.`;
+
+/** The name of the workflow of each action, as a card reads a run of it. */
+const RUN_OF_ACTION: Record<RunAction, string> = {
+  draft: 'Rédaction du change',
+  review: 'Relecture du change',
+  accept: 'Acceptation du change',
+  revise: 'Traitement des remarques',
+  apply: 'Réalisation des tâches',
+  sync: 'Mise à jour des spécifications',
+  archive: 'Archivage du change',
+};
+
+const RUN_WORKFLOW: ReadonlyMap<string, string> = new Map(
+  (Object.keys(WORKFLOW_OF) as RunAction[]).map((a) => [WORKFLOW_OF[a], RUN_OF_ACTION[a]]),
+);
+
+/** The readable name of a workflow; its name as awf writes it for a workflow the board does not launch. */
+export const workflowLabel = (workflow: string): string => RUN_WORKFLOW.get(workflow) ?? workflow;
+
+/** The line of an active run: its workflow, then the step X of Y and its name, or the name alone when the total is unknown. */
+export function runStepLine(p: RunProgress): string {
+  const head = workflowLabel(p.workflow);
+  if (p.currentStep === null) {
+    return head;
+  }
+  return p.stepsTotal === null
+    ? `${head} · étape : ${p.currentStep}`
+    : `${head} · étape ${Math.min(p.stepsDone + 1, p.stepsTotal)} sur ${p.stepsTotal} : ${p.currentStep}`;
+}
+
+/** How long a run has been running, to the minute. */
+export function runningSince(startedAt: Date, now: Date): string {
+  const minutes = Math.max(0, Math.floor((now.getTime() - startedAt.getTime()) / 60_000));
+  if (minutes < 1) {
+    return "depuis moins d'une minute";
+  }
+  return minutes < 60 ? `depuis ${minutes} min` : `depuis ${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, '0')}`;
+}
+
+/** The tasks of tasks.md that are checked. */
+export const tasksLine = (done: number, total: number): string => `${done} ${done <= 1 ? 'tâche' : 'tâches'} sur ${total}`;
+
+/** The value of the bar of the steps of a run, read by a screen reader. */
+export const stepsDoneText = (done: number, total: number): string =>
+  `${done} ${done <= 1 ? 'étape terminée' : 'étapes terminées'} sur ${total}`;

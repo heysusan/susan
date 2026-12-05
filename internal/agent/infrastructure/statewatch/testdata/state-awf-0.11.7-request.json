@@ -1,0 +1,43 @@
+{
+  "WorkflowID": "557a4766-39b6-4854-9cfa-ea4ba25c2832",
+  "WorkflowName": "ask",
+  "ParentRunID": "",
+  "Status": "failed",
+  "CurrentStep": "waiting",
+  "ExitCode": 75,
+  "Inputs": {},
+  "States": {
+    "pause": {
+      "Name": "pause",
+      "Status": "failed",
+      "Output": "journal de l étape\n{\"awf_request\": {\"kind\": \"decision\", \"question\": \"A ou B ?\", \"options\": [\"A\", \"B\"], \"resume_step\": \"use\"}}\n",
+      "Stderr": "",
+      "ExitCode": 75,
+      "Attempt": 1,
+      "Error": "step execution failed",
+      "StartedAt": "2026-11-01T15:52:45.222126129+01:00",
+      "CompletedAt": "2026-11-01T15:52:45.234887462+01:00",
+      "Response": null,
+      "JSON": null,
+      "Conversation": null,
+      "TokensUsed": 0,
+      "TokensInput": 0,
+      "TokensOutput": 0,
+      "TokensEstimated": false,
+      "OutputPath": "",
+      "StderrPath": "",
+      "Truncated": false,
+      "Data": null
+    }
+  },
+  "Env": {},
+  "StartedAt": "2026-11-01T15:52:45.217825357+01:00",
+  "UpdatedAt": "2026-11-01T15:52:45.237027378+01:00",
+  "CompletedAt": "2026-11-01T15:52:45.237026978+01:00",
+  "CurrentLoop": null,
+  "CallStack": null,
+  "HistoryRecordID": "3feb1690-1a23-42fe-a654-2d8300f220a7",
+  "HistoryAttempt": 1,
+  "PreviousHistoryRecordID": "",
+  "HistoryRecorded": true
+}

@@ -1,0 +1,956 @@
+openapi: 3.0.3
+info:
+  title: API de l'opérateur
+  version: 0.1.0
+  description: |
+    Interface HTTPS de l'opérateur de runs : elle demande, liste, suit et annule des runs, et lit la consommation de
+    jetons. Son client est le tableau de bord, qui relaie les commandes de `susan`. Les réponses portent les champs du
+    contrat de `susan` (`docs/susan.md`, schéma `docs/susan/output.schema.json`). Une réponse ne contient jamais la valeur d'une entrée, seulement son nom.
+servers:
+  - url: https://operator.example.test
+security:
+  - bearer: []
+paths:
+  /v1/runs:
+    post:
+      operationId: submitRun
+      summary: Demande un run
+      description: |
+        Le run démarre aussitôt si le projet et le plafond global ont une place libre, sinon il attend dans la file du
+        projet (`state: queued` et `queue_position`). Les valeurs des entrées vont dans un `Secret` du projet, jamais
+        dans la ressource du run.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Submission" }
+      responses:
+        "201":
+          description: Le run tel que l'opérateur le connaît après la demande.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Run" }
+        "400": { $ref: "#/components/responses/InvalidRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/InvalidRequest" }
+        "503": { $ref: "#/components/responses/Unreachable" }
+    get:
+      operationId: listRuns
+      summary: Liste les runs, le plus récent d'abord
+      parameters:
+        - { name: project, in: query, schema: { type: string } }
+        - { name: state, in: query, schema: { $ref: "#/components/schemas/State" } }
+      responses:
+        "200":
+          description: Les runs qui correspondent aux filtres.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [runs]
+                properties:
+                  runs:
+                    type: array
+                    items: { $ref: "#/components/schemas/Run" }
+        "400": { $ref: "#/components/responses/InvalidRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "503": { $ref: "#/components/responses/Unreachable" }
+  /v1/runs/{id}:
+    get:
+      operationId: getRun
+      summary: Lit l'état d'un run
+      parameters:
+        - { $ref: "#/components/parameters/RunId" }
+      responses:
+        "200":
+          description: Le run, avec l'historique de ses étapes (`steps`).
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Run" }
+                  - type: object
+                    required: [steps]
+                    properties:
+                      steps:
+                        type: array
+                        maxItems: 500
+                        description: >-
+                          Les étapes que l'agent a rapportées d'après le fichier d'état d'AWF, dans l'ordre où elles ont
+                          commencé. Une étape de sous-workflow est nommée `<sous-workflow>/<étape>`. Une étape exécutée de
+                          nouveau (boucle, nouvel essai) a une entrée par exécution. Au plus 500 entrées.
+                        items: { $ref: "#/components/schemas/Step" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Unreachable" }
+  /v1/runs/{id}/cancel:
+    post:
+      operationId: cancelRun
+      summary: Annule un run en file ou en cours
+      description: Un run en file ou au démarrage s'arrête aussitôt ; un run en cours s'arrête quand l'agent confirme.
+      parameters:
+        - { $ref: "#/components/parameters/RunId" }
+      responses:
+        "200":
+          description: Le run après la demande d'annulation.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Run" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: Le run est déjà terminé (`run_terminal`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "503": { $ref: "#/components/responses/Unreachable" }
+  /v1/runs/{id}/events:
+    get:
+      operationId: followRun
+      summary: Suit un run jusqu'à son état terminal
+      description: |
+        Une ligne JSON par changement d'état ou d'étape, la première donnant l'état courant. Le flux se termine avec
+        la première ligne d'un état terminal.
+      parameters:
+        - { $ref: "#/components/parameters/RunId" }
+      responses:
+        "200":
+          description: Un `Event` par ligne.
+          content:
+            application/x-ndjson:
+              schema: { $ref: "#/components/schemas/Event" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Unreachable" }
+  /v1/usage:
+    get:
+      operationId: readUsage
+      summary: Totalise les jetons d'un projet par modèle
+      parameters:
+        - { name: project, in: query, required: true, schema: { type: string } }
+        - { name: since, in: query, description: "RFC 3339. Défaut : 24 heures avant `until`.", schema: { type: string, format: date-time } }
+        - { name: until, in: query, description: "RFC 3339. Défaut : maintenant. `since` précède `until`.", schema: { type: string, format: date-time } }
+      responses:
+        "200":
+          description: La consommation de la période, un groupe par modèle.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Usage" }
+        "400": { $ref: "#/components/responses/InvalidRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "503": { $ref: "#/components/responses/Unreachable" }
+  /v1/projects:
+    get:
+      operationId: listProjects
+      summary: Liste les projets de l'opérateur et leur dépôt
+      description: |
+        Les projets triés par nom. `repository` est absent pour un projet sans dépôt. Cette route demande le jeton des runs.
+      security:
+        - bearer: []
+      responses:
+        "200":
+          description: Les projets de l'opérateur.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectList" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "503":
+          description: |
+            Ce binaire de l'opérateur n'a pas de source de projets (`project_list_off`), ou l'opérateur ne joint pas le
+            cluster (`unreachable`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+    post:
+      operationId: prepareProject
+      summary: Prépare un projet, ou complète la préparation d'un projet existant
+      description: |
+        Déroule dans l'ordre les étapes de la préparation (namespace, file, politique réseau, Role de l'opérateur, certificat
+        des agents, compte de service Forgejo, Secret `nexus-agent-credentials`, avec la clé du modèle de la demande ou, à défaut,
+        celle du cluster) et s'arrête à la première qui échoue. Chaque
+        étape se refait sans dommage : relancer la demande complète ce qui manque. La clé du modèle n'est ni journalisée ni
+        renvoyée. Cette route demande le jeton d'administration de l'opérateur, distinct de celui des runs.
+      security:
+        - admin: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ProjectPreparation" }
+      responses:
+        "200":
+          description: L'état de chaque étape ; `ready` vaut vrai quand toutes sont faites.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectState" }
+        "400": { $ref: "#/components/responses/InvalidRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "409":
+          description: |
+            Le namespace existe et n'est pas un projet nexus (`namespace_foreign`), ou le projet a déjà un autre dépôt
+            (`repository_conflict`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: Nom de projet ou dépôt refusé (`project_name_invalid`, `repository_invalid`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "503":
+          description: L'opérateur n'a pas de jeton d'administration (`admin_disabled`), ou ne joint pas le cluster (`unreachable`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /v1/model-credential:
+    get:
+      operationId: getModelCredential
+      summary: Dit si la clé du modèle du cluster est posée, son type et sa date, jamais sa valeur
+      security:
+        - admin: []
+      responses:
+        "200":
+          description: L'état de la clé du modèle du cluster.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ModelCredentialState" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "503":
+          description: L'opérateur n'a pas de jeton d'administration (`admin_disabled`), ou ne joint pas le cluster (`unreachable`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+    put:
+      operationId: setModelCredential
+      summary: Pose ou remplace la clé du modèle du cluster
+      description: |
+        La clé va dans le Secret `nexus-model-credential` du namespace de l'opérateur, sous `claude-code-oauth-token` quand
+        elle commence par `sk-ant-oat01-`, sous `anthropic-api-key` sinon. Un projet sans clé propre la reçoit dans son Secret
+        `nexus-agent-credentials` à sa préparation ; un projet qui utilise la clé du cluster reçoit la nouvelle à son prochain
+        run. Un projet qui a reçu une clé propre (`api_key` ou `oauth_token` d'une préparation ou d'un remplacement) la garde.
+        La clé n'est ni journalisée ni renvoyée.
+      security:
+        - admin: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ModelCredential" }
+      responses:
+        "200":
+          description: L'état de la clé du modèle du cluster après l'écriture.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ModelCredentialState" }
+        "400": { $ref: "#/components/responses/InvalidRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422":
+          description: La clé est vide ou contient un espace (`model_credential_invalid`). Rien n'a changé.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "503":
+          description: |
+            L'opérateur n'a pas de jeton d'administration (`admin_disabled`), le Secret `nexus-model-credential` manque parce
+            que le chart est plus ancien que l'opérateur (`model_credential_store_missing`), ou l'opérateur ne joint pas le
+            cluster (`unreachable`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /v1/projects/{name}/credentials:
+    post:
+      operationId: rotateProjectCredentials
+      summary: Remplace le jeton Forgejo d'un projet, et sa clé du modèle si la demande en porte une
+      description: |
+        L'opérateur émet un nouveau jeton du compte de service Forgejo du projet, supprime les anciens et l'écrit dans le
+        Secret `nexus-agent-credentials`. Un run en cours garde les valeurs montées à son démarrage. La clé du modèle n'est
+        ni journalisée ni renvoyée.
+      security:
+        - admin: []
+      parameters:
+        - { name: name, in: path, required: true, schema: { type: string } }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                api_key: { type: string, writeOnly: true, description: "Nouvelle clé de l'API du modèle ; retire le jeton OAuth. Absente : rien ne change." }
+                oauth_token: { type: string, writeOnly: true, description: "Nouveau jeton OAuth de Claude Code, à la place de api_key ; retire la clé. Jamais avec api_key." }
+      responses:
+        "204": { description: Les identifiants sont remplacés. }
+        "400": { $ref: "#/components/responses/InvalidRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "502":
+          description: Forgejo a répondu à un appel de l'opérateur par un statut inattendu (`forge_refused`) ; le titre nomme l'appel et le statut.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "503":
+          description: L'opérateur n'a pas de jeton d'administration (`admin_disabled`), ou ne joint pas le cluster ou la forge.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /v1/repositories/{owner}/{repo}/project:
+    post:
+      operationId: prepareRepositoryProject
+      summary: Fait d'un dépôt du Forgejo du cluster un projet, ou reprend la préparation de son projet
+      description: |
+        Le tableau de bord appelle cette route au premier run d'un dépôt. L'opérateur vérifie que le dépôt existe sur la
+        forge du cluster, cherche son projet dans le registre (ressources `Project`, nom comparé sans tenir compte de la
+        casse), et à défaut attribue un identifiant `prj-` suivi de 8 caractères base 36 (`prj-7k3q9x2m`), jamais dérivé du
+        dépôt. Il enregistre la ressource `Project` avec le dépôt, l'étiquette `susan.dev/owner` et l'annotation
+        `susan.dev/repository`, puis déroule les étapes de la préparation avec la clé du modèle du cluster. Deux appels pour
+        un même dépôt s'exécutent l'un après l'autre. Rappeler la route renvoie le même projet et reprend les étapes en
+        échec. Cette route accepte le jeton des runs, que le tableau de bord présente déjà, ou le jeton d'administration.
+      security:
+        - bearer: []
+        - admin: []
+      parameters:
+        - { name: owner, in: path, required: true, schema: { type: string }, description: "Propriétaire du dépôt sur le Forgejo du cluster." }
+        - { name: repo, in: path, required: true, schema: { type: string }, description: "Nom du dépôt." }
+      responses:
+        "200":
+          description: Le projet existait ; toutes ses étapes sont faites.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RepositoryProject" }
+        "201":
+          description: Le projet vient d'être enregistré pour ce dépôt ; toutes ses étapes sont faites.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RepositoryProject" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404":
+          description: Le dépôt n'existe pas sur la forge du cluster (`repository_unknown`). Rien n'a été créé.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: |
+            Une étape de la préparation a échoué (`project_not_ready`) : `error.project` nomme le projet, enregistré pour ce
+            dépôt, `error.step` l'étape et `error.cause` sa cause. Rappeler la route reprend la préparation.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: |
+            Dépôt d'une forge externe (`repository_external`) ou de forme refusée (`repository_invalid`). Rien n'a été créé.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "502":
+          description: Forgejo a répondu à un appel de l'opérateur par un statut inattendu (`forge_refused`) ; le titre nomme l'appel et le statut.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "503":
+          description: |
+            La préparation des projets est désactivée, sans jeton d'administration ou avec le moteur docker (`admin_disabled`),
+            ou l'opérateur ne joint pas le cluster (`unreachable`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /v1/repositories/{owner}/{repo}/preparation:
+    post:
+      operationId: prepareRepositoryFiles
+      summary: Commits what a repository of the cluster forge lacks to follow the change cycle
+      description: |
+        The dashboard calls this route when a person confirms « Préparer le dépôt ». The body lists the files the person saw
+        (path and action), never their content. The operator reads the repository again on its default branch, with its admin
+        token of the forge, and plans the same files with the same rules as the readiness of the dashboard: the `runtime`
+        section of `.awf/factory.json` with the current runner image (`NEXUS_OPERATOR_RUNNER_IMAGE`), the smallest stack
+        `.awf/stack.compose.yaml` when the section is added, `openspec/config.yaml`, `openspec/specs/.gitkeep`,
+        `openspec/changes/archive/.gitkeep`, the language registry `.awf/languages.yaml` with the free families `docs` and
+        `stack` when it is missing (an existing one is never changed), and the lines `/.awf/status/` and `/.awf/workflow-packs/` of `.gitignore`. When
+        its plan holds exactly the listed files, it commits them in one commit on the default branch, message
+        `chore(susan): prepare the repository for the change cycle`, committer the account of its admin token, author the
+        `author` of the body or else that account. A repository that lacks nothing answers 200 without a commit. Two calls for
+        one repository run one after the other. This route accepts the token of the runs, which the dashboard presents, or
+        the admin token.
+      security:
+        - bearer: []
+        - admin: []
+      parameters:
+        - { name: owner, in: path, required: true, schema: { type: string }, description: "Owner of the repository on the forge of the cluster." }
+        - { name: repo, in: path, required: true, schema: { type: string }, description: "Name of the repository." }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RepositoryPreparationRequest" }
+      responses:
+        "200":
+          description: The repository lacked nothing; no commit was made.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RepositoryPreparation" }
+        "201":
+          description: The files are committed on the default branch.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RepositoryPreparation" }
+        "400":
+          description: The body is not the expected JSON document, or carries a field other than `files` and `author` (`input_invalid`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404":
+          description: The forge of the cluster holds no repository of this name (`repository_unknown`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: |
+            The files the operator plans now are not the listed ones, or a file changed between the read and the commit
+            (`preparation_outdated`), or a protection of the default branch keeps the account of the operator from pushing
+            there (`branch_protected`). Nothing is committed.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: Repository of an external forge (`repository_external`), of a refused form (`repository_invalid`), or an author without a valid name or address (`author_invalid`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "502":
+          description: Forgejo answered a call of the operator with an unexpected status (`forge_refused`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "503":
+          description: The operator has no admin token of the forge or no current runner image (`repository_setup_disabled`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /v1/repositories/{owner}/{repo}/pulls:
+    post:
+      operationId: openPullRequest
+      summary: Opens the pull request of a build branch of a repository of the cluster forge
+      description: |
+        The dashboard calls this route when a person clicks « Ouvrir la pull request » on a card whose tasks are all done. The
+        operator reads the repository, the `head` branch and the open pull requests with its admin token of the forge. An open
+        pull request of `head` into `base` is returned with 200 and nothing is opened. Otherwise the operator compares the two
+        branches and opens the pull request as the account of its admin token: title the first level-one heading of
+        `openspec/changes/<change>/proposal.md` on `head`, else the change name; description the change, the branch, and the
+        item and link of the card when given. This route accepts the token of the runs, which the dashboard presents, or the
+        admin token.
+      security:
+        - bearer: []
+        - admin: []
+      parameters:
+        - { name: owner, in: path, required: true, schema: { type: string }, description: "Owner of the repository on the forge of the cluster." }
+        - { name: repo, in: path, required: true, schema: { type: string }, description: "Name of the repository." }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PullRequestRequest" }
+      responses:
+        "200":
+          description: A pull request of `head` into `base` was already open; it is returned and nothing is opened.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PullRequest" }
+        "201":
+          description: The pull request is opened.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PullRequest" }
+        "400":
+          description: The body is not the expected JSON document, or names no valid branch or change (`input_invalid`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404":
+          description: The forge of the cluster holds no repository of this name (`repository_unknown`), or the repository no branch `head` (`branch_missing`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: The branch `head` has no commit that `base` does not hold (`nothing_to_merge`). Nothing is opened.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: Repository of an external forge (`repository_external`) or of a refused form (`repository_invalid`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "502":
+          description: Forgejo answered a call of the operator with an unexpected status (`forge_refused`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "503":
+          description: The operator has no admin token of the forge (`pull_requests_disabled`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /v1/stacks/check:
+    post:
+      operationId: checkStack
+      summary: Convertit et contrôle une stack sans créer de run
+      description: |
+        Essai à blanc : l'opérateur convertit la stack comme pour un run et contrôle l'image de l'agent, sans rien enregistrer
+        et sans créer de run. Un service refusé ou une image de l'agent absente sont des constats `error` du rapport
+        (`verdict: refused`), pas des erreurs. La stack n'a pas de dépôt.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/StackCheck" }
+      responses:
+        "200":
+          description: Le verdict et tous les constats de la stack.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StackReport" }
+        "400": { $ref: "#/components/responses/InvalidRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422":
+          description: Stack invalide ou qui ne se charge pas (`stack_invalid`), opérateur sans stack (`stack_unsupported`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "503": { $ref: "#/components/responses/Unreachable" }
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      description: Le jeton d'API de l'opérateur, que le tableau de bord présente.
+    admin:
+      type: http
+      scheme: bearer
+      description: Le jeton d'administration de l'opérateur (Secret `nexus-operator-admin-token`), pour les routes des projets.
+  parameters:
+    RunId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string }
+  responses:
+    Unauthorized:
+      description: Jeton absent ou refusé (`unauthorized`).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NotFound:
+      description: Projet ou run inconnu (`project_unknown`, `run_unknown`).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    InvalidRequest:
+      description: Corps ou paramètre refusé, nom d'entrée refusé (`input_invalid`).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Unreachable:
+      description: L'opérateur ne peut pas joindre le cluster, ou n'a pas pu traiter la demande (`unreachable`).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+  schemas:
+    ModelCredential:
+      type: object
+      additionalProperties: false
+      required: [value]
+      properties:
+        value: { type: string, writeOnly: true, description: "Clé de l'API Anthropic (sk-ant-api03-…) ou jeton OAuth de Claude Code (sk-ant-oat01-…), sans espace." }
+    ModelCredentialState:
+      type: object
+      required: [set]
+      properties:
+        set: { type: boolean, description: "Vrai quand une clé du modèle du cluster est posée." }
+        kind: { type: string, enum: [anthropic-api-key, claude-code-oauth-token], description: "Clé du Secret sous laquelle la valeur est rangée. Absent sans clé." }
+        updated_at: { type: string, format: date-time, description: "Date de la dernière écriture. Absent sans clé." }
+    ProjectPreparation:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: { type: string, description: "Nom du projet et de son namespace : minuscules, chiffres, tirets." }
+        repository: { type: string, description: "Dépôt du projet : `propriétaire/nom` sur le Forgejo du cluster, `github.com:propriétaire/nom` ou `gitlab.com:propriétaire/nom` sur une forge externe. Défaut : le propriétaire configuré et le nom du projet." }
+        api_key: { type: string, writeOnly: true, description: "Clé de l'API du modèle, propre au projet. Retire le jeton OAuth du Secret. Absente avec oauth_token : le Secret garde ce qu'il porte, ou reçoit la clé du modèle du cluster (PUT /v1/model-credential) s'il n'en porte aucune." }
+        oauth_token: { type: string, writeOnly: true, description: "Jeton OAuth de Claude Code (claude setup-token), à la place de api_key ; retire la clé du Secret. Jamais avec api_key (422 model_credentials_conflict)." }
+    ProjectList:
+      type: object
+      required: [projects]
+      properties:
+        projects:
+          type: array
+          items:
+            type: object
+            required: [name]
+            properties:
+              name: { type: string }
+              repository: { type: string, description: "Absent pour un projet sans dépôt." }
+              full_name: { type: string, description: "Nom complet du dépôt (annotation `susan.dev/repository`) d'un projet créé depuis son dépôt. Absent pour un projet enregistré avant cette annotation." }
+    ProjectState:
+      type: object
+      required: [project, ready, steps]
+      properties:
+        project: { type: string }
+        ready: { type: boolean }
+        steps:
+          type: array
+          items:
+            type: object
+            required: [step, status]
+            properties:
+              step: { type: string, enum: [namespace, queue, policy, role, certificate, forge-account, credentials] }
+              status: { type: string, enum: [pending, done, failed] }
+              cause: { type: string, description: "Pourquoi l'étape a échoué. Ne contient aucun secret." }
+    RepositoryPreparationRequest:
+      type: object
+      required: [files]
+      additionalProperties: false
+      properties:
+        files:
+          type: array
+          description: The files the person saw in the readiness, without content.
+          items: { $ref: "#/components/schemas/RepositoryPreparationFile" }
+        author:
+          type: object
+          required: [name, email]
+          additionalProperties: false
+          description: The person who confirmed, author of the commit. Absent, the account of the operator is the author.
+          properties:
+            name: { type: string, minLength: 1, maxLength: 255 }
+            email: { type: string, minLength: 3, maxLength: 255 }
+    RepositoryPreparationFile:
+      type: object
+      required: [path, action]
+      additionalProperties: false
+      properties:
+        path: { type: string }
+        action: { type: string, enum: [create, update] }
+    PullRequestRequest:
+      type: object
+      additionalProperties: false
+      required: [head, change]
+      properties:
+        head: { type: string, description: "The build branch to merge, such as feat/cart." }
+        base: { type: string, description: "The branch to merge into; absent: the default branch of the repository." }
+        change: { type: string, description: "The change name of the branch, the folder of openspec/changes that titles the pull request." }
+        item: { type: string, description: "The item of the board the pull request comes from." }
+        link: { type: string, description: "The address of the board, written in the description." }
+    PullRequest:
+      type: object
+      required: [number, url, created]
+      properties:
+        number: { type: integer, description: "Number of the pull request in the repository." }
+        url: { type: string, description: "Address of the pull request on the forge." }
+        created: { type: boolean, description: "False when the pull request was already open." }
+    RepositoryPreparation:
+      type: object
+      required: [repository, branch, committed, files]
+      properties:
+        repository: { type: string, description: "Full name of the repository on the forge." }
+        branch: { type: string, description: "Default branch, where the commit goes." }
+        committed: { type: boolean, description: "False when the repository lacked nothing." }
+        commit: { type: string, description: "The commit made; absent without commit." }
+        files:
+          type: array
+          items: { $ref: "#/components/schemas/RepositoryPreparationFile" }
+    RepositoryProject:
+      type: object
+      required: [project, repository, ready, steps]
+      properties:
+        project: { type: string, description: "Nom du projet et de son namespace : `prj-` et 8 caractères base 36 pour un projet créé depuis son dépôt, le nom d'origine pour un projet plus ancien." }
+        repository: { type: string, description: "Dépôt du projet, propriétaire/nom, tel que le registre l'enregistre." }
+        ready: { type: boolean, description: "Vrai : toutes les étapes sont faites. Une étape en échec répond 409." }
+        steps:
+          type: array
+          items:
+            type: object
+            required: [name, status]
+            properties:
+              name: { type: string, enum: [namespace, queue, policy, role, certificate, forge-account, credentials] }
+              status: { type: string, enum: [pending, done, failed] }
+              cause: { type: string, description: "Pourquoi l'étape a échoué. Ne contient aucun secret." }
+    State:
+      type: string
+      enum: [queued, starting, running, completed, failed, cancelled, lost]
+    Submission:
+      type: object
+      required: [project, workflow]
+      additionalProperties: false
+      properties:
+        project: { type: string, minLength: 1 }
+        workflow: { type: string, minLength: 1 }
+        inputs:
+          type: object
+          description: Les entrées du workflow. Chaque nom ne contient que des lettres, des chiffres, `-`, `_` et `.`. Corps de 1 Mo au plus.
+          additionalProperties: { type: string }
+        stack:
+          type: object
+          description: >-
+            Les services dont le run a besoin à côté de l'agent : les fichiers Compose du projet, convertis en conteneurs du pod,
+            et le dépôt cloné au commit du run. L'opérateur les convertit à la demande : un fichier qui ne se charge pas, ou un
+            service refusé (privilégié, ou root sans autorisation), répond `422` sans créer de run. Les fichiers vont dans un
+            `Secret` du projet, jamais dans la ressource du run, et leur taille totale est de 1 Mo au plus.
+          required: [compose, files, repository]
+          additionalProperties: false
+          properties:
+            compose:
+              type: array
+              minItems: 1
+              description: Les fichiers Compose, dans l'ordre de fusion ; chacun est une clé de `files`.
+              items: { type: string }
+            files:
+              type: object
+              description: Les fichiers, par chemin relatif au dossier de la stack (sans `..`), par exemple `compose.yaml` ou `.env`.
+              additionalProperties: { type: string }
+            profiles:
+              type: array
+              items: { type: string }
+            allow_root:
+              type: array
+              description: Les services que le projet autorise à tourner en root. Tout autre service nomme un utilisateur numérique non nul.
+              items: { type: string }
+            repository:
+              type: object
+              required: [url, ref]
+              additionalProperties: false
+              properties:
+                url: { type: string, minLength: 1 }
+                ref: { type: string, minLength: 1, description: Branche, étiquette ou commit à cloner. }
+            image:
+              type: string
+              description: >-
+                `runtime.image` du projet : l'image du conteneur de l'agent, dérivée de `nexus-runner` avec l'outillage du projet,
+                dans le registre du cluster. Absente, l'agent prend l'image de base de l'opérateur. Les autres conteneurs du run
+                gardent l'image de base.
+        resume:
+          type: object
+          description: Demande un run qui reprend un run suspendu. Seul le tableau de bord l'envoie, quand une demande est répondue.
+          required: [predecessor, from]
+          additionalProperties: false
+          properties:
+            predecessor: { type: string, minLength: 1 }
+            from: { type: string, minLength: 1 }
+    Tokens:
+      type: object
+      required: [total, breakdown]
+      properties:
+        total: { type: integer, minimum: 0 }
+        breakdown:
+          description: Le mot `unknown` quand la source ne donne qu'un total (AWF 0.11.0).
+          oneOf:
+            - { type: string, enum: [unknown] }
+            - type: object
+              required: [input, output, cache]
+              properties:
+                input: { type: integer, minimum: 0 }
+                output: { type: integer, minimum: 0 }
+                cache: { type: integer, minimum: 0 }
+    Run:
+      type: object
+      required: [id, project, workflow, state, queue_position, exit_code, inputs, created_at, started_at, finished_at, usage]
+      properties:
+        id: { type: string }
+        project: { type: string }
+        workflow: { type: string }
+        state: { $ref: "#/components/schemas/State" }
+        queue_position:
+          type: integer
+          nullable: true
+          minimum: 1
+          description: Rang dans la file du projet, seulement à l'état `queued`.
+        exit_code:
+          type: integer
+          nullable: true
+          description: Code de sortie d'`awf run`, seulement à un état terminal. `-1` quand un signal a tué le processus.
+        inputs:
+          type: array
+          description: Les noms des entrées, jamais leurs valeurs.
+          items: { type: string }
+        created_at: { type: string, format: date-time }
+        started_at: { type: string, format: date-time, nullable: true }
+        finished_at: { type: string, format: date-time, nullable: true }
+        usage: { $ref: "#/components/schemas/Tokens" }
+        usage_by_model:
+          type: array
+          description: The tokens of the run per model, ordered by model name. Empty for a run without call.
+          items:
+            type: object
+            required: [model, tokens]
+            properties:
+              model: { type: string }
+              tokens: { $ref: "#/components/schemas/Tokens" }
+        reserved:
+          type: object
+          nullable: true
+          description: >-
+            CPU and memory the pod of the run requests, recorded at its start on Kubernetes. Null on Docker and for a
+            run started before the record existed.
+          required: [cpu_millicores, memory_bytes]
+          properties:
+            cpu_millicores: { type: integer, minimum: 0 }
+            memory_bytes: { type: integer, minimum: 0 }
+        warnings:
+          type: array
+          description: >-
+            Ce que le pod ne porte pas de la stack du run, par service. Présent seulement tant que le run garde sa stack,
+            donc jusqu'à sa fin.
+          items: { $ref: "#/components/schemas/Warning" }
+        failure:
+          type: object
+          description: >-
+            Pourquoi le run a échoué avant le démarrage d'`awf`, par exemple le clone de son dépôt. Absent quand `awf` a
+            démarré : le code de sortie dit alors comment il s'est terminé. Le message nomme le dépôt et le commit, jamais
+            un secret. `InvalidResource` marque une ressource que l'opérateur n'a pas pu lire comme un run ; son message est vide.
+            `WorkloadStartFailed` marque une charge que le moteur n'a pas pu créer (Job Kubernetes ou conteneur Docker).
+            `StackServicesFailed` marque des services de la stack qui n'ont pas atteint leur état avant l'agent.
+            `BranchPushRejected` et `BranchPushFailed` disent qu'`awf` a tourné mais que le push de la branche du clone a
+            été refusé (non en avance rapide) ou a échoué ; le message nomme la branche, et `push` donne le détail.
+          required: [reason, message]
+          properties:
+            reason: { type: string, enum: [WorkspaceCloneFailed, WorkloadStartFailed, InvalidResource, StackServicesFailed, BranchPushRejected, BranchPushFailed] }
+            message: { type: string }
+        lost_messages:
+          type: object
+          description: >-
+            Nombre de messages du run qu'un émetteur (`agent`, `plugin`, `collector`) a déclarés perdus. Absent quand le
+            run n'a rien perdu. Une perte n'empêche pas le run de se terminer avec son code de sortie.
+          additionalProperties: { type: integer, minimum: 1 }
+          example: { agent: 2 }
+        resumes:
+          type: object
+          description: Le run suspendu que ce run reprend, et l'étape de reprise. Absent pour un run qui ne reprend rien.
+          required: [run, from]
+          properties:
+            run: { type: string }
+            from: { type: string }
+        push: { $ref: "#/components/schemas/Push" }
+    Push:
+      type: object
+      description: >-
+        Ce que l'espace de travail a fait de la branche courante du clone à la fin du run. Absent pour un run sans dépôt, ou
+        tant que le run n'est pas terminé. `pushed` : la branche est poussée sous son nom ; `unchanged` : elle n'a rien de
+        nouveau ; `default_branch` et `detached` : rien n'est poussé depuis la branche par défaut ni une tête détachée ;
+        `rejected` : la forge refuse un push non en avance rapide ; `failed` : autre échec, ou pas de réponse de l'espace
+        de travail. `message` porte la fin de la sortie de git, sans le jeton de la forge.
+      required: [status]
+      properties:
+        status: { type: string, enum: [pushed, unchanged, default_branch, detached, rejected, failed] }
+        branch: { type: string }
+        commit: { type: string }
+        message: { type: string }
+    Step:
+      type: object
+      required: [name, status, started_at, finished_at]
+      properties:
+        name: { type: string }
+        status: { type: string, enum: [running, completed, failed] }
+        started_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: >-
+            Début de l'étape. Tant qu'elle tourne, c'est la fin de l'étape précédente, AWF n'enregistrant le début exact
+            qu'à la fin de l'étape ; il est alors remplacé par l'heure du fichier d'état.
+        finished_at: { type: string, format: date-time, nullable: true }
+        output:
+          type: string
+          description: >-
+            Fin de la sortie d'une étape en échec (stdout puis stderr, 40 lignes et 4 096 octets au plus), secrets connus
+            de l'agent masqués. Absent pour une autre étape ; seules les 5 dernières sorties d'un run sont gardées.
+    Event:
+      type: object
+      required: [at, run_id, state]
+      properties:
+        at: { type: string, format: date-time }
+        run_id: { type: string }
+        state: { $ref: "#/components/schemas/State" }
+        step: { type: string }
+        exit_code: { type: integer }
+    Usage:
+      type: object
+      required: [project, since, until, groups]
+      properties:
+        project: { type: string }
+        since: { type: string, format: date-time }
+        until: { type: string, format: date-time }
+        groups:
+          type: array
+          items:
+            type: object
+            required: [model, runs, tokens]
+            properties:
+              model: { type: string }
+              runs: { type: integer, minimum: 0, description: Les runs distincts qui ont appelé ce modèle. }
+              tokens: { $ref: "#/components/schemas/Tokens" }
+    Warning:
+      type: object
+      description: Un constat de la stack. `service` est absent pour un constat sur l'image de l'agent (`runtime.image`).
+      required: [severity, feature, reason]
+      properties:
+        severity: { type: string, enum: [warning, error] }
+        service: { type: string }
+        feature: { type: string }
+        reason: { type: string }
+        detail: { type: string }
+    StackCheck:
+      type: object
+      required: [project, stack]
+      additionalProperties: false
+      properties:
+        project: { type: string, minLength: 1 }
+        stack:
+          type: object
+          description: La stack de `Submission`, sans `repository`. Corps de 1 Mio au plus.
+          required: [compose, files]
+          additionalProperties: false
+          properties:
+            compose:
+              type: array
+              description: Les fichiers Compose, dans l'ordre de fusion ; chacun est une clé de `files`.
+              items: { type: string }
+            files:
+              type: object
+              additionalProperties: { type: string }
+            profiles:
+              type: array
+              items: { type: string }
+            allow_root:
+              type: array
+              items: { type: string }
+            image: { type: string, description: "`runtime.image` du projet." }
+    StackReport:
+      type: object
+      required: [verdict, warnings]
+      properties:
+        verdict: { type: string, enum: [accepted, refused], description: "`refused` dès qu'un constat a la sévérité `error`." }
+        warnings:
+          type: array
+          items: { $ref: "#/components/schemas/Warning" }
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, title, hint]
+          properties:
+            code:
+              type: string
+              enum: [unauthorized, project_unknown, input_invalid, run_unknown, run_terminal, stack_invalid, stack_refused, stack_unsupported, credentials_missing, image_missing, image_outside_registry, unreachable]
+            title: { type: string, description: Ce qui s'est passé. }
+            hint: { type: string, description: Quoi faire. }
+            problem:
+              type: string
+              enum: [no-compose-file, missing-file, unsafe-file-name, too-large, no-repository]
+              description: Ce qui ne va pas dans la stack, pour `stack_invalid` d'une stack invalide. Absent sinon.
+            file: { type: string, description: Le fichier de la stack en cause, quand le problème en nomme un. }
+            project: { type: string, description: "Le projet dont la préparation a échoué, pour `project_not_ready`. Absent sinon." }
+            step: { type: string, description: "L'étape en échec, pour `project_not_ready`. Absent sinon." }
+            cause: { type: string, description: "La cause de l'échec de l'étape, pour `project_not_ready`. Ne contient aucun secret. Absent sinon." }

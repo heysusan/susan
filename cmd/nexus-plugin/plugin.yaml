@@ -1,0 +1,11 @@
+name: nexus
+version: 0.1.0
+description: Pousse les événements d'un run au plan de contrôle et porte les opérations ask et report
+awf_version: ">=0.11.2"
+capabilities:
+  - operations
+  - events
+events:
+  subscribe:
+    - "workflow.*"
+    - "step.*"

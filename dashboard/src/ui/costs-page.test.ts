@@ -1,0 +1,168 @@
+// @vitest-environment jsdom
+import { of, throwError, type Observable } from 'rxjs';
+import { beforeEach, describe, expect, it } from 'vitest';
+import type { CostsGateway } from '../application/costs';
+import { GatewayUnreachableError } from '../application/errors';
+import type { Clock } from '../application/ports';
+import type { Cost, ModelLine, MonthCosts } from '../domain/costs';
+import './index';
+
+// Loaded per test, so that a missing module fails each test instead of the whole file.
+let S: typeof import('./costs-services');
+const SERVICES = './costs-services';
+beforeEach(async () => {
+  S = (await import(/* @vite-ignore */ SERVICES)) as typeof import('./costs-services');
+});
+
+const sonnet: ModelLine = { model: 'claude-sonnet-5-5', label: 'Sonnet 5.5', tokens: 182_000, amountMicros: 1_200_000, estimated: false };
+const unknown: ModelLine = { model: 'mystery-model', label: 'mystery-model', tokens: 40_000, amountMicros: null, estimated: false };
+
+const cost = (over: Partial<Cost> = {}): Cost => ({
+  models: [sonnet],
+  modelMicros: 1_200_000,
+  cluster: { status: 'priced', amountMicros: 40_000, ongoing: false },
+  totalMicros: 1_240_000,
+  tokens: 182_000,
+  unpricedTokens: 0,
+  estimated: false,
+  runs: 1,
+  ...over,
+});
+
+const month = (over: Partial<MonthCosts> = {}): MonthCosts => ({
+  month: '2026-11',
+  total: cost({ models: [sonnet, unknown], tokens: 222_000, unpricedTokens: 40_000, runs: 3 }),
+  projects: [
+    { project: 'susan', cost: cost() },
+    { project: 'park', cost: cost({ cluster: { status: 'no-rate', amountMicros: 0, ongoing: false }, totalMicros: 1_200_000 }) },
+  ],
+  models: [sonnet, unknown],
+  changes: [
+    { change: 'usage-costing', cost: cost({ runs: 2 }) },
+    { change: 'export-csv', cost: cost({ cluster: { status: 'no-reservation', amountMicros: 0, ongoing: false }, totalMicros: 1_200_000 }) },
+  ],
+  ...over,
+});
+
+const emptyCost = cost({ models: [], modelMicros: 0, cluster: { status: 'priced', amountMicros: 0, ongoing: false }, totalMicros: 0, tokens: 0, runs: 0 });
+
+class InMemoryCostsGateway implements CostsGateway {
+  readonly askedMonths: string[] = [];
+  monthResult: Observable<MonthCosts> | null = null;
+  current: MonthCosts = month();
+  run = (): Observable<Cost> => of(cost());
+  item = (): Observable<Cost> => of(cost());
+  month = (m: string): Observable<MonthCosts> => {
+    this.askedMonths.push(m);
+    return this.monthResult ?? of(this.current);
+  };
+}
+
+class FakeClock implements Clock {
+  now = (): Date => new Date('2026-11-24T10:00:00Z');
+}
+
+const frame = () => new Promise((r) => requestAnimationFrame(() => r(undefined)));
+const settle = async () => {
+  await frame();
+  await new Promise((r) => setTimeout(r, 0));
+  await frame();
+};
+
+let gateway: InMemoryCostsGateway;
+let root: ShadowRoot;
+
+async function mount(setup: (g: InMemoryCostsGateway) => void = () => undefined): Promise<void> {
+  gateway = new InMemoryCostsGateway();
+  setup(gateway);
+  S.configureCosts(gateway, new FakeClock());
+  document.body.innerHTML = '<nexus-costs-page></nexus-costs-page>';
+  root = document.body.firstElementChild!.shadowRoot!;
+  await settle();
+}
+
+/** Text with U+202F and U+00A0 (written by Intl.NumberFormat) and runs of spaces turned into one space. */
+const norm = (s: string | null | undefined): string => (s ?? '').replace(/[  \s]+/g, ' ').trim();
+const text = (): string => norm(root.textContent);
+const headers = (table: HTMLTableElement): string[] => [...table.querySelectorAll('thead th')].map((th) => norm(th.textContent));
+const tableWith = (columns: string[]): HTMLTableElement => {
+  const found = [...root.querySelectorAll('table')].find((t) => JSON.stringify(headers(t)) === JSON.stringify(columns));
+  expect(found, `a table with the columns ${columns.join(', ')}`).toBeDefined();
+  return found!;
+};
+const cells = (row: Element): string[] => [...row.querySelectorAll('th, td')].map((c) => norm(c.textContent));
+const bodyRows = (table: HTMLTableElement): Element[] => [...table.querySelectorAll('tbody tr')];
+
+const PROJECT_COLUMNS = ['Projet', 'Modèle', 'Cluster', 'Total', 'Jetons'];
+const MODEL_COLUMNS = ['Modèle', 'Coût', 'Jetons'];
+const CHANGE_COLUMNS = ['Change', 'Modèle', 'Cluster', 'Total', 'Runs'];
+
+describe('<nexus-costs-page>', () => {
+  it('reads the current UTC month of the clock and names it in French in its heading', async () => {
+    await mount();
+    expect(gateway.askedMonths).toEqual(['2026-11']);
+    expect(norm(root.querySelector('h1, h2')?.textContent)).toContain('Novembre 2026');
+  });
+
+  it('shows the total of the month on the three lines « Modèle », « Cluster » and « Total »', async () => {
+    await mount();
+    const page = text();
+    expect(page).toMatch(/Modèle\s*1,20 € · 222 k jetons · 2 modèles · dont 40 k jetons à prix inconnu/);
+    expect(page).toMatch(/Cluster\s*0,04 € · calculé sur les ressources réservées/);
+    expect(page).toMatch(/Total\s*1,24 €/);
+  });
+
+  it('shows the costs by project in a table with a header for each column and separate model, cluster and total cells', async () => {
+    await mount();
+    const table = tableWith(PROJECT_COLUMNS);
+    expect(table.querySelectorAll('thead th')).toHaveLength(5);
+    const [susan, park] = bodyRows(table).map(cells);
+    expect(susan).toEqual(['susan', '1,20 €', '0,04 €', '1,24 €', '182 k jetons']);
+    expect(park).toEqual(['park', '1,20 €', 'tarif non configuré', '1,20 €', '182 k jetons']);
+  });
+
+  it('shows the costs by model in a table with a header for each column and no cluster column', async () => {
+    await mount();
+    const table = tableWith(MODEL_COLUMNS);
+    const [priced] = bodyRows(table).map(cells);
+    expect(priced).toEqual(['Sonnet 5.5', '1,20 €', '182 k jetons']);
+  });
+
+  it('reads « prix inconnu » without an amount for a model without a price', async () => {
+    await mount();
+    const [, unpriced] = bodyRows(tableWith(MODEL_COLUMNS)).map(cells);
+    expect(unpriced).toEqual(['mystery-model', 'prix inconnu', '40 k jetons']);
+    expect(unpriced!.join(' ')).not.toMatch(/€/);
+  });
+
+  it('shows the changes in a table with a header for each column and separate model, cluster and total cells', async () => {
+    await mount();
+    const table = tableWith(CHANGE_COLUMNS);
+    expect(table.querySelectorAll('thead th')).toHaveLength(5);
+    const [costing, csv] = bodyRows(table).map(cells);
+    expect(costing).toEqual(['usage-costing', '1,20 €', '0,04 €', '1,24 €', '2']);
+    expect(csv).toEqual(['export-csv', '1,20 €', 'aucune ressource réservée', '1,20 €', '1']);
+  });
+
+  it('shows the first ten of twelve changes, in the order of the month', async () => {
+    const changes = Array.from({ length: 12 }, (_, i) => ({ change: `change-${i + 1}`, cost: cost({ totalMicros: 2_000_000 - i * 10_000 }) }));
+    await mount((g) => (g.current = month({ changes })));
+    const names = bodyRows(tableWith(CHANGE_COLUMNS)).map((r) => cells(r)[0]);
+    expect(names).toEqual(changes.slice(0, 10).map((c) => c.change));
+  });
+
+  it('says that no run started this month when the month is empty (scenario « Month without a run »)', async () => {
+    await mount((g) => (g.current = month({ total: emptyCost, projects: [], models: [], changes: [] })));
+    expect(text()).toContain('Aucun run ce mois-ci. Les coûts apparaissent dès le premier run.');
+    expect(root.querySelector('table')).toBeNull();
+  });
+
+  it('says that the costs could not be read, that no amount is lost and to reload, when the dashboard does not answer (scenario « Costs not readable »)', async () => {
+    await mount((g) => (g.monthResult = throwError(() => new GatewayUnreachableError())));
+    const alert = norm(root.querySelector('[role=alert]')?.textContent);
+    expect(alert).toContain(
+      "Les coûts n'ont pas pu être lus : le tableau de bord ne répond pas. Aucun montant n'est perdu, les coûts se recalculent à partir des runs. Rechargez la page dans un instant.",
+    );
+    expect(root.querySelector('table')).toBeNull();
+  });
+});

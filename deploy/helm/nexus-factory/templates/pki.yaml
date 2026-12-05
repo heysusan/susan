@@ -1,0 +1,65 @@
+{{- include "nexus.requirements" . -}}
+# Autorité interne auto-signée (dix ans), puis les certificats de l'opérateur (un an, renouvelés trente jours avant l'échéance).
+# Les pods de l'opérateur lisent leurs certificats au démarrage : après un renouvellement, redémarrez-le
+# (kubectl -n {{ .Release.Namespace }} rollout restart deploy/nexus-operator).
+{{- if .Values.rbac.createClusterObjects }}
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: nexus-selfsigned
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: nexus-ca
+  namespace: cert-manager # namespace des ressources de cluster de cert-manager
+spec:
+  isCA: true
+  commonName: nexus-ca
+  duration: 87600h
+  renewBefore: 8760h
+  secretName: nexus-ca
+  privateKey: { algorithm: ECDSA, size: 256 }
+  issuerRef: { name: nexus-selfsigned, kind: ClusterIssuer }
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: nexus-ca
+spec:
+  ca:
+    secretName: nexus-ca
+---
+{{- end }}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: nexus-operator-grpc
+  namespace: {{ .Release.Namespace }}
+spec:
+  secretName: nexus-operator-grpc
+  duration: 8760h
+  renewBefore: 720h
+  commonName: nexus-control-plane
+  dnsNames: [nexus-control-plane.{{ .Release.Namespace }}.svc]
+  usages: [server auth, digital signature]
+  privateKey: { algorithm: ECDSA, size: 256 }
+  issuerRef: { name: nexus-ca, kind: ClusterIssuer }
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: nexus-operator-api
+  namespace: {{ .Release.Namespace }}
+spec:
+  secretName: nexus-operator-api
+  duration: 8760h
+  renewBefore: 720h
+  commonName: nexus-operator-api
+  dnsNames: [nexus-operator-api.{{ .Release.Namespace }}.svc, localhost]
+  usages: [server auth, digital signature]
+  privateKey: { algorithm: ECDSA, size: 256 }
+  issuerRef: { name: nexus-ca, kind: ClusterIssuer }

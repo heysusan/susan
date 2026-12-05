@@ -1,0 +1,69 @@
+x-common: &common
+  restart: unless-stopped
+  environment: &common-env
+    LOG_LEVEL: info
+
+services:
+  db:
+    image: postgres:16
+    environment:
+      <<: *common-env
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_USER: app
+      UNSET_ONE: ~
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      - ./docker/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 20s
+    mem_limit: 512m
+    ports: ["5432:5432"]
+
+  migrate:
+    image: app:latest
+    command: ["bin/migrate"]
+    depends_on:
+      db: { condition: service_healthy }
+
+  api:
+    <<: *common
+    build: ./docker/api
+    image: app:latest
+    entrypoint: ["/entry.sh"]
+    command: serve
+    user: "1000:1000"
+    ports: ["8000:8000"]
+    expose: ["9000"]
+    depends_on:
+      db: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
+    volumes:
+      - .:/srv/app
+      - ${HOME}/mkcert/rootCA.pem:/certs/ca.pem:ro
+      - /outside/host.sock:/host.sock
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+      - "legacy.test:10.0.0.9"
+    privileged: true
+    cap_add: [NET_ADMIN]
+
+  ui:
+    image: ui:latest
+    ports: ["8001:80"]
+    tmpfs: [/var/cache/ui]
+    user: www
+    healthcheck:
+      test: ["NONE"]
+
+  tools:
+    image: tools:latest
+    profiles: [debug]
+
+volumes:
+  db-data:
+  shared:
+    external: true

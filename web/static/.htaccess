@@ -1,0 +1,6 @@
+# Redirects www and plain HTTP to https://heysusan.dev, in one 301. Activate the SSL certificate of both names in the OVH
+# multisite before publishing this file, or the redirect points to a site that does not answer.
+RewriteEngine On
+RewriteCond %{HTTP_HOST} ^www\. [NC,OR]
+RewriteCond %{SERVER_PORT} ^80$
+RewriteRule ^ https://heysusan.dev%{REQUEST_URI} [R=301,L]

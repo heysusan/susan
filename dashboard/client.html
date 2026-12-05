@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="fr" data-edition="solo" data-mercure-hub="/.well-known/mercure" data-local-writes="false" data-forge-url="">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Client · Hey Susan</title>
+  <script src="prefs.js"></script>
+  <link rel="stylesheet" href="positronic.css">
+</head>
+<body>
+  <a class="skip-link" href="#contenu">Aller au contenu</a>
+  <nexus-shell current="clients">
+    <main id="contenu" tabindex="-1">
+      <nexus-client-page></nexus-client-page>
+    </main>
+  </nexus-shell>
+  <script type="module">
+    // The client is the owner of ?owner=: the breadcrumb of the shell ends with it, after « Clients ».
+    const owner = (new URLSearchParams(location.search).get('owner') ?? '').trim();
+    if (owner !== '') {
+      document.title = `${owner} · Clients · Hey Susan`;
+      document.querySelector('nexus-shell').setAttribute('subject', owner);
+    }
+  </script>
+  <script type="module" src="./nexus-dashboard.js"></script>
+</body>
+</html>

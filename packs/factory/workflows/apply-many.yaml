@@ -1,0 +1,92 @@
+name: apply-many
+version: "1.2.0"
+description: >-
+  Applique plusieurs changes OpenSpec en parallèle, chacun dans son worktree, depuis main. Pour les changes donnés,
+  dans l'ordre : création des worktrees (worktree.sh create), application par apply-change au plus N à la fois
+  (worktree.sh run-all), vérification de l'isolation (worktree.sh verify), fusion un par un dans main (worktree.sh merge, arrêt au
+  premier conflit), puis tests de bout en bout sur main (la commande « e2e » de .awf/factory.json, sous verrou). Un change en échec garde son
+  worktree et n'est pas fusionné ; les autres continuent. Rapport : .awf/status/apply-many.json.
+  Les tests de bout en bout ne tournent que sur main : la stack unique sert le code de main.
+
+inputs:
+  - name: changes
+    type: string
+    required: true
+    description: Noms des changes, séparés par des espaces. L'ordre est celui des fusions.
+  - name: run_id
+    type: string
+    default: ""
+    description: "Identifiant de l'exécution (facultatif). Vide, il est créé (horodatage et suffixe aléatoire). Le rapport est dans .awf/status/apply-many/<identifiant>/apply-many.json."
+  - name: max_changes
+    type: string
+    default: ""
+    description: Changes appliqués en même temps. Vide, la valeur vient de worktree.sh settings (config, environnement, 2 par défaut).
+  - name: max
+    type: string
+    default: ""
+    description: Ancien nom de max_changes, conservé ; max_changes l'emporte.
+  - name: max_tasks
+    type: string
+    default: ""
+    description: Tâches appliquées en même temps dans un groupe (parallèle) d'un change. Vide, 1 par défaut (séquentiel).
+  - name: max_total
+    type: string
+    default: ""
+    description: Plafond global de tâches en cours sur la machine, tous changes confondus. Vide, 3 par défaut.
+
+states:
+  initial: init
+
+  init:
+    type: step
+    command: RUN_ID='{{.inputs.run_id}}' WORKFLOW_ID='{{.workflow.ID}}' CHANGES='{{.inputs.changes}}' MAX='{{.inputs.max}}' MAX_CHANGES='{{.inputs.max_changes}}' MAX_TASKS='{{.inputs.max_tasks}}' MAX_TOTAL='{{.inputs.max_total}}' bash {{.awf.scripts_dir}}/apply-many.sh init
+    on_success: create
+    on_failure: {message: "ENTRÉES : {{.states.init.Output}}", status: 2}
+
+  create:
+    type: step
+    command: RUN_ID='{{.inputs.run_id}}' WORKFLOW_ID='{{.workflow.ID}}' CHANGES='{{.inputs.changes}}' bash {{.awf.scripts_dir}}/apply-many.sh create
+    timeout: 1800
+    continue_on_error: true
+    on_success: run
+
+  run:
+    type: step
+    command: RUN_ID='{{.inputs.run_id}}' WORKFLOW_ID='{{.workflow.ID}}' CHANGES='{{.inputs.changes}}' MAX='{{.inputs.max}}' MAX_CHANGES='{{.inputs.max_changes}}' MAX_TASKS='{{.inputs.max_tasks}}' MAX_TOTAL='{{.inputs.max_total}}' bash {{.awf.scripts_dir}}/apply-many.sh run
+    timeout: 28800
+    continue_on_error: true
+    on_success: verify
+
+  verify:
+    type: step
+    command: RUN_ID='{{.inputs.run_id}}' WORKFLOW_ID='{{.workflow.ID}}' CHANGES='{{.inputs.changes}}' bash {{.awf.scripts_dir}}/apply-many.sh verify
+    continue_on_error: true
+    on_success: merge
+
+  merge:
+    type: step
+    command: RUN_ID='{{.inputs.run_id}}' WORKFLOW_ID='{{.workflow.ID}}' CHANGES='{{.inputs.changes}}' bash {{.awf.scripts_dir}}/apply-many.sh merge
+    continue_on_error: true
+    on_success: e2e
+
+  # Le bout en bout ne tourne que sur main, après les fusions ; bin/stack pose le verrou.
+  e2e:
+    type: step
+    command: RUN_ID='{{.inputs.run_id}}' WORKFLOW_ID='{{.workflow.ID}}' CHANGES='{{.inputs.changes}}' bash {{.awf.scripts_dir}}/apply-many.sh e2e
+    timeout: 3600
+    continue_on_error: true
+    on_success: report
+
+  report:
+    type: step
+    command: RUN_ID='{{.inputs.run_id}}' WORKFLOW_ID='{{.workflow.ID}}' CHANGES='{{.inputs.changes}}' bash {{.awf.scripts_dir}}/apply-many.sh report
+    on_success: done
+    on_failure: failed
+
+  failed:
+    type: terminal
+    status: failure
+
+  done:
+    type: terminal
+    status: success

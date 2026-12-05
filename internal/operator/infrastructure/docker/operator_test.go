@@ -1,0 +1,83 @@
+package docker_test
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gplanchat/susan/internal/operator/application"
+	"github.com/gplanchat/susan/internal/operator/domain"
+	"github.com/gplanchat/susan/internal/operator/infrastructure/compose"
+	"github.com/gplanchat/susan/internal/operator/infrastructure/docker"
+)
+
+// stackOperator is the operator of the docker engine with the stacks turned on, as cmd/nexus-operator wires it.
+func stackOperator(t *testing.T, engine *fakeEngine) *application.Operator {
+	t.Helper()
+	db := database(t)
+	exec := workspaceExecutor(t, engine.socket, "")
+	return application.New(application.Config{Limits: domain.Limits{Global: 4, DefaultPerProject: 4}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}, application.Deps{
+		Runs: db.Runs(), Projects: anyProject{}, Vault: db.Vault(), Usage: db.Usage(), Channel: noChannel{}, IDs: &countIDs{}, Clock: time.Now,
+		Executor: exec, Workloads: exec, Stacks: db.Stacks(), Images: exec,
+		Converter:   docker.StackConverter{Next: compose.NewStackConverter()},
+		Credentials: credentialFiles(t, "susan", map[string]string{"anthropic-api-key": modelKey, "forge-user": "susan-bot", "forge-token": forgeToken}),
+	})
+}
+
+func susanStack(t *testing.T, file string) *domain.Stack {
+	t.Helper()
+	return &domain.Stack{
+		Compose: []string{".awf/stack.compose.yaml"}, Files: map[string]string{".awf/stack.compose.yaml": file},
+		Repository: domain.Repository{URL: "https://forgejo.example/o/susan.git", Ref: "abc123"}, Image: "localhost:5000/nexus/nexus-runner-flow:1",
+	}
+}
+
+// The stack of the project susan, as its repository holds it, starts a run with its repository and its image, without a
+// warning: the engine runs its idle service.
+func TestTheStackOfSusanStartsARunWithItsRepositoryAndItsImage(t *testing.T) {
+	file, err := os.ReadFile(filepath.Join("..", "..", "..", "..", ".awf", "stack.compose.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine := newEngine(t)
+	engine.images = []string{"localhost:5000/nexus/nexus-runner-flow:1"}
+	view, err := stackOperator(t, engine).Request(context.Background(), application.RequestRun{Project: "susan", Workflow: "openspec-tdd/flow-propose", Stack: susanStack(t, string(file))})
+	if err != nil {
+		t.Fatalf("Request = %v", err)
+	}
+	if len(view.Warnings) != 0 {
+		t.Errorf("warnings: %+v", view.Warnings)
+	}
+	agent := engine.container(docker.ContainerName(view.Run.ID()))
+	workspace := engine.container(docker.WorkspaceName(view.Run.ID()))
+	if agent == nil || workspace == nil || agent.Config["Image"] != "localhost:5000/nexus/nexus-runner-flow:1" || envOf(workspace.Config)["REPO_REF"] != "abc123" {
+		t.Fatalf("containers: agent %+v, workspace %+v", agent, workspace)
+	}
+}
+
+// A service that reaches the host fails the request; an image the engine lacks too. No run is created.
+func TestAStackTheDockerEngineCannotServeFailsTheRequest(t *testing.T) {
+	engine := newEngine(t)
+	op := stackOperator(t, engine)
+	db := "services:\n  db:\n    image: postgres:17\n    user: \"999:999\"\n    volumes: [\"/var/run/docker.sock:/var/run/docker.sock\"]\n"
+	var refused *application.StackRefusedError
+	if _, err := op.Request(context.Background(), application.RequestRun{Project: "susan", Workflow: "w", Stack: susanStack(t, db)}); !errors.As(err, &refused) || len(refused.Warnings) != 1 || refused.Warnings[0].Service != "db" || refused.Warnings[0].Feature != domain.FeatureHostPath {
+		t.Fatalf("a stack that mounts the socket of Docker: %v", err)
+	}
+	idle := "services:\n  idle:\n    image: busybox:1.36\n    user: \"65534:65534\"\n"
+	var missing *application.ImageMissingError
+	if _, err := op.Request(context.Background(), application.RequestRun{Project: "susan", Workflow: "w", Stack: susanStack(t, idle)}); !errors.As(err, &missing) || missing.Image != "localhost:5000/nexus/nexus-runner-flow:1" {
+		t.Fatalf("an image the engine lacks: %v", err)
+	}
+	for _, call := range engine.seen() {
+		if strings.HasPrefix(call, "POST /containers/create") {
+			t.Errorf("a container was created: %v", engine.seen())
+		}
+	}
+}

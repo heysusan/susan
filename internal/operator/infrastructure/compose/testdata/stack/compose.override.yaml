@@ -1,0 +1,9 @@
+services:
+  api:
+    environment:
+      APP_ENV: dev
+    volumes:
+      - shared:/shared
+    deploy:
+      resources:
+        limits: { cpus: "1.5", memory: 1G }

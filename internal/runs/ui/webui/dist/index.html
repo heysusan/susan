@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="fr" data-edition="solo" data-mercure-hub="/.well-known/mercure" data-local-writes="false">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tableau de bord · Hey Susan</title>
+  <script src="prefs.js"></script>
+  <link rel="stylesheet" href="positronic.css">
+</head>
+<body>
+  <a class="skip-link" href="#contenu">Aller au contenu</a>
+  <nexus-shell current="dashboard">
+    <main id="contenu" class="pos-home" tabindex="-1">
+      <nexus-overview></nexus-overview>
+      <nexus-run-list></nexus-run-list>
+      <nexus-run-summary></nexus-run-summary>
+    </main>
+  </nexus-shell>
+  <script type="module" src="./nexus-dashboard.js"></script>
+  <script type="module">
+    // `run-selected` remonte (bulles, composé) de la vue d'ensemble comme de la liste.
+    document.querySelector('main').addEventListener('run-selected', (e) => {
+      document.querySelector('nexus-run-summary').setAttribute('run-id', e.detail.runId);
+    });
+  </script>
+</body>
+</html>

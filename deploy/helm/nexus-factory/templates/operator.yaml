@@ -1,0 +1,342 @@
+{{- $ns := .Release.Namespace }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: nexus-operator
+  namespace: {{ $ns }}
+{{- if .Values.rbac.createClusterObjects }}
+---
+# Droits à l'échelle du cluster. Les droits sur les Secret, les ConfigMap en écriture et les Jobs en écriture sont portés par le
+# ClusterRole nexus-operator-project, lié dans chaque namespace de projet par sa préparation.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: nexus-operator
+rules:
+  - apiGroups: [nexus.dashboard]
+    resources: [workflowruns]
+    verbs: [get, list, watch]
+  - apiGroups: [nexus.dashboard]
+    resources: [workflowruns/status]
+    verbs: [get, update]
+  # The registry of the projects (GET /v1/projects, POST /v1/projects).
+  - apiGroups: [nexus.dashboard]
+    resources: [projects]
+    verbs: [get, list, create]
+  - apiGroups: [""]
+    resources: [namespaces]
+    verbs: [get]
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [list]
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [list]
+  - apiGroups: [""]
+    resources: [persistentvolumeclaims]
+    verbs: [list]
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [get, create, update]
+  # Préparation des projets (POST /v1/projects). La politique nexus-operator-provisioning borne ces écritures aux namespaces
+  # marqués projet et aux liaisons vers nexus-operator-project ou vers un Role.
+  - apiGroups: [""]
+    resources: [namespaces]
+    verbs: [create, update]
+  - apiGroups: [kueue.x-k8s.io]
+    resources: [localqueues]
+    verbs: [get, create, update]
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    verbs: [get, create, update]
+  - apiGroups: [cert-manager.io]
+    resources: [certificates]
+    verbs: [get, create, update]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [rolebindings]
+    verbs: [get, create, update, delete]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [clusterroles]
+    resourceNames: [nexus-operator-project]
+    verbs: [bind]
+  # Adresses du serveur d'API, que la politique réseau d'un projet ouvre à nexus-exec.
+  - apiGroups: [""]
+    resources: [endpoints]
+    resourceNames: [kubernetes]
+    verbs: [get]
+---
+# Droits de l'opérateur dans un projet, liés dans le namespace de chaque projet par sa préparation (kube.OperatorRules).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: nexus-operator-project
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get, create, update, delete]
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [get, create, update, delete]
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [create, delete]
+  - apiGroups: [""]
+    resources: [persistentvolumeclaims]
+    verbs: [create, delete]
+  - apiGroups: [""]
+    resources: [serviceaccounts]
+    verbs: [create, delete]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [roles, rolebindings]
+    verbs: [create, get, update, delete]
+  - apiGroups: [""]
+    resources: [pods/exec]
+    verbs: [create]
+  - apiGroups: [nexus.dashboard]
+    resources: [workflowruns]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: nexus-operator
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: nexus-operator
+subjects:
+  - kind: ServiceAccount
+    name: nexus-operator
+    namespace: {{ $ns }}
+{{- end }}
+---
+# Events of the leader election, recorded on the Lease nexus-operator of this namespace. Namespaced, so outside the cluster
+# objects: the chart installs it whatever rbac.createClusterObjects. Without it the API rejects them ("events is forbidden").
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: nexus-operator-events
+  namespace: {{ $ns }}
+rules:
+  - apiGroups: [""]
+    resources: [events]
+    verbs: [create, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: nexus-operator-events
+  namespace: {{ $ns }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: nexus-operator-events
+subjects:
+  - kind: ServiceAccount
+    name: nexus-operator
+    namespace: {{ $ns }}
+---
+# Clé du modèle du cluster (clé de l'API Anthropic ou jeton OAuth de Claude Code), posée par nexusadm model-key set au travers
+# de l'API de l'opérateur, qui la copie dans le Secret nexus-agent-credentials de chaque projet sans clé propre. Vide à
+# l'installation ; nexus.keep reprend aux mises à jour ce que l'opérateur y a écrit. Une valeur vide vaut « non posée ».
+apiVersion: v1
+kind: Secret
+metadata:
+  name: nexus-model-credential
+  namespace: {{ $ns }}
+  annotations: { helm.sh/resource-policy: keep }
+type: Opaque
+stringData:
+  {{- range $key := list "anthropic-api-key" "claude-code-oauth-token" "updated-at" }}
+  {{ $key }}: {{ include "nexus.keep" (dict "ns" $ns "name" "nexus-model-credential" "key" $key "default" "") | quote }}
+  {{- end }}
+---
+# Lecture et remplacement de ce seul Secret par l'opérateur. Pas de create : Kubernetes ne le borne pas par nom, et le chart
+# crée le Secret. Namespacé, donc posé quel que soit rbac.createClusterObjects.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: nexus-operator-model-credential
+  namespace: {{ $ns }}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [nexus-model-credential]
+    verbs: [get, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: nexus-operator-model-credential
+  namespace: {{ $ns }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: nexus-operator-model-credential
+subjects:
+  - kind: ServiceAccount
+    name: nexus-operator
+    namespace: {{ $ns }}
+---
+# Clé qui signe les jetons des runs, et jeton d'accès de l'API (lu par le tableau de bord seul).
+# Générés une fois, conservés aux mises à jour.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: nexus-operator-token-key
+  namespace: {{ $ns }}
+  annotations: { helm.sh/resource-policy: keep }
+type: Opaque
+stringData:
+  key: {{ include "nexus.keep" (dict "ns" $ns "name" "nexus-operator-token-key" "key" "key" "default" (randAlphaNum 64)) | quote }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: nexus-operator-api-token
+  namespace: {{ $ns }}
+  annotations: { helm.sh/resource-policy: keep }
+type: Opaque
+stringData:
+  token: {{ include "nexus.keep" (dict "ns" $ns "name" "nexus-operator-api-token" "key" "token" "default" (randAlphaNum 48)) | quote }}
+---
+# Jeton d'administration de la préparation des projets (POST /v1/projects), distinct de celui des runs. nexusadm project create
+# le lit par un accès qui référence ce Secret, sans l'afficher. Généré une fois, conservé aux mises à jour.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: nexus-operator-admin-token
+  namespace: {{ $ns }}
+  annotations: { helm.sh/resource-policy: keep }
+type: Opaque
+stringData:
+  token: {{ include "nexus.keep" (dict "ns" $ns "name" "nexus-operator-admin-token" "key" "token" "default" (randAlphaNum 48)) | quote }}
+---
+# Jeton d'administration de Forgejo, monté dans l'opérateur seul : le Job d'amorçage l'émet et l'écrit ici. Vide jusque-là :
+# l'opérateur démarre, préparation des projets éteinte.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: nexus-operator-forge
+  namespace: {{ $ns }}
+  annotations: { helm.sh/resource-policy: keep }
+type: Opaque
+stringData:
+  token: {{ include "nexus.keep" (dict "ns" $ns "name" "nexus-operator-forge" "key" "token" "default" "") | quote }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nexus-operator
+  namespace: {{ $ns }}
+  labels: { app.kubernetes.io/name: nexus-operator }
+spec:
+  replicas: {{ .Values.operator.replicas }} # un chef élu, des suppléants
+  # Un pod n'est prêt que s'il est le chef : une mise à jour progressive se bloquerait. Les pods sont remplacés ensemble.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: { app.kubernetes.io/name: nexus-operator }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: nexus-operator }
+    spec:
+      serviceAccountName: nexus-operator
+      containers:
+        - name: operator
+          image: {{ include "nexus.image" (dict "ctx" . "name" "nexus-operator") }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          ports:
+            - { name: grpc, containerPort: 7443 }
+            - { name: metrics, containerPort: 8080 }
+            - { name: api, containerPort: 8443 }
+            - { name: health, containerPort: 8081 }
+          readinessProbe:
+            httpGet: { path: /readyz, port: 8081 }
+            periodSeconds: 3
+          env:
+            - { name: NEXUS_OPERATOR_ENGINE, value: kubernetes }
+            - { name: NEXUS_OPERATOR_NAMESPACE, value: {{ $ns | quote }} }
+            - { name: NEXUS_OPERATOR_COLLECTOR_IMAGE, value: {{ include "nexus.image" (dict "ctx" . "name" "nexus-runner") | quote }} }
+            - { name: NEXUS_OPERATOR_ENDPOINT, value: "nexus-control-plane.{{ $ns }}.svc:7443" }
+            - { name: NEXUS_OPERATOR_DASHBOARD_URL, value: "http://nexus-dashboard.{{ $ns }}.svc:8090" }
+            - { name: NEXUS_OPERATOR_GRPC_CERT, value: /run/nexus/grpc/tls.crt }
+            - { name: NEXUS_OPERATOR_GRPC_KEY, value: /run/nexus/grpc/tls.key }
+            - { name: NEXUS_OPERATOR_GRPC_CA, value: /run/nexus/grpc/ca.crt }
+            - { name: NEXUS_OPERATOR_TOKEN_KEY_FILE, value: /run/nexus/token/key }
+            - { name: NEXUS_OPERATOR_API_CERT, value: /run/nexus/api/tls.crt }
+            - { name: NEXUS_OPERATOR_API_KEY, value: /run/nexus/api/tls.key }
+            - { name: NEXUS_OPERATOR_API_TOKEN_FILE, value: /run/nexus/api/token }
+            # Préparation des projets : jeton de ses routes, Forgejo administré, propriétaire des dépôts, émetteur des certificats.
+            - { name: NEXUS_OPERATOR_ADMIN_TOKEN_FILE, value: /run/nexus/admin/token }
+            - { name: NEXUS_OPERATOR_FORGE_URL, value: "http://forgejo.{{ .Values.forge.namespace }}.svc:3000" }
+            - { name: NEXUS_OPERATOR_FORGE_ADMIN_TOKEN_FILE, value: /run/nexus/forge/token }
+            - { name: NEXUS_OPERATOR_FORGE_OWNER, value: {{ .Values.forge.user | quote }} }
+            - { name: NEXUS_OPERATOR_ISSUER, value: nexus-ca }
+            # Current runner image of the release: « Préparer le dépôt » writes it in runtime.image of the repositories.
+            - { name: NEXUS_OPERATOR_RUNNER_IMAGE, value: {{ include "nexus.image" (dict "ctx" . "name" "nexus-runner-flow") | quote }} }
+            {{- with .Values.operator.registry }}{{ if .url }}
+            - { name: NEXUS_OPERATOR_REGISTRY, value: {{ .name | quote }} }
+            - { name: NEXUS_OPERATOR_REGISTRY_URL, value: {{ .url | quote }} }
+            {{- end }}{{ end }}
+          securityContext:
+            runAsNonRoot: true
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+            seccompProfile: { type: RuntimeDefault }
+          volumeMounts:
+            - { name: grpc, mountPath: /run/nexus/grpc, readOnly: true }
+            - { name: token, mountPath: /run/nexus/token, readOnly: true }
+            - { name: api, mountPath: /run/nexus/api, readOnly: true }
+            - { name: admin, mountPath: /run/nexus/admin, readOnly: true }
+            - { name: forge, mountPath: /run/nexus/forge, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - { name: grpc, secret: { secretName: nexus-operator-grpc } }
+        - { name: token, secret: { secretName: nexus-operator-token-key } }
+        # Le certificat de l'API (cert-manager) et son jeton d'accès (secret ci-dessus) sous un même dossier.
+        - name: api
+          projected:
+            sources:
+              - secret: { name: nexus-operator-api, items: [{ key: tls.crt, path: tls.crt }, { key: tls.key, path: tls.key }] }
+              - secret: { name: nexus-operator-api-token, items: [{ key: token, path: token }] }
+        - { name: admin, secret: { secretName: nexus-operator-admin-token, items: [{ key: token, path: token }] } }
+        - { name: forge, secret: { secretName: nexus-operator-forge, items: [{ key: token, path: token }] } }
+        - { name: tmp, emptyDir: {} }
+---
+# Point d'entrée des agents : seul le port du flux gRPC est exposé.
+apiVersion: v1
+kind: Service
+metadata:
+  name: nexus-control-plane
+  namespace: {{ $ns }}
+spec:
+  selector: { app.kubernetes.io/name: nexus-operator }
+  ports:
+    - { name: grpc, port: 7443, targetPort: grpc }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: nexus-operator-metrics
+  namespace: {{ $ns }}
+  labels: { app.kubernetes.io/name: nexus-operator }
+spec:
+  selector: { app.kubernetes.io/name: nexus-operator }
+  ports:
+    - { name: metrics, port: 8080, targetPort: metrics }
+---
+# API HTTPS servie au tableau de bord, à l'intérieur du cluster seulement.
+apiVersion: v1
+kind: Service
+metadata:
+  name: nexus-operator-api
+  namespace: {{ $ns }}
+spec:
+  selector: { app.kubernetes.io/name: nexus-operator }
+  ports:
+    - { name: api, port: 8443, targetPort: api }

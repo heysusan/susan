@@ -1,0 +1,59 @@
+# Commandes que nexus-exec peut lancer dans un conteneur du pod d'un run. Objets de portée cluster : le chart les crée avec
+# rbac.createClusterObjects (templates/exec-policy.yaml, qui inclut ce fichier tel quel) ; sinon, un administrateur les
+# applique depuis deploy/cluster-objects.yaml, qui en porte la copie (un test vérifie qu'elles sont identiques). RBAC limite
+# `pods/exec` au pod du run ; il ne voit pas la commande, cette politique la compare à la liste du run.
+#
+# La liste est la ConfigMap `nexus-exec-<run>` que l'opérateur crée avec le run : une clé par conteneur, un programme par ligne, tirés
+# du label `nexus.exec` du service Compose. La politique ne s'applique qu'aux comptes `nexus-exec-*` du namespace : un humain ou
+# un autre compte garde ses droits. Deux formes de commande sont admises (internal/podexec) : le programme (Command) et l'arrêt
+# de ce programme (StopCommand). Un conteneur sans entrée, ou un programme hors liste, est refusé.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: nexus-exec-commands
+spec:
+  failurePolicy: Fail
+  paramKind:
+    apiVersion: v1
+    kind: ConfigMap
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CONNECT]
+        resources: [pods/exec]
+  matchConditions:
+    - name: run-account
+      expression: "request.userInfo.username.startsWith('system:serviceaccount:' + request.namespace + ':nexus-exec-')"
+  validations:
+    # Chaque liste du namespace est un paramètre ; seule celle du compte qui appelle compte. Si sa liste manque, le droit RBAC
+    # n'est pas encore posé non plus : l'opérateur crée la liste avant tout droit.
+    - expression: >-
+        params.metadata.name != request.userInfo.username.split(':')[3] ||
+        (object.container in params.data && object.command.size() >= 6 && object.command[0] == 'sh' && object.command[1] == '-c' && (
+          (object.command.size() >= 7 && object.command[2] == r'cd "$1" && f=$2 && shift 2 && echo $$ >"$f" && exec "$@"' &&
+           object.command[3] == 'nexus-exec' && object.command[5].startsWith('/tmp/nexus-exec-') &&
+           object.command[6] in params.data[object.container].split('\n')) ||
+          (object.command.size() == 6 && object.command[2] == r'p=$(cat "$1") && { kill -s "$2" -- "-$p" || kill -s "$2" "$p"; } 2>/dev/null' &&
+           object.command[3] == 'nexus-exec-stop' && object.command[4].startsWith('/tmp/nexus-exec-') && object.command[5] in ['TERM', 'KILL'])))
+      reason: Invalid
+      messageExpression: >-
+        'nexus-exec: ' + (object.command.size() >= 7 ? object.command[6] : 'this command') +
+        ' is not declared for the container ' + object.container + ' (label nexus.exec of its service)'
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: nexus-exec-commands
+spec:
+  policyName: nexus-exec-commands
+  validationActions: [Deny, Audit]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        nexus.dashboard/project: "true"
+  paramRef:
+    selector:
+      matchLabels:
+        nexus.dashboard/exec-commands: "true"
+    parameterNotFoundAction: Deny

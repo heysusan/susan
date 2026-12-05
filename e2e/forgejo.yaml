@@ -1,0 +1,40 @@
+# Forgejo d'essai pour l'essai de bout en bout d'un item (tâche 10.5 de agent-requests). Il tourne dans le cluster, sans accès depuis
+# le réseau local : le tableau de bord le joint par son Service, l'essai par une redirection de port. Base SQLite dans un volume
+# éphémère. Créé et supprimé par e2e/requests.sh.
+apiVersion: v1
+kind: Namespace
+metadata: { name: e2e-forgejo }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: forgejo, namespace: e2e-forgejo }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: forgejo } }
+  template:
+    metadata: { labels: { app: forgejo } }
+    spec:
+      containers:
+        - name: forgejo
+          image: codeberg.org/forgejo/forgejo:17
+          imagePullPolicy: IfNotPresent
+          env:
+            - { name: USER_UID, value: "1000" }
+            - { name: USER_GID, value: "1000" }
+            - { name: FORGEJO__database__DB_TYPE, value: sqlite3 }
+            - { name: FORGEJO__security__INSTALL_LOCK, value: "true" }
+            - { name: FORGEJO__server__HTTP_PORT, value: "3000" }
+            - { name: FORGEJO__server__ROOT_URL, value: "http://forgejo.e2e-forgejo.svc:3000/" }
+          ports: [{ containerPort: 3000 }]
+          readinessProbe:
+            httpGet: { path: /api/healthz, port: 3000 }
+            periodSeconds: 3
+          volumeMounts: [{ name: data, mountPath: /data }]
+      volumes: [{ name: data, emptyDir: {} }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: forgejo, namespace: e2e-forgejo }
+spec:
+  selector: { app: forgejo }
+  ports: [{ port: 3000, targetPort: 3000 }]

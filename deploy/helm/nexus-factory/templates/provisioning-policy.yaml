@@ -1,0 +1,46 @@
+{{- /* Politique d'admission de la préparation des projets : l'opérateur n'écrit namespaces, files, politiques réseau,
+certificats et liaisons que dans les namespaces marqués projet, et ne lie que nexus-operator-project ou un Role. */ -}}
+{{- if .Values.rbac.createClusterObjects }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: nexus-operator-provisioning
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["*"]
+        resources: [namespaces]
+        operations: [CREATE, UPDATE, DELETE]
+      - apiGroups: [kueue.x-k8s.io, networking.k8s.io, cert-manager.io, rbac.authorization.k8s.io]
+        apiVersions: ["*"]
+        resources: [localqueues, networkpolicies, certificates, rolebindings]
+        operations: [CREATE, UPDATE, DELETE]
+  matchConditions:
+    - name: operator
+      expression: request.userInfo.username == 'system:serviceaccount:{{ .Release.Namespace }}:nexus-operator'
+  validations:
+    - expression: >-
+        request.resource.resource != 'namespaces' ||
+        (request.operation != 'DELETE' && has(object.metadata.labels) &&
+        'nexus.dashboard/project' in object.metadata.labels && object.metadata.labels['nexus.dashboard/project'] == 'true')
+      message: The operator writes only namespaces marked as projects, and deletes none.
+    - expression: >-
+        request.resource.resource == 'namespaces' ||
+        (namespaceObject != null && has(namespaceObject.metadata.labels) &&
+        'nexus.dashboard/project' in namespaceObject.metadata.labels && namespaceObject.metadata.labels['nexus.dashboard/project'] == 'true')
+      message: The operator writes these objects only in the namespaces marked as projects.
+    - expression: >-
+        request.resource.resource != 'rolebindings' || request.operation == 'DELETE' || object.roleRef.kind == 'Role' ||
+        (object.roleRef.kind == 'ClusterRole' && object.roleRef.name == 'nexus-operator-project')
+      message: The operator binds only the ClusterRole nexus-operator-project or a Role of the namespace.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: nexus-operator-provisioning
+spec:
+  policyName: nexus-operator-provisioning
+  validationActions: [Deny]
+{{- end }}

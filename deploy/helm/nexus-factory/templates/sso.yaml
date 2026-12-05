@@ -1,0 +1,116 @@
+{{- if .Values.sso.enabled }}
+{{- /* The Middleware annotation of the dashboard Ingress only works under Traefik: under another class the dashboard would stay open. */}}
+{{- if not (has .Values.ingress.className (list "public" "traefik")) }}
+{{- fail "sso.enabled needs a Traefik ingress class: set ingress.className to public or traefik" }}
+{{- end }}
+{{- $ns := .Release.Namespace }}
+{{- $host := printf "dashboard.%s" .Values.domain }}
+{{- $issuer := printf "https://forgejo.%s" .Values.domain }}
+{{- $forgejo := printf "http://forgejo.%s.svc:3000" .Values.forge.namespace }}
+# Dashboard sign-in through the OAuth2 application `dashboard` of Forgejo. The Secret oauth2-proxy (client-id, client-secret,
+# cookie-secret) is created by hand, never by this chart (README, section Single sign-on).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: oauth2-proxy
+  namespace: {{ $ns }}
+  labels: { app.kubernetes.io/name: oauth2-proxy }
+spec:
+  replicas: 1 # the session lives in the cookie; Forgejo, which every sign-in needs, runs one replica too
+  selector:
+    matchLabels: { app.kubernetes.io/name: oauth2-proxy }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: oauth2-proxy }
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: oauth2-proxy
+          image: {{ .Values.sso.oauth2Proxy.image }}
+          # The browser reaches Forgejo on its public name; token, JWKS and userinfo stay inside the cluster, so discovery is off.
+          args:
+            - --provider=oidc
+            - --oidc-issuer-url={{ $issuer }}
+            - --skip-oidc-discovery=true
+            - --login-url={{ $issuer }}/login/oauth/authorize
+            - --redeem-url={{ $forgejo }}/login/oauth/access_token
+            - --oidc-jwks-url={{ $forgejo }}/login/oauth/keys
+            - --profile-url={{ $forgejo }}/login/oauth/userinfo
+            - --http-address=0.0.0.0:4180
+            - --scope=openid profile email groups
+            - --allowed-group=nexus:users
+            - --code-challenge-method=S256
+            - --email-domain=*
+            - --redirect-url=https://{{ $host }}/oauth2/callback
+            - --whitelist-domain={{ $host }}
+            - --reverse-proxy=true
+            - --upstream=static://202
+            - --cookie-secure=true
+            - --cookie-refresh=1h # the revocation bound of the dashboard: the team is checked again at each refresh
+            - --cookie-expire=8h
+            - --skip-provider-button=true
+            - --set-xauthrequest=true # X-Auth-Request-User and -Email on the 202: the author of a commit the dashboard asks for
+          env:
+            - name: OAUTH2_PROXY_CLIENT_ID
+              valueFrom: { secretKeyRef: { name: oauth2-proxy, key: client-id } }
+            - name: OAUTH2_PROXY_CLIENT_SECRET
+              valueFrom: { secretKeyRef: { name: oauth2-proxy, key: client-secret } }
+            - name: OAUTH2_PROXY_COOKIE_SECRET
+              valueFrom: { secretKeyRef: { name: oauth2-proxy, key: cookie-secret } }
+          ports:
+            - { name: http, containerPort: 4180 }
+          readinessProbe:
+            httpGet: { path: /ping, port: http }
+          resources:
+            {{- toYaml .Values.sso.oauth2Proxy.resources | nindent 12 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: oauth2-proxy
+  namespace: {{ $ns }}
+spec:
+  selector: { app.kubernetes.io/name: oauth2-proxy }
+  ports:
+    - { name: http, port: 4180, targetPort: http }
+---
+# Applied to the dashboard Ingress. oauth2-proxy answers 202 for a valid session, a redirect to Forgejo otherwise, and 403
+# outside team nexus:users. The listed cookies carry a refreshed session back to the browser (a cookie split in three parts at most).
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: dashboard-auth
+  namespace: {{ $ns }}
+spec:
+  forwardAuth:
+    address: http://oauth2-proxy.{{ $ns }}.svc:4180/
+    trustForwardHeader: false
+    # Copied from the answer of oauth2-proxy over any header of the same name the browser sent.
+    authResponseHeaders: [X-Auth-Request-User, X-Auth-Request-Email]
+    addAuthCookiesToResponse: [_oauth2_proxy, _oauth2_proxy_0, _oauth2_proxy_1, _oauth2_proxy_2]
+---
+# Sign-in, callback and sign-out of oauth2-proxy on the dashboard host, without the Middleware nor any annotation.
+# Its certificate is the one the dashboard Ingress issues.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: oauth2-proxy
+  namespace: {{ $ns }}
+spec:
+  ingressClassName: {{ .Values.ingress.className }}
+  {{- if .Values.ingress.tls.enabled }}
+  tls:
+    - hosts: [{{ $host }}]
+      secretName: nexus-dashboard-tls
+  {{- end }}
+  rules:
+    - host: {{ $host }}
+      http:
+        paths:
+          - path: /oauth2/
+            pathType: Prefix
+            backend: { service: { name: oauth2-proxy, port: { number: 4180 } } }
+{{- end }}

@@ -1,0 +1,173 @@
+{{- if and .Values.forge.volume.replicated (not .Values.forge.volume.replicatedStorageClass) }}{{ fail "forge.volume.replicated needs forge.volume.replicatedStorageClass" }}{{- end }}
+{{- $ns := .Values.forge.namespace }}
+{{- $host := printf "forgejo.%s" .Values.domain }}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $ns }}
+  annotations: { helm.sh/resource-policy: keep } # helm uninstall ne supprime pas les dépôts
+{{- if not .Values.forge.adminSecret.existing }}
+---
+# Compte administrateur : généré une fois, créé dans Forgejo par le Job d'amorçage. Il sert aussi à `docker login` pour pousser les images.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: forgejo-admin
+  namespace: {{ $ns }}
+  annotations: { helm.sh/resource-policy: keep }
+type: Opaque
+stringData:
+  username: {{ .Values.forge.user | quote }}
+  password: {{ include "nexus.keep" (dict "ns" $ns "name" "forgejo-admin" "key" "password" "default" (randAlphaNum 24)) | quote }}
+{{- end }}
+---
+# API token of forge.user for the bootstrap Job: empty at install, minted and written by the Job, kept across upgrades.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: forgejo-bootstrap
+  namespace: {{ $ns }}
+  annotations: { helm.sh/resource-policy: keep }
+type: Opaque
+stringData:
+  token: {{ include "nexus.keep" (dict "ns" $ns "name" "forgejo-bootstrap" "key" "token" "default" "") | quote }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: forgejo-data
+  namespace: {{ $ns }}
+  annotations: { helm.sh/resource-policy: keep }
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- with .Values.persistence.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources: { requests: { storage: {{ .Values.forge.storage }} } }
+{{- with .Values.forge.volume.replicatedStorageClass }}
+---
+# Replicated volume of Forgejo (README, Replicated Forgejo volume). Inside `with`, `.` is the class: values come from $.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: forgejo-data-replicated
+  namespace: {{ $ns }}
+  annotations: { helm.sh/resource-policy: keep }
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: {{ . }}
+  resources: { requests: { storage: {{ $.Values.forge.storage }} } }
+{{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: forgejo
+  namespace: {{ $ns }}
+  labels: { app.kubernetes.io/name: forgejo }
+spec:
+  replicas: 1 # SQLite sur un volume : un seul processus écrit
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: { app.kubernetes.io/name: forgejo }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: forgejo }
+    spec:
+{{- if .Values.forge.volume.replicated }}
+      # Run on a node that holds Longhorn storage. No toleration: the default 300 seconds apply (design D5).
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - { key: node.longhorn.io/create-default-disk, operator: In, values: ["true"] }
+{{- end }}
+      containers:
+        - name: forgejo
+          image: {{ .Values.forge.image }}
+          imagePullPolicy: IfNotPresent
+          env:
+            - { name: USER_UID, value: "1000" }
+            - { name: USER_GID, value: "1000" }
+            - { name: FORGEJO__database__DB_TYPE, value: sqlite3 }
+            - { name: FORGEJO__security__INSTALL_LOCK, value: "true" }
+            - { name: FORGEJO__server__HTTP_PORT, value: "3000" }
+            - { name: FORGEJO__server__DOMAIN, value: {{ $host | quote }} }
+            - { name: FORGEJO__server__ROOT_URL, value: "https://{{ $host }}/" }
+{{- if .Values.forge.ssh.enabled }}
+            # Git over SSH: the image runs OpenSSH on port 22. Clone URLs show SSH_DOMAIN and SSH_PORT: git.<domain> and 22
+            # when forge.ssh.loadBalancerIP is set (the MetalLB address), otherwise forgejo.<domain> and the NodePort.
+            # DISABLE_SSH is set to false, not removed: the image writes these variables into app.ini on the data volume,
+            # and a key that is no longer set keeps the value of the previous start.
+            - { name: FORGEJO__server__DISABLE_SSH, value: "false" }
+{{- if .Values.forge.ssh.loadBalancerIP }}
+            - { name: FORGEJO__server__SSH_DOMAIN, value: {{ printf "git.%s" .Values.domain | quote }} }
+            - { name: FORGEJO__server__SSH_PORT, value: "22" }
+{{- else }}
+            - { name: FORGEJO__server__SSH_DOMAIN, value: {{ $host | quote }} }
+            - { name: FORGEJO__server__SSH_PORT, value: {{ .Values.forge.ssh.nodePort | quote }} }
+{{- end }}
+            - { name: FORGEJO__server__SSH_LISTEN_PORT, value: "22" }
+{{- else }}
+            - { name: FORGEJO__server__DISABLE_SSH, value: "true" }
+{{- end }}
+            - { name: FORGEJO__service__DISABLE_REGISTRATION, value: "true" }
+            # Rendered whatever sso.enabled, like DISABLE_SSH: a removed variable keeps its last value in app.ini.
+            - { name: FORGEJO__security__GLOBAL_TWO_FACTOR_REQUIREMENT, value: {{ .Values.forge.twoFactorRequirement | quote }} }
+            - { name: FORGEJO__oauth2__ACCESS_TOKEN_EXPIRATION_TIME, value: {{ .Values.forge.oauth2.accessTokenExpiration | quote }} }
+            - { name: FORGEJO__oauth2__INVALIDATE_REFRESH_TOKENS, value: {{ .Values.forge.oauth2.invalidateRefreshTokens | quote }} }
+            # Git leaves loose objects out of its default core.fsync on Linux: without this, a crash
+            # can leave a ref of an acknowledged push on an empty object (README, Replicated Forgejo volume).
+            - { name: FORGEJO__git_0X2E_config__core_0X2E_fsync, value: committed }
+            - { name: FORGEJO__git_0X2E_config__core_0X2E_fsyncMethod, value: batch }
+            - { name: FORGEJO__packages__ENABLED, value: "true" } # registre de conteneurs
+            - { name: FORGEJO__actions__ENABLED, value: {{ .Values.forge.runner.enabled | quote }} }
+          ports:
+            - { name: http, containerPort: 3000 }
+{{- if .Values.forge.ssh.enabled }}
+            - { name: ssh, containerPort: 22 }
+{{- end }}
+          readinessProbe:
+            httpGet: { path: /api/healthz, port: http }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /api/healthz, port: http }
+            periodSeconds: 30
+            failureThreshold: 6
+          volumeMounts: [{ name: data, mountPath: /data }]
+      volumes:
+        - { name: data, persistentVolumeClaim: { claimName: {{ ternary "forgejo-data-replicated" "forgejo-data" .Values.forge.volume.replicated }} } }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: forgejo
+  namespace: {{ $ns }}
+spec:
+  selector: { app.kubernetes.io/name: forgejo }
+  ports: [{ name: http, port: 3000, targetPort: http }]
+{{- if .Values.forge.ssh.enabled }}
+---
+# SSH for git, outside Traefik, which only has the web entry points. With forge.ssh.loadBalancerIP set: a LoadBalancer
+# on that MetalLB address, port 22, node port kept pinned for the transition. Otherwise: a NodePort every node answers on.
+apiVersion: v1
+kind: Service
+metadata:
+  name: forgejo-ssh
+  namespace: {{ $ns }}
+{{- if .Values.forge.ssh.loadBalancerIP }}
+  annotations: { metallb.io/loadBalancerIPs: {{ .Values.forge.ssh.loadBalancerIP | quote }} }
+spec:
+  type: LoadBalancer
+  externalTrafficPolicy: Cluster
+{{- else }}
+spec:
+  type: NodePort
+{{- end }}
+  selector: { app.kubernetes.io/name: forgejo }
+  ports: [{ name: ssh, port: 22, targetPort: ssh, nodePort: {{ .Values.forge.ssh.nodePort }} }]
+{{- end }}
+---
+{{ include "nexus.ingress" (dict "ctx" . "name" "forgejo" "ns" $ns "host" $host "service" "forgejo" "port" 3000) }}

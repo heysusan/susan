@@ -1,0 +1,215 @@
+import { describe, expect, it } from 'vitest';
+import type { BacklogItem } from '../domain/backlog';
+import { COLUMNS, type ActionOffer, type DisabledReason } from '../domain/board';
+import {
+  boardReadFailure,
+  CORRECTIONS_REQUIRED,
+  disabledReason,
+  EMPTY_COLUMN,
+  failureLine,
+  formatEstimate,
+  launchNotStarted,
+  NO_ESTIMATE,
+  progressReason,
+  RUN_ACTIVE,
+  stageLine,
+} from './board-messages';
+
+const item = (over: Partial<BacklogItem> = {}): BacklogItem => ({
+  id: 'i1',
+  type: 'Task',
+  title: 'Export CSV des runs',
+  description: '',
+  priority: 'P2',
+  project: 'susan',
+  change: 'export-csv',
+  status: 'done',
+  blocked: false,
+  runs: [],
+  progress: null,
+  ...over,
+});
+
+const archive = (reason: DisabledReason, openTasks = 0): ActionOffer => ({ action: 'archive', primary: true, enabled: false, reason, openTasks });
+
+describe('Empty column', () => {
+  it('has a message for each of the seven columns', () => {
+    expect(Object.keys(EMPTY_COLUMN).sort()).toEqual([...COLUMNS].sort());
+    for (const column of COLUMNS) {
+      expect(EMPTY_COLUMN[column].length).toBeGreaterThan(0);
+    }
+  });
+
+  it('says that an accepted change appears in « Prêt » once you confirm it with « Prêt »', () => {
+    expect(EMPTY_COLUMN.ready).toContain('« Prêt »');
+  });
+});
+
+describe('Disabled actions say why', () => {
+  it('reads « 1 tâche encore ouverte » for one open task at delivery', () => {
+    expect(disabledReason('open-tasks', archive('open-tasks', 1), item())).toContain('1 tâche encore ouverte');
+  });
+
+  it('reads « 3 tâches encore ouvertes » for several open tasks at delivery', () => {
+    expect(disabledReason('open-tasks', archive('open-tasks', 3), item())).toContain('3 tâches encore ouvertes');
+  });
+
+  it('names tasks.md when no numbered task was read', () => {
+    expect(disabledReason('no-tasks', archive('no-tasks'), item())).toContain('tasks.md');
+  });
+
+  it('names the drafting branch left after the merge', () => {
+    expect(disabledReason('drafting-branch-left', archive('drafting-branch-left'), item())).toContain('docs/propose-export-csv');
+  });
+
+  it('names the action of the offer when tasks are open', () => {
+    const sync: ActionOffer = { action: 'sync', primary: false, enabled: false, reason: 'open-tasks', openTasks: 1 };
+    expect(disabledReason('open-tasks', sync, item())).toContain('« Mettre à jour les spécifications »');
+  });
+
+  it('says to merge a drafting branch that holds a sync before deleting it', () => {
+    const text = disabledReason('drafting-branch-left', archive('drafting-branch-left'), item());
+    expect(text).toContain('fusionnez-la');
+    expect(text).toContain('supprimez-la');
+  });
+
+  it('names /flow:review with the change for a review that cannot run on the cluster', () => {
+    const review: ActionOffer = { action: 'review', primary: false, enabled: false, reason: 'review-not-in-runs', openTasks: 0 };
+    expect(disabledReason('review-not-in-runs', review, item())).toContain('/flow:review export-csv');
+  });
+
+  it('reads « 12 / 12 » when every task is done before the apply', () => {
+    const progress = {
+      known: true,
+      draftingBranch: false,
+      accepted: 'main',
+      archived: 'none',
+      tasks: { done: 12, total: 12 },
+      draftingBranchUrl: null,
+      changeBranch: null,
+      changeBranchUrl: null,
+    } as const;
+    const apply: ActionOffer = { action: 'apply', primary: true, enabled: false, reason: 'all-tasks-done', openTasks: 0 };
+    expect(disabledReason('all-tasks-done', apply, item({ status: 'ready', progress }))).toContain('12 / 12');
+  });
+});
+
+describe('Card with an unknown progress', () => {
+  it('names nexusadm project create and NEXUS_PROJECTS for an untracked project', () => {
+    const message = progressReason('untracked-project', item({ status: 'backlog' }));
+    expect(message).toContain('nexusadm project create');
+    expect(message).toContain('--repository');
+    expect(message).toContain('NEXUS_PROJECTS');
+  });
+});
+
+describe('Validation copy of « Prêt »', () => {
+  it('says « Prêt » validates on main of the repository of the card, and names git pull for the local copy', () => {
+    const message = stageLine('accepted', item({ status: 'backlog', project: 'acme/web' }));
+    expect(message).toContain('main');
+    expect(message).toContain('acme/web');
+    expect(message).toContain('git pull');
+    expect(message).not.toContain('redémarrage');
+  });
+});
+
+describe('Applied change without pull request', () => {
+  const applied = (changeBranch: string | null): BacklogItem =>
+    item({
+      status: 'in-progress',
+      progress: {
+        known: true, draftingBranch: false, accepted: 'main', archived: 'none', tasks: { done: 12, total: 12 },
+        draftingBranchUrl: null, changeBranch, changeBranchUrl: changeBranch === null ? null : `https://forge/${changeBranch}`,
+      },
+    });
+
+  it('names change/export-csv on the stage line of the pull request to open', () => {
+    expect(stageLine('pull-request-to-open', applied('change/export-csv'))).toContain('change/export-csv');
+  });
+
+  it('names the branch of pack 0.11.0 that the API returns, not change/<change>', () => {
+    const line = stageLine('pull-request-to-open', applied('feat/export-csv'));
+    expect(line).toContain('feat/export-csv');
+    expect(line).not.toContain('change/export-csv');
+  });
+
+  it('names no branch when the progress has none', () => {
+    const line = stageLine('pull-request-to-open', applied(null));
+    expect(line).not.toContain('/export-csv');
+    expect(line).toContain('Toutes les tâches sont faites.');
+  });
+});
+
+describe('Idea captured before pack 0.11', () => {
+  it('names the accepted types and the page where the idea is captured again', () => {
+    const draft: ActionOffer = { action: 'draft', primary: true, enabled: false, reason: 'untyped-name', openTasks: 0 };
+    const message = disabledReason('untyped-name', draft, item({ status: 'backlog' }));
+    expect(message).toContain('feat-');
+    expect(message).toContain('Nouvelle idée');
+  });
+});
+
+describe('Second launch refused', () => {
+  it('says that no new run started', () => {
+    expect(RUN_ACTIVE).toContain("Aucun nouveau run n'a démarré");
+  });
+});
+
+describe('Messages of the board', () => {
+  it('never reads « une erreur est survenue »', () => {
+    const reasons: readonly DisabledReason[] = ['no-project', 'open-tasks', 'no-tasks', 'drafting-branch-left', 'all-tasks-done'];
+    const messages = [
+      NO_ESTIMATE,
+      CORRECTIONS_REQUIRED,
+      RUN_ACTIVE,
+      ...Object.values(EMPTY_COLUMN),
+      ...reasons.map((r) => disabledReason(r, archive(r, 1), item())),
+      progressReason('untracked-project', item()),
+      progressReason('forge-unavailable', item()),
+      stageLine('accepted-on-branch', item()),
+      stageLine('accepted', item()),
+      stageLine('archive-to-merge', item()),
+      stageLine('pull-request-to-open', item()),
+      launchNotStarted('apply', null),
+      launchNotStarted('apply', { title: 'Projet inconnu.', hint: 'Déclarez le projet.' }),
+      boardReadFailure('unreachable'),
+      boardReadFailure('rejected'),
+    ];
+    for (const message of messages) {
+      expect(message.toLowerCase()).not.toContain('une erreur est survenue');
+    }
+  });
+});
+
+describe('Estimate of a launching action', () => {
+  const spaced = (s: string): string => s.replace(/[\u202F\u00A0]/g, ' ');
+
+  it('reads « Pas encore d\'estimation » without an estimate (Estimate unavailable)', () => {
+    expect(formatEstimate(null)).toBe(NO_ESTIMATE);
+    expect(NO_ESTIMATE).toBe("Pas encore d'estimation");
+  });
+
+  it('reads « Pas encore d\'estimation » with no past run (No history)', () => {
+    expect(formatEstimate({ runs: 0, median: null })).toBe("Pas encore d'estimation");
+  });
+
+  it('writes the median amount and tokens followed by « estimation » (Estimate known)', () => {
+    expect(spaced(formatEstimate({ runs: 3, median: { totalMicros: 500000, tokens: 182000 } }))).toBe('0,50 € · 182 k jetons · estimation');
+  });
+});
+
+describe('The cause of a failed run on a card', () => {
+  it('names the failed step and the summary', () => {
+    expect(failureLine('failed', { step: 'apply', reason: null, summary: 'ValueError: no tasks' })).toBe("En échec à l'étape apply : ValueError: no tasks");
+  });
+
+  it('names a failure outside awf by its reason, and a lost run by its status', () => {
+    expect(failureLine('failed', { step: null, reason: 'WorkspaceCloneFailed', summary: 'git clone failed' })).toBe('En échec au clonage du dépôt : git clone failed');
+    expect(failureLine('lost', { step: null, reason: 'BranchPushRejected', summary: null })).toBe("Perdu à l'envoi de la branche");
+  });
+
+  it('keeps the status alone for an unknown reason without step, and the step alone without summary', () => {
+    expect(failureLine('failed', { step: null, reason: 'Other', summary: 'disk full' })).toBe('En échec : disk full');
+    expect(failureLine('failed', { step: 'test', reason: null, summary: null })).toBe("En échec à l'étape test");
+  });
+});

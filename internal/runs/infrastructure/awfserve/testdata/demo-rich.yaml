@@ -1,0 +1,90 @@
+name: demo-rich
+version: "2.1.0"
+description: Workflow qui couvre les types d'étapes.
+
+inputs:
+  - name: target
+    type: string
+    required: true
+    default: dev
+    description: Cible
+    validation:
+      enum: [dev, prod]
+  - name: pages
+    type: integer
+    default: 3
+
+states:
+  initial: prepare
+  prepare:
+    type: step
+    description: Prépare
+    command: echo prepare {{.inputs.target}}
+    timeout: 30
+    retry:
+      max_attempts: 3
+      backoff: exponential
+    on_success: fanout
+    on_failure: failed
+  fanout:
+    type: parallel
+    parallel: [lint, test]
+    strategy: all_succeed
+    max_concurrent: 2
+    on_success: each
+    on_failure: failed
+  lint:
+    type: step
+    command: echo lint
+    on_success: done
+  test:
+    type: step
+    command: echo test
+    on_success: done
+  each:
+    type: for_each
+    items: '["a","b"]'
+    max_iterations: 5
+    break_when: "states.work.ExitCode != 0"
+    body: [work]
+    on_complete: poll
+  work:
+    type: step
+    command: echo {{.loop.Item}}
+    on_success: work
+    transitions:
+      - when: 'states.work.Output contains "x"'
+        goto: poll
+      - goto: poll
+  poll:
+    type: while
+    while: "states.probe.Output != 'ready'"
+    max_iterations: 3
+    body: [probe]
+    on_complete: sub
+  probe:
+    type: step
+    command: echo ready
+    on_success: poll
+  sub:
+    type: call_workflow
+    workflow: demo-build
+    inputs:
+      project: "{{.inputs.target}}"
+    outputs:
+      res: result
+    on_success: ask
+  ask:
+    type: agent
+    provider: claude
+    prompt: "Relis {{.inputs.target}}"
+    options:
+      model: sonnet
+    output_format: text
+    on_success: done
+  done:
+    type: terminal
+    status: success
+  failed:
+    type: terminal
+    status: failure

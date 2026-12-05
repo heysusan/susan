@@ -1,0 +1,79 @@
+{{- $ext := .Values.observability.external }}
+{{- if or .Values.observability.enabled $ext.enabled }}
+{{- $ns := .Release.Namespace }}
+{{- if .Values.observability.enabled }}
+# Compte administrateur de Grafana : généré une fois, conservé. Sans lui, Grafana garde le mot de passe par défaut de kube-prometheus-stack.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: grafana-admin
+  namespace: {{ $ns }}
+  annotations: { helm.sh/resource-policy: keep }
+type: Opaque
+stringData:
+  admin-user: admin
+  admin-password: {{ include "nexus.keep" (dict "ns" $ns "name" "grafana-admin" "key" "admin-password" "default" (randAlphaNum 24)) | quote }}
+---
+{{- end }}
+# Métriques de l'opérateur et de Kueue. Avec la pile du chart, Prometheus les trouve sans label de release (serviceMonitorSelectorNilUsesHelmValues: false).
+# Avec une pile externe, le label de release (observability.external.release) les rattache à son Prometheus.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: nexus-operator
+  namespace: {{ $ns }}
+  {{- if $ext.enabled }}
+  labels: { release: {{ $ext.release | quote }} }
+  {{- end }}
+spec:
+  selector:
+    matchLabels: { app.kubernetes.io/name: nexus-operator }
+  endpoints:
+    - { port: metrics, interval: 30s }
+---
+# Kueue sert ses métriques en HTTPS avec un jeton. Limite connue : son certificat est auto-signé, la vérification est coupée.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: kueue-controller-manager-metrics
+  namespace: kueue-system
+  {{- if $ext.enabled }}
+  labels: { release: {{ $ext.release | quote }} }
+  {{- end }}
+spec:
+  selector:
+    matchLabels: { control-plane: controller-manager, app.kubernetes.io/component: metrics-service }
+  endpoints:
+    - port: https
+      scheme: https
+      interval: 30s
+      bearerTokenFile: /var/run/secrets/kubernetes.io/serviceaccount/token
+      tlsConfig: { insecureSkipVerify: true }
+{{- if .Values.rbac.createClusterObjects }}
+---
+# Le compte de Prometheus lit les métriques de Kueue.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: nexus-prometheus-kueue-metrics
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: kueue-metrics-reader
+subjects:
+  - kind: ServiceAccount
+    {{- if $ext.enabled }}
+    name: {{ $ext.prometheusServiceAccount }}
+    namespace: {{ $ext.namespace }}
+    {{- else }}
+    name: {{ index .Values "kube-prometheus-stack" "prometheus" "serviceAccount" "name" }}
+    namespace: {{ $ns }}
+    {{- end }}
+{{- end }}
+---
+{{- if $ext.enabled }}
+{{ include "nexus.ingress" (dict "ctx" . "name" "grafana" "ns" $ext.namespace "host" (printf "grafana.%s" .Values.domain) "service" $ext.grafanaService "port" 80) }}
+{{- else }}
+{{ include "nexus.ingress" (dict "ctx" . "name" "grafana" "ns" $ns "host" (printf "grafana.%s" .Values.domain) "service" "grafana" "port" 80) }}
+{{- end }}
+{{- end }}

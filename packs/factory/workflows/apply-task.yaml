@@ -1,0 +1,114 @@
+name: apply-task
+version: "1.0.0"
+description: >-
+  Applique UNE tâche ouverte d'un change OpenSpec, depuis la racine d'un worktree (celui du change, ou le sous-worktree
+  d'une tâche parallèle). Une tranche de code passe par tdd-slice (RED, GREEN, REVIEW avec boucle de correction), une
+  tâche manuelle par free-task, une tâche de REVIEW est sautée (la revue complète finale d'apply-change la couvre).
+  La tâche est cochée seulement quand sa porte a réussi. Rapport : .awf/status/apply-task.json
+  (change, task, status done|failed|skipped, failed {phase, status}).
+
+inputs:
+  - name: change
+    type: string
+    required: true
+  - name: task
+    type: string
+    required: true
+    description: Numéro de la tâche, par exemple 2.3.
+  - name: agent
+    type: string
+    default: claude
+
+states:
+  initial: init
+
+  init:
+    type: step
+    command: |
+      mkdir -p .awf/status
+      rm -f .awf/status/apply-task.json
+    on_success: kind
+    on_failure: {message: "INIT : {{.states.init.Output}}", status: 1}
+
+  # Le genre décide du chemin : une REVIEW est sautée, une tranche passe par tdd-slice, le reste par free-task.
+  kind:
+    type: step
+    command: bash {{.awf.scripts_dir}}/openspec-tasks.sh get {{.inputs.change}} {{.inputs.task}} kind
+    transitions:
+      - when: 'states.kind.Output == "review"'
+        goto: report_skipped
+      - goto: hexagon
+    on_failure: {message: "TÂCHE : {{.states.kind.Output}}", status: 1}
+
+  hexagon:
+    type: step
+    command: bash {{.awf.scripts_dir}}/openspec-tasks.sh get {{.inputs.change}} {{.inputs.task}} hexagon
+    on_success: text
+    on_failure: {message: "TÂCHE : {{.states.hexagon.Output}}", status: 1}
+
+  text:
+    type: step
+    command: bash {{.awf.scripts_dir}}/openspec-tasks.sh get {{.inputs.change}} {{.inputs.task}} text
+    transitions:
+      - when: 'states.kind.Output == "manual"'
+        goto: run_manual
+      - goto: run_slice
+    on_failure: {message: "TÂCHE : {{.states.text.Output}}", status: 1}
+
+  run_slice:
+    type: call_workflow
+    timeout: 28800
+    workflow: tdd-slice
+    inputs:
+      change: "{{.inputs.change}}"
+      slice: "{{.inputs.task}} {{.states.text.Output}}"
+      hexagon: "{{.states.hexagon.Output}}"
+      agent: "{{.inputs.agent}}"
+    on_success: mark
+    on_failure: report_failed
+
+  run_manual:
+    type: call_workflow
+    timeout: 28800
+    workflow: free-task
+    inputs:
+      change: "{{.inputs.change}}"
+      slice: "{{.inputs.task}} {{.states.text.Output}}"
+      hexagon: "{{.states.hexagon.Output}}"
+      agent: "{{.inputs.agent}}"
+    on_success: mark
+    on_failure: report_failed
+
+  # La tâche est cochée ici, dans le worktree où le workflow tourne, et nulle part ailleurs.
+  mark:
+    type: step
+    command: bash {{.awf.scripts_dir}}/openspec-tasks.sh check {{.inputs.change}} {{.inputs.task}}
+    on_success: report_done
+    on_failure: {message: "COCHAGE : {{.states.mark.Output}}", status: 1}
+
+  report_done:
+    type: step
+    command: bash {{.awf.scripts_dir}}/openspec-tasks.sh task-report {{.inputs.change}} {{.inputs.task}} done
+    on_success: done
+    on_failure: {message: "RAPPORT : {{.states.report_done.Output}}", status: 1}
+
+  report_skipped:
+    type: step
+    command: bash {{.awf.scripts_dir}}/openspec-tasks.sh task-report {{.inputs.change}} {{.inputs.task}} skipped
+    on_success: done
+    on_failure: {message: "RAPPORT : {{.states.report_skipped.Output}}", status: 1}
+
+  # La phase vient du statut de la dernière porte (.awf/status/tdd-slice.json).
+  report_failed:
+    type: step
+    command: bash {{.awf.scripts_dir}}/openspec-tasks.sh task-report {{.inputs.change}} {{.inputs.task}} failed
+    on_success: failed
+    on_failure: failed
+
+  failed:
+    type: terminal
+    status: failure
+
+  done:
+    type: terminal
+    status: success

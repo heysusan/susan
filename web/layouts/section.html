@@ -1,0 +1,15 @@
+{{ define "main" }}
+<article class="wrap prose">
+  <h1>{{ .Title }}</h1>
+  {{ .Content }}
+</article>
+<section class="wrap cards">
+  {{ range .Pages.ByWeight }}
+  <a class="card" href="{{ .RelPermalink }}">
+    <span class="tag">{{ .Params.status }}</span>
+    <h2>{{ .Title }}</h2>
+    <p>{{ .Description }}</p>
+  </a>
+  {{ end }}
+</section>
+{{ end }}

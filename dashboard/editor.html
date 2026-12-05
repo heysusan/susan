@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="fr" data-edition="solo" data-mercure-hub="/.well-known/mercure" data-local-writes="false">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Éditeur de workflow AWF · Hey Susan</title>
+  <script src="prefs.js"></script>
+  <link rel="stylesheet" href="positronic.css">
+</head>
+<body>
+  <nexus-shell current="editor" fill>
+    <main id="contenu" tabindex="-1">
+      <nexus-workflow-editor></nexus-workflow-editor>
+    </main>
+  </nexus-shell>
+  <script type="module" src="./nexus-workflow-editor.js"></script>
+  <script>
+    // /editor?run=<id> : le workflow de ce run, en lecture seule.
+    const run = new URLSearchParams(location.search).get('run');
+    if (run) document.querySelector('nexus-workflow-editor').setAttribute('run-id', run);
+  </script>
+</body>
+</html>

@@ -1,0 +1,62 @@
+# Développement local : dist/caddy run --config Caddyfile
+# Le frontend (tableau de bord à /, éditeur de workflows à /editor) est embarqué dans le module : scripts/build-web.sh le reconstruit après un changement de dashboard/.
+# Variables : AWF_STATES_DIR (dossier states/ d'AWF), MERCURE_PUBLISHER_JWT_KEY (secret HS256 d'au moins 32 octets),
+# AWF_SERVERS_FILE (fichier JSON qui garde les serveurs AWF enregistrés).
+#
+# TLS mutuel vers awf serve. awf serve parle en http clair et n'a aucune option TLS : placez devant lui un proxy qui exige
+# le certificat client (Caddy : `client_auth { mode require_and_verify  trust_pool file <ca> }` puis
+# `reverse_proxy 127.0.0.1:2511`), sous un nom de domaine et non une adresse IP (Caddy choisit la politique `client_auth`
+# d'après le SNI, que le client n'envoie pas pour une IP), et faites écouter awf serve sur 127.0.0.1 ou derrière un pare-feu. Sans cela, le port
+# d'awf serve reste joignable sans certificat et rien n'est protégé. Dans le bloc nexus_dashboard, ajoutez :
+#
+#	serve_tls {
+#		ca          /etc/nexus-dashboard/ca.pem          # autorité qui signe le certificat du proxy ; sinon, celles du système
+#		client_cert /etc/nexus-dashboard/client.pem      # certificat présenté par le dashboard
+#		client_key  /etc/nexus-dashboard/client.key      # sa clé : les deux ensemble, ou aucun
+#	}
+#
+# Dès que serve_tls est présent, une adresse http est refusée (raison « plaintext » sur la page des serveurs) et les
+# serveurs s'enregistrent avec l'adresse https du proxy. Les fichiers se lisent au chargement : rechargez Caddy après un
+# renouvellement de certificat.
+#
+# Runs de l'opérateur (workflow-operator). Dans le bloc nexus_dashboard, ajoutez :
+#
+#	operator {
+#		address    https://operator.example:8443       # https seulement ; une adresse http est refusée au chargement
+#		token_file /etc/nexus-dashboard/operator.token   # jeton porteur, relu à chaque synchronisation ; le fichier doit exister
+#		ca         /etc/nexus-dashboard/operator-ca.pem  # facultatif : autorité qui signe le certificat de l'opérateur
+#	}
+#
+# Sans ce bloc, le dashboard ne lit aucun opérateur. Détail : docs/source-operateur.md.
+{
+	admin off
+	auto_https off
+}
+
+:8080 {
+	route {
+		mercure {
+			issuer https://localhost {
+				publisher {
+					jwt {$MERCURE_PUBLISHER_JWT_KEY}
+				}
+			}
+			resource_identifier http://localhost:8080/.well-known/mercure
+			anonymous
+		}
+
+		handle_path /api/* {
+			nexus_dashboard {
+				states_dir {$AWF_STATES_DIR}
+				servers_file {$AWF_SERVERS_FILE}
+				mercure_hub_url http://localhost:8080/.well-known/mercure
+				mercure_issuer https://localhost
+				mercure_publisher_secret {$MERCURE_PUBLISHER_JWT_KEY}
+			}
+		}
+
+		handle {
+			nexus_dashboard_ui
+		}
+	}
+}

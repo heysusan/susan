@@ -1,0 +1,2 @@
+{{/* The install command with the address of this site: {{< install >}}, or {{< install "FORGEJO_URL=… " >}} for a prefix of the shell. */}}
+{{ if site.Params.installAvailable }}<pre><code>curl -fsSL {{ absURL "install.sh" }} | {{ .Get 0 }}sh</code></pre>{{ else }}<p>{{ i18n "installSoon" }}</p>{{ end }}

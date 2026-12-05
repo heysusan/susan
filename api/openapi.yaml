@@ -1,0 +1,2497 @@
+openapi: 3.1.0
+info:
+  title: Nexus Dashboard API
+  version: 0.1.0
+  description: >-
+    Reads the state of AWF workflow runs. asyncapi.yaml describes the real-time
+    changes.
+servers:
+  - url: /api
+# v0 listens locally, without authentication (see design.md, non-goals).
+security: []
+paths:
+  /runs:
+    get:
+      operationId: listRuns
+      tags: [runs]
+      summary: Lists the runs, most recent first
+      parameters:
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/RunStatus' }
+        - name: workflow
+          in: query
+          description: Exact name of the workflow.
+          schema: { type: string }
+        - name: project
+          in: query
+          description: >-
+            Exact name of the project. When this parameter is given, a run whose source does not know the project is
+            never listed.
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: offset
+          in: query
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        '200':
+          description: A page of runs.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RunPage' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '500': { $ref: '#/components/responses/InternalError' }
+    post:
+      operationId: startRun
+      tags: [items]
+      summary: Starts a run and links it to its item
+      description: >-
+        Asks the operator for a run of the workflow, then links it to the given item, or to the item of the project whose change
+        equals the change input, created when it does not exist. The run starts at once or waits in the queue of its project.
+      security:
+        - clientToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RunOrder' }
+      responses:
+        '201':
+          description: The run is requested and linked to its item.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RunStart' }
+        '400':
+          description: The body is missing or malformed, or project or workflow is empty.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '401': { $ref: '#/components/responses/ClientUnauthorized' }
+        '404':
+          description: No item has the given identifier.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '409':
+          description: >-
+            The given item belongs to another project or another change (`item_mismatch`), or several items of the project
+            carry this change (`item_ambiguous`, their identifiers in `items`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '502':
+          description: >-
+            The run was not started (`run_not_started`, with `refusal`): the operator rejected it, or the dashboard could
+            not read the repository or the runtime stack of the project, which the run needs for its clone. Or the run
+            could not be linked to its item and was cancelled (`run_not_started`, with `run`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /runs/{id}:
+    get:
+      operationId: getRun
+      tags: [runs]
+      summary: Details of a run with its ordered steps
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, minLength: 1 }
+      responses:
+        '200':
+          description: The run.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RunDetail' }
+        '404':
+          description: No run has this identifier.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+              example:
+                type: https://nexus-dashboard.example/problems/run-not-found
+                title: Run not found
+                status: 404
+                code: run_not_found
+                detail: No run has this identifier. List the available runs with GET /runs.
+        '500': { $ref: '#/components/responses/InternalError' }
+  /runs/{id}/workflow:
+    get:
+      operationId: getRunWorkflow
+      tags: [runs]
+      summary: Workflow of a run, read from the awf serve server that produced it
+      description: >-
+        This is the definition the server gives of the workflow now, not the one of the execution: AWF does not keep it,
+        and the workflow may have changed since. It comes in the shape of a workflow YAML (`type: step`, `on_success`,
+        durations as text). The steps follow the flow from the initial step. The server directory, its environment, its
+        plugins and the value of any key that looks like a secret (`token`, `password`, `api_key`, and so on) are never
+        returned (`***`). The advanced fields that the editor does not show (hooks, capture, and so on) are named in
+        `omittedFields`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, minLength: 1 }
+      responses:
+        '200':
+          description: The workflow, with the state of the steps of the run.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RunWorkflow' }
+        '404':
+          description: No run has this identifier (`run_not_found`), or the server no longer has this workflow (`workflow_not_found`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '409':
+          description: >-
+            The run comes from no registered server (`run_has_no_server`), or the server that produced it is no longer
+            registered (`server_not_registered`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '502':
+          description: The server of the run does not answer, or does not answer as awf serve does (`server_unreachable`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /source:
+    get:
+      operationId: getSource
+      tags: [runs]
+      summary: State of the data source (AWF)
+      responses:
+        '200':
+          description: Availability of the source and time of the last successful synchronization.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Source' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /servers:
+    get:
+      operationId: listServers
+      tags: [servers]
+      summary: Registered AWF servers, with their reachability
+      description: >-
+        The dashboard probes each server on the call (a few seconds at most, in parallel). The probe reads the list of
+        executions of the server; the body of its response and the text of its errors are never returned.
+      responses:
+        '200':
+          description: The servers, in registration order.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ServerList' }
+        '500': { $ref: '#/components/responses/InternalError' }
+    post:
+      operationId: registerServer
+      tags: [servers]
+      summary: Registers an AWF server
+      description: >-
+        The server does not need to answer to be registered: it can start later.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ServerRegistration' }
+      responses:
+        '201':
+          description: The registered server.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ServerEntry' }
+        '400':
+          description: The name or the address is not valid.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '409':
+          description: A server already has this name or this address.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /servers/{id}:
+    delete:
+      operationId: removeServer
+      tags: [servers]
+      summary: Removes an AWF server
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, minLength: 1 }
+      responses:
+        '204':
+          description: The server is removed. Its runs already known stay displayed.
+        '404':
+          description: No server has this identifier.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /items:
+    get:
+      operationId: listItems
+      tags: [items]
+      summary: Lists the items, with their computed status
+      description: >-
+        The status is never written: it derives from the change, the runs, the requests and the PRs. A blocked item
+        carries the blocked flag, whatever its type.
+      parameters:
+        - name: type
+          in: query
+          schema: { $ref: '#/components/schemas/ItemType' }
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/ItemStatus' }
+        - name: parent
+          in: query
+          description: Identifier of an Epic, to list its Tasks.
+          schema: { type: string }
+        - name: includeClosed
+          in: query
+          description: True also lists the closed items, which the list leaves out by default.
+          schema: { type: boolean, default: false }
+        - name: client
+          in: query
+          description: >-
+            Owner of the repository of the item, a user or an organisation of the forge, without case. Repeat the parameter
+            to read several clients at once; an item matches when its client is any of them. An item without client (no
+            project, a project the dashboard does not list yet, an external repository) matches none.
+          schema: { type: array, items: { type: string } }
+          style: form
+          explode: true
+        - name: repository
+          in: query
+          description: Repository of the item, as "owner/name", without case. Repeatable; an item matches any of them.
+          schema: { type: array, items: { type: string } }
+          style: form
+          explode: true
+        - name: priority
+          in: query
+          description: Priority of the item. Repeatable; an item matches any of them.
+          schema: { type: array, items: { $ref: '#/components/schemas/Priority' } }
+          style: form
+          explode: true
+        - name: milestone
+          in: query
+          description: Identifier of a milestone of the forge, or `none` for the items attached to no milestone.
+          schema: { type: string, pattern: '^([1-9][0-9]*|none)$' }
+        - name: limit
+          in: query
+          description: >-
+            Items per page, in the order of the list (priority, then identifier). Without limit the list holds every
+            matching item.
+          schema: { type: integer, minimum: 1, maximum: 500 }
+        - name: cursor
+          in: query
+          description: The `nextCursor` of the previous page.
+          schema: { type: string }
+      responses:
+        '200':
+          description: The items.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ItemList' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '500': { $ref: '#/components/responses/InternalError' }
+    post:
+      operationId: createItem
+      tags: [items]
+      summary: Creates an item
+      description: >-
+        A person creates any type of item. An agent authenticates with the token of its run and creates only Bug and
+        Spike items, within the agent ticket cap of the sprint.
+      security:
+        - {}
+        - runToken: []
+      parameters:
+        - name: X-Nexus-Run
+          in: header
+          required: false
+          description: Identifier of the run of the agent, with its token in Authorization. Absent for a person.
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ItemCreation' }
+      responses:
+        '201':
+          description: The created item, in backlog.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Item' }
+        '400':
+          description: A field of the item is not valid.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: >-
+            An agent asks for a forbidden type, the agent ticket cap is reached (the cap is in the response), or a
+            browser sends the request from another site (`cross_site_request`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '422':
+          description: >-
+            The milestone is not a milestone of the repository of the item, or the item has no repository
+            (`milestone_unknown`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /items/{id}:
+    get:
+      operationId: getItem
+      tags: [items]
+      summary: Details of an item with its requests
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, minLength: 1 }
+      responses:
+        '200':
+          description: The item.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ItemDetail' }
+        '404':
+          description: No item has this identifier.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '500': { $ref: '#/components/responses/InternalError' }
+    patch:
+      operationId: updateItem
+      tags: [items]
+      summary: Changes the project, the priority or the milestone of an item
+      description: >-
+        Give at least one field. The project is trimmed and must not be empty; an item that has a project keeps it
+        (`project_already_set`). The priority replaces the current one. The milestone must be a milestone of the
+        repository of the item, as the forge listed it at the last read (`milestone_unknown`); 0 detaches the item from
+        its milestone. The project applies first, so one request can give a project and a milestone of its repository.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, minLength: 1 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ItemUpdate' }
+      responses:
+        '200':
+          description: The item, changed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Item' }
+        '400':
+          description: >-
+            The body is missing, malformed or empty (`invalid_request`), the project is empty or the priority unknown
+            (`invalid_item`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '403':
+          description: A browser sends the request from another site (`cross_site_request`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '404':
+          description: No item has this identifier.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '409':
+          description: The item has a project already (`project_already_set`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '422':
+          description: >-
+            The milestone is not a milestone of the repository of the item, or the item has no repository
+            (`milestone_unknown`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /items/{id}/closure:
+    post:
+      operationId: closeItem
+      tags: [items]
+      summary: Closes an item
+      description: >-
+        A closed item leaves the list of GET /items unless `includeClosed` is true; GET /items/{id} still returns it, with
+        `closedAt` and `closeReason`. A closure cannot be undone.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, minLength: 1 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ItemClosure' }
+      responses:
+        '200':
+          description: The item, now closed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Item' }
+        '400':
+          description: The body is missing or malformed.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '403':
+          description: A browser sends the request from another site (`cross_site_request`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '404':
+          description: No item has this identifier.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '409':
+          description: The item is closed already (`item_closed`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /items/{id}/runs:
+    post:
+      operationId: startItemRun
+      tags: [items]
+      summary: Starts a run for an item
+      description: >-
+        Asks the operator for a run of the workflow, and attaches this run to the item: the questions of the run then
+        arrive on the item. The run starts at once or waits in the queue of its project.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, minLength: 1 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StartRun' }
+      responses:
+        '201':
+          description: The run is requested and attached to the item.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StartedRun' }
+        '400':
+          description: The body is missing or malformed.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '403':
+          description: >-
+            A browser sends the request from another site (`cross_site_request`), or the request is off a loopback
+            host while the dashboard is not behind the sign-in (`sign_in_required`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '404':
+          description: No item has this identifier.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '409':
+          description: The last run of the item is still active (`run_active`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '502':
+          description: >-
+            The operator did not start the run (`run_not_started`), or the run could not be attached to the item and was
+            cancelled, or the operator did not answer when asked for the state of the last run (`operator_unreachable`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /items/{id}/pull-request:
+    post:
+      operationId: openItemPullRequest
+      tags: [items]
+      summary: Has the operator open the pull request of the build branch of an item
+      description: >-
+        The dashboard, whose token of the forge only reads, asks the operator to open the pull request of the build branch
+        of the change of the item (the one its progress found on the forge) into the default branch of its repository. A
+        pull request of that branch already open is returned with 200. Once it is open, the dashboard reads the pull
+        requests of the repository again, so the card moves to « En revue » at the next read of the board. Like a start of
+        a run, it needs the dashboard on localhost or behind the sign-in (`sign_in_required`) and a request of the same
+        site (`cross_site_request`).
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, minLength: 1 }
+      responses:
+        '200':
+          description: The pull request of the build branch was already open.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OpenedPullRequest' }
+        '201':
+          description: The operator opened the pull request.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OpenedPullRequest' }
+        '403':
+          description: Sign-in required (`sign_in_required`) or a cross-site request (`cross_site_request`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '404':
+          description: No item has this identifier (`item_not_found`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '409':
+          description: >-
+            The item has no change, no repository on the cluster forge, or no build branch found on the forge
+            (`pull_request_not_ready`, with its refusal).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '502':
+          description: >-
+            The operator refused to open the pull request or did not answer (`pull_request_refused`, with its refusal:
+            `repository_unknown`, `branch_missing`, `nothing_to_merge`, `forge_refused` and the other codes of the
+            operator route, or `pull_request_unanswered`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '503':
+          description: The dashboard has no operator to open pull requests (`pull_requests_unavailable`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /runs/{id}/cancellation:
+    post:
+      operationId: cancelRun
+      tags: [run-control]
+      summary: Cancels a run
+      description: >-
+        Asks the operator to cancel the run. The dashboard logs each cancellation with the run and the address of the
+        connection.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, minLength: 1 }
+      responses:
+        '202':
+          description: The operator received the cancellation.
+        '403':
+          description: >-
+            A browser sends the request from another site (`cross_site_request`), or the request is off a loopback
+            host while the dashboard is not behind the sign-in (`sign_in_required`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '404':
+          description: The operator does not list the run (`run_not_found`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '409':
+          description: The run ended before the cancellation (`run_finished`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '502':
+          description: The operator did not answer (`operator_unreachable`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /items/{id}/confirmation:
+    post:
+      operationId: confirmItem
+      tags: [items]
+      summary: Confirms an item (backlog to ready)
+      description: >-
+        Only human act of the status cycle. The change is validated in the repository of the item. The confirmation fails
+        when the change of the item does not pass validation, when the item has no change, when the dashboard validates on
+        the forge and the item has no repository there, when it is no longer in backlog, or when the caller is an agent.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, minLength: 1 }
+      responses:
+        '200':
+          description: The item, now ready.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Item' }
+        '403':
+          description: An agent cannot confirm, or a browser sends the request from another site (`cross_site_request`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '404':
+          description: No item has this identifier.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '409':
+          description: The item is no longer in backlog.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '422':
+          description: >-
+            The change of the item is missing (`change_missing`) or does not pass validation (`change_not_valid`), or the
+            dashboard validates on the forge and the item has no repository there (`no_forge_repository`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /repositories:
+    get:
+      operationId: listRepositories
+      tags: [repositories]
+      summary: Lists the repositories of the cluster forge, each usable as a project
+      description: >-
+        Every repository that the token of the dashboard sees on the forge, archived ones and mirrors included, sorted
+        by full name. The dashboard reads the list again at interval and answers from the last list read: state tells
+        how current it is. A repository gets a cluster project at its first run; until then its project is null.
+      parameters:
+        - name: q
+          in: query
+          description: Part of the full name, without case.
+          schema: { type: string }
+        - name: owner
+          in: query
+          description: Owner of the repositories, without case.
+          schema: { type: string }
+        - name: limit
+          in: query
+          description: Repositories per page; 50 by default, 500 at most.
+          schema: { type: integer, minimum: 1, maximum: 500, default: 50 }
+        - name: page
+          in: query
+          description: Page to read, from 1.
+          schema: { type: integer, minimum: 1, default: 1 }
+      responses:
+        '200':
+          description: A page of the repositories.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RepositoryList' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /board:
+    get:
+      operationId: getBoard
+      tags: [items]
+      summary: Reads the kanban board, column by column
+      description: >-
+        The open Task items, placed in the columns of the board from their status, the progress of their change and
+        their last run, as the column rule of the dashboard places them (internal/projects/domain/testdata/board-columns.json
+        holds the cases both sides check). A run the dashboard does not list yet counts as not active. Each column gives
+        its total and its first cards: priority P0 to P3, then the due date of the milestone (earliest first, none last),
+        then the title in French order. The filters are those of GET /items. `clients` counts the cards of each client
+        under every filter but `client`, so a client chooser can show the other clients.
+      parameters:
+        - name: client
+          in: query
+          description: >-
+            Owner of the repository of the item, a user or an organisation of the forge, without case. Repeat the parameter
+            to read several clients at once; an item matches when its client is any of them. An item without client (no
+            project, a project the dashboard does not list yet, an external repository) matches none.
+          schema: { type: array, items: { type: string } }
+          style: form
+          explode: true
+        - name: repository
+          in: query
+          description: Repository of the item, as "owner/name", without case. Repeatable; an item matches any of them.
+          schema: { type: array, items: { type: string } }
+          style: form
+          explode: true
+        - name: priority
+          in: query
+          description: Priority of the item. Repeatable; an item matches any of them.
+          schema: { type: array, items: { $ref: '#/components/schemas/Priority' } }
+          style: form
+          explode: true
+        - name: milestone
+          in: query
+          description: Identifier of a milestone of the forge, or `none` for the items attached to no milestone.
+          schema: { type: string, pattern: '^([1-9][0-9]*|none)$' }
+        - name: perColumn
+          in: query
+          description: Cards per column; 20 by default.
+          schema: { type: integer, minimum: 1, maximum: 200, default: 20 }
+      responses:
+        '200':
+          description: The board.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Board' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /repositories/{owner}/{repo}/milestones:
+    get:
+      operationId: listMilestones
+      tags: [repositories]
+      summary: Lists the milestones of a repository of the forge
+      description: >-
+        Open and closed milestones, as the forge listed them at the last read of the repositories: the dashboard reads
+        them again at interval with the list of the repositories, and state tells how current that list is. Sorted by due
+        date, earliest first, milestones without due date last, then by title.
+      parameters:
+        - name: owner
+          in: path
+          required: true
+          schema: { type: string, minLength: 1 }
+        - name: repo
+          in: path
+          required: true
+          schema: { type: string, minLength: 1 }
+      responses:
+        '200':
+          description: The milestones.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MilestoneList' }
+        '404':
+          description: The forge lists no such repository (`repository_not_found`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /repositories/{owner}/{repo}/readiness:
+    get:
+      operationId: getRepositoryReadiness
+      tags: [repositories]
+      summary: Tells what a repository of the forge lacks to follow the change cycle
+      description: >-
+        The dashboard reads the repository at the head of its default branch, with its read-only token, and checks five
+        prerequisites: `factory_runtime` (`.awf/factory.json` has a `runtime` section that lists at least one Compose file,
+        every listed file present), `runtime_image` (`runtime.image` is the current runner-flow image of the cluster, or its
+        Go variant of the same release), `openspec` (`openspec/config.yaml`, `openspec/specs/` and
+        `openspec/changes/archive/` exist), `languages` (the registry `.awf/languages.yaml` of the openspec-tdd pack exists;
+        a preparation creates one with the free families `docs` and `stack`, and never changes an existing one) and
+        `gitignore` (`.gitignore` ignores `/.awf/status/` and `/.awf/workflow-packs/`).
+        `proposal` lists the files a preparation commits to fix them; a check whose fix needs a person (a factory file that is
+        not JSON, a listed file that is missing) fails with no file in the proposal.
+      parameters:
+        - { name: owner, in: path, required: true, schema: { type: string, minLength: 1 } }
+        - { name: repo, in: path, required: true, schema: { type: string, minLength: 1 } }
+      responses:
+        '200':
+          description: The readiness of the repository.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RepositoryReadiness' }
+        '404':
+          description: The forge shows no such repository to the dashboard (`repository_not_found`, refusal `repository_unreadable`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '502':
+          description: >-
+            The forge did not answer, denied the account of the dashboard, or holds a file too large to read
+            (`forge_unreachable`, with the refusal of the dashboard).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '503':
+          description: The dashboard does not know the current runner image of the cluster (`readiness_unavailable`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /repositories/{owner}/{repo}/preparation:
+    post:
+      operationId: prepareRepository
+      tags: [repositories]
+      summary: Has the operator commit the preparation of a repository
+      description: >-
+        The body lists the files of the proposal of the readiness that the person saw, without content. The dashboard,
+        whose token of the forge only reads, hands them to the operator, which plans them again from the forge and commits
+        them in one commit on the default branch, author the signed-in person when the sign-in of the dashboard names them.
+        A repository that lacks nothing answers 200 without a commit. Like a start of a run, it needs the dashboard on
+        localhost or behind the sign-in (`sign_in_required`) and a request of the same site (`cross_site_request`).
+      parameters:
+        - { name: owner, in: path, required: true, schema: { type: string, minLength: 1 } }
+        - { name: repo, in: path, required: true, schema: { type: string, minLength: 1 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RepositoryPreparationRequest' }
+      responses:
+        '200':
+          description: The repository lacked nothing; no commit was made.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RepositoryPreparation' }
+        '201':
+          description: The operator committed the files on the default branch.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RepositoryPreparation' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '403':
+          description: Sign-in required (`sign_in_required`) or a cross-site request (`cross_site_request`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '409':
+          description: >-
+            The operator plans other files than the listed ones: the repository changed since the readiness was read
+            (`preparation_outdated`). Nothing was committed.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '502':
+          description: >-
+            The operator refused the preparation or did not answer (`preparation_refused`, with its refusal); the refusal
+            `preparation_unanswered` means the commit may or may not be made: read the readiness again.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '503':
+          description: The dashboard has no operator or runner image to prepare repositories (`readiness_unavailable`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /clients:
+    get:
+      operationId: listClients
+      tags: [clients]
+      summary: Lists the clients, the owners of the repositories, with what waits on each
+      description: >-
+        A client is an owner of repositories on the forge, a user or an organisation, or the owner named by the
+        repository of an item. Sorted by name without case, 10 per page by default.
+      parameters:
+        - name: q
+          in: query
+          description: Part of the name, without case.
+          schema: { type: string }
+        - name: show
+          in: query
+          description: >-
+            active keeps the clients with at least one open card; favorites the favorites of this dashboard; failed
+            the clients with a run failed or lost over the last 24 hours; all every client.
+          schema: { type: string, enum: [active, favorites, failed, all], default: active }
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 10 }
+      responses:
+        '200':
+          description: A page of the clients.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClientList' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /clients/{owner}/favorite:
+    put:
+      operationId: addFavoriteClient
+      tags: [clients]
+      summary: Marks a client as a favorite of this dashboard
+      description: The owner compares without case. Marking a favorite again changes nothing.
+      parameters:
+        - name: owner
+          in: path
+          required: true
+          schema: { type: string, minLength: 1 }
+      responses:
+        '204':
+          description: The client is a favorite.
+        '403':
+          description: A browser sends the request from another site (`cross_site_request`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '500': { $ref: '#/components/responses/InternalError' }
+    delete:
+      operationId: removeFavoriteClient
+      tags: [clients]
+      summary: Removes a client from the favorites of this dashboard
+      description: Removing a client that is not a favorite changes nothing.
+      parameters:
+        - name: owner
+          in: path
+          required: true
+          schema: { type: string, minLength: 1 }
+      responses:
+        '204':
+          description: The client is not a favorite.
+        '403':
+          description: A browser sends the request from another site (`cross_site_request`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /requests:
+    get:
+      operationId: listRequests
+      tags: [requests]
+      summary: Requests asked by the runs, most urgent first
+      description: The "Waiting for you" view lists the open requests.
+      parameters:
+        - name: state
+          in: query
+          schema: { $ref: '#/components/schemas/RequestState' }
+        - name: item
+          in: query
+          description: Identifier of an item.
+          schema: { type: string }
+      responses:
+        '200':
+          description: The requests, by ascending deadline.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RequestList' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /requests/{id}:
+    get:
+      operationId: getRequest
+      tags: [requests]
+      summary: Details of a request
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, minLength: 1 }
+      responses:
+        '200':
+          description: The request.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Request' }
+        '404':
+          description: No request has this identifier.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /requests/{id}/answer:
+    post:
+      operationId: answerRequest
+      tags: [requests]
+      summary: Answers a request
+      description: >-
+        The first answer is kept and triggers the resumption of the run, once. A second answer fails with 409. When the
+        resumption fails, the answer stays recorded and the 502 response says to retry the resumption.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, minLength: 1 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Answer' }
+      responses:
+        '202':
+          description: The answer is recorded and the resumption of the run is ordered.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Request' }
+        '400':
+          description: The answer is empty.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '404':
+          description: No request has this identifier.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '409':
+          description: The request already has an answer; the first one stays kept.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '502':
+          description: The answer is recorded but the run did not resume; the resumption can be retried.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /requests/{id}/resumption:
+    post:
+      operationId: resumeRequest
+      tags: [requests]
+      summary: Retries the resumption of the run of an answered request
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, minLength: 1 }
+      responses:
+        '202':
+          description: The resumption is ordered.
+        '404':
+          description: No request has this identifier.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '409':
+          description: The request has no answer yet.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '502':
+          description: The resumption failed again.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /runs/{id}/state:
+    put:
+      operationId: putRunState
+      tags: [agent]
+      summary: Uploads the state file of a run
+      description: >-
+        nexus-collector uploads the file `states/<id>.json` when awf stops. The file replaces the previous one, byte for
+        byte, and cancels the scheduled purge: the run is suspended again. The size is limited to 8 MiB.
+      security:
+        - operatorToken: []
+        - runToken: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, minLength: 1 }
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: { type: string, format: binary }
+      responses:
+        '204':
+          description: The file is recorded.
+        '400':
+          description: The body is missing or exceeds 8 MiB.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/InternalError' }
+    get:
+      operationId: getRunState
+      tags: [agent]
+      summary: Downloads the state file of a run
+      description: >-
+        The resume pod downloads the file before `awf resume`. An empty file, stored with a request before the real one
+        is uploaded, counts as missing.
+      security:
+        - operatorToken: []
+        - runToken: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, minLength: 1 }
+      responses:
+        '200':
+          description: The state file, as it was uploaded.
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404':
+          description: The control plane has no state file for this run yet (`state_not_found`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /runs/{id}/requests:
+    post:
+      operationId: postRunRequest
+      tags: [agent]
+      summary: Posts the question of a run
+      description: >-
+        Nominal path of the ask operation of the plugin; nexus-collector posts here the request written on the output of
+        a step. The run is suspended and the item moves to awaiting-answer. A second post of the same question (same run,
+        same question identifier) answers 200 with the first request.
+      security:
+        - operatorToken: []
+        - runToken: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, minLength: 1 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AskMessage' }
+      responses:
+        '201':
+          description: The request is recorded.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Request' }
+        '200':
+          description: The question was already posted; the body is the existing request.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Request' }
+        '400':
+          description: The request is not valid (unknown kind, missing resume step).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404':
+          description: No run, or no item attached to this run.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /runs/{id}/usage:
+    post:
+      operationId: postRunUsage
+      tags: [agent]
+      summary: Receives the tokens of a step (report operation of the plugin)
+      security:
+        - operatorToken: []
+        - runToken: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, minLength: 1 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UsageMessage' }
+      responses:
+        '204':
+          description: The tokens are counted.
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404':
+          description: No run has this identifier.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /forge/webhook:
+    post:
+      operationId: postForgeWebhook
+      tags: [forge]
+      summary: Receives a webhook from the forge
+      description: >-
+        The signature is checked before any read of the body (header X-Forgejo-Signature for Forgejo). A webhook that is
+        not authentic gets a 401 and changes no status.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: true }
+      responses:
+        '204':
+          description: The webhook is processed, or ignored because its event does not concern the control plane.
+        '401':
+          description: The signature is missing or invalid.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /operator/v1/runs:
+    get:
+      operationId: relayListRuns
+      tags: [relay]
+      summary: Relays the list of runs to the operator (GET /v1/runs)
+      description: >-
+        The dashboard passes the query string to the operator with its own API token and returns its answer as is,
+        except a 401.
+      security:
+        - clientToken: []
+      parameters:
+        - { name: project, in: query, schema: { type: string } }
+        - { name: state, in: query, schema: { type: string } }
+      responses:
+        '200': { $ref: '#/components/responses/Relayed' }
+        '400': { $ref: '#/components/responses/RelayedError' }
+        '401': { $ref: '#/components/responses/ClientUnauthorized' }
+        '404': { $ref: '#/components/responses/RelayNotFound' }
+        '502': { $ref: '#/components/responses/RelayBadGateway' }
+  /operator/v1/runs/{id}:
+    get:
+      operationId: relayGetRun
+      tags: [relay]
+      summary: Relays the read of a run to the operator (GET /v1/runs/{id})
+      security:
+        - clientToken: []
+      parameters:
+        - { $ref: '#/components/parameters/RelayRunId' }
+      responses:
+        '200': { $ref: '#/components/responses/Relayed' }
+        '401': { $ref: '#/components/responses/ClientUnauthorized' }
+        '404': { $ref: '#/components/responses/RelayNotFound' }
+        '502': { $ref: '#/components/responses/RelayBadGateway' }
+  /operator/v1/runs/{id}/cancel:
+    post:
+      operationId: relayCancelRun
+      tags: [relay]
+      summary: Relays the cancellation of a run to the operator (POST /v1/runs/{id}/cancel)
+      description: The dashboard logs each relayed cancellation with the run and the address of the connection.
+      security:
+        - clientToken: []
+      parameters:
+        - { $ref: '#/components/parameters/RelayRunId' }
+      responses:
+        '200': { $ref: '#/components/responses/Relayed' }
+        '401': { $ref: '#/components/responses/ClientUnauthorized' }
+        '404': { $ref: '#/components/responses/RelayNotFound' }
+        '409': { $ref: '#/components/responses/RelayedError' }
+        '502': { $ref: '#/components/responses/RelayBadGateway' }
+  /operator/v1/runs/{id}/events:
+    get:
+      operationId: relayFollowRun
+      tags: [relay]
+      summary: Relays the event stream of a run to the operator (GET /v1/runs/{id}/events)
+      description: >-
+        The stream passes as it comes, with no read timeout on the dashboard side. One line per event.
+      security:
+        - clientToken: []
+      parameters:
+        - { $ref: '#/components/parameters/RelayRunId' }
+      responses:
+        '200':
+          description: The stream of the operator, one line per document.
+          content:
+            application/x-ndjson:
+              schema: { $ref: '#/components/schemas/RelayedDocument' }
+        '401': { $ref: '#/components/responses/ClientUnauthorized' }
+        '404': { $ref: '#/components/responses/RelayNotFound' }
+        '502': { $ref: '#/components/responses/RelayBadGateway' }
+  /operator/v1/usage:
+    get:
+      operationId: relayGetUsage
+      tags: [relay]
+      summary: Relays the usage of a project to the operator (GET /v1/usage)
+      security:
+        - clientToken: []
+      parameters:
+        - { name: project, in: query, required: true, schema: { type: string } }
+        - { name: since, in: query, schema: { type: string, format: date-time } }
+        - { name: until, in: query, schema: { type: string, format: date-time } }
+      responses:
+        '200': { $ref: '#/components/responses/Relayed' }
+        '400': { $ref: '#/components/responses/RelayedError' }
+        '401': { $ref: '#/components/responses/ClientUnauthorized' }
+        '404': { $ref: '#/components/responses/RelayNotFound' }
+        '502': { $ref: '#/components/responses/RelayBadGateway' }
+  /operator/v1/stacks/check:
+    post:
+      operationId: relayCheckStack
+      tags: [relay]
+      summary: Relays the dry run of a stack to the operator (POST /v1/stacks/check)
+      description: >-
+        The body passes as is. The 200 answer follows the stack_check shape of docs/susan/output.schema.json.
+      security:
+        - clientToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RelayedDocument' }
+      responses:
+        '200': { $ref: '#/components/responses/Relayed' }
+        '400': { $ref: '#/components/responses/RelayedError' }
+        '401': { $ref: '#/components/responses/ClientUnauthorized' }
+        '404': { $ref: '#/components/responses/RelayNotFound' }
+        '422': { $ref: '#/components/responses/RelayedError' }
+        '502': { $ref: '#/components/responses/RelayBadGateway' }
+  /costs/runs/{id}:
+    get:
+      operationId: getRunCost
+      tags: [costs]
+      summary: Cost of a run, its models and its reserved cluster resources
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, minLength: 1 }
+      responses:
+        '200':
+          description: The cost of the run.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RunCost' }
+        '404':
+          description: No run has this identifier.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+              example:
+                type: https://nexus-dashboard.example/problems/run-not-found
+                title: Run not found
+                status: 404
+                code: run_not_found
+                detail: No run has this identifier. List the available runs with GET /runs.
+        '500': { $ref: '#/components/responses/InternalError' }
+  /costs/items/{id}:
+    get:
+      operationId: getItemCost
+      tags: [costs]
+      summary: Cost of an item, the sum of its runs
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, minLength: 1 }
+      responses:
+        '200':
+          description: The cost of the item; runs counts its runs.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Cost' }
+        '404':
+          description: No item has this identifier.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+              example:
+                type: https://nexus-dashboard.example/problems/item-not-found
+                title: Item not found
+                status: 404
+                code: item_not_found
+                detail: No item has this identifier. List the items of the backlog with GET /items.
+        '500': { $ref: '#/components/responses/InternalError' }
+  /costs/months/{month}:
+    get:
+      operationId: getMonthCosts
+      tags: [costs]
+      summary: Costs of the runs started in a calendar month in UTC, by project, model and change
+      parameters:
+        - name: month
+          in: path
+          required: true
+          description: Month as YYYY-MM.
+          schema: { type: string, pattern: '^[0-9]{4}-(0[1-9]|1[0-2])$' }
+      responses:
+        '200':
+          description: The costs of the month.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MonthCosts' }
+        '400':
+          description: The month is not written as YYYY-MM.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+              example:
+                type: https://nexus-dashboard.example/problems/invalid-month
+                title: Invalid month
+                status: 400
+                code: invalid_month
+                detail: The month must be written as YYYY-MM, for example 2026-11.
+        '500': { $ref: '#/components/responses/InternalError' }
+  /estimates:
+    get:
+      operationId: getEstimate
+      tags: [run-control]
+      summary: Median cost of the last completed runs of a workflow on a project
+      parameters:
+        - name: project
+          in: query
+          required: true
+          schema: { type: string, minLength: 1 }
+        - name: workflow
+          in: query
+          required: true
+          schema: { type: string, minLength: 1 }
+      responses:
+        '200':
+          description: The number of past runs read and their median cost, null without run.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Estimate' }
+        '400':
+          description: The project or the workflow is missing or empty (`missing_parameter`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '500': { $ref: '#/components/responses/InternalError' }
+components:
+  parameters:
+    RelayRunId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, minLength: 1, pattern: '^[^/]+$' }
+  securitySchemes:
+    clientToken:
+      type: http
+      scheme: bearer
+      description: >-
+        Client token of the dashboard, read from the file named by NEXUS_DASHBOARD_CLIENT_TOKEN_FILE. Distinct from the API
+        token of the operator and from the token of a run.
+    runToken:
+      type: http
+      scheme: bearer
+      description: Short-lived token of the run, given to the pod of the run; it is valid for this run only.
+    operatorToken:
+      type: http
+      scheme: bearer
+      description: >-
+        Identity of nexus-operator for a run: the operator computes it with the run token key, and the pod of the run
+        does not receive it. It is valid for this run only.
+  responses:
+    Unauthorized:
+      description: The operator identity or the run token is missing, or does not match the run.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    InvalidRequest:
+      description: A query parameter is not valid.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    InternalError:
+      description: The server could not process the request; the cause is in its logs.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Relayed:
+      description: The answer of the operator, as is.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/RelayedDocument' }
+    RelayedError:
+      description: The error document of the operator, as is.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/RelayedDocument' }
+    ClientUnauthorized:
+      description: The client token is missing or does not match (`unauthorized`); the operator is not called.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    RelayNotFound:
+      description: >-
+        The method and the path are not one of the six relayed routes (`route_not_relayed`, as
+        application/problem+json, with no call to the operator), or the operator does not know the run or the project (its
+        error document, as application/json, as is).
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          example:
+            type: https://nexus-dashboard.example/problems/route-not-relayed
+            title: Route not relayed
+            status: 404
+            code: route_not_relayed
+            detail: The dashboard relays only the list, read, cancel, events, usage and stack check routes of the operator.
+        application/json:
+          schema: { $ref: '#/components/schemas/RelayedDocument' }
+    RelayBadGateway:
+      description: >-
+        The dashboard did not reach the operator (`operator_unreachable`), or the operator answered 401 to its API token
+        (`operator_unauthorized`).
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+  schemas:
+    RunStatus:
+      type: string
+      enum: [pending, running, completed, failed, cancelled, lost, unknown]
+    StepStatus:
+      type: string
+      enum: [pending, running, completed, failed, unknown]
+    Step:
+      type: object
+      required: [name, status, startedAt, finishedAt]
+      properties:
+        name: { type: string }
+        status: { $ref: '#/components/schemas/StepStatus' }
+        startedAt: { type: [string, 'null'], format: date-time }
+        finishedAt: { type: [string, 'null'], format: date-time }
+        output:
+          type: string
+          description: >-
+            End of the output of a failed step, when the source gives it (the operator): stdout then stderr, 40 lines and
+            4,096 bytes at most, secrets known to the agent masked. Absent for any other step.
+    RunSummary:
+      type: object
+      required: [id, workflow, project, workflowReadable, status, startedAt, finishedAt, durationMs]
+      properties:
+        id: { type: string }
+        workflow: { type: string }
+        project:
+          type: [string, 'null']
+          description: >-
+            Project of the run, given by the awf serve server that produced it; null when no source knows it
+            (a run read only from the states directory).
+        workflowReadable:
+          type: boolean
+          description: >-
+            True only when the dashboard can read the workflow definition of the run: from the registered awf serve
+            server that produced it, or, for an operator run, in a declared workflows directory. False for a run read
+            from the states directory alone, and for an operator run whose file the dashboard does not have.
+        status: { $ref: '#/components/schemas/RunStatus' }
+        startedAt: { type: string, format: date-time }
+        finishedAt: { type: [string, 'null'], format: date-time }
+        durationMs:
+          type: integer
+          minimum: 0
+          description: Duration of the run, computed up to the time of the response while it is not finished.
+    RunDetail:
+      allOf:
+        - $ref: '#/components/schemas/RunSummary'
+        - type: object
+          required: [steps]
+          properties:
+            steps:
+              type: array
+              description: Steps in execution order.
+              items: { $ref: '#/components/schemas/Step' }
+            warnings:
+              type: array
+              description: >-
+                What the pod of an operator run does not carry from the project stack, by service. The dashboard keeps
+                the last ones received after the end of the run, when the operator no longer sends them. Absent without
+                a stack.
+              items: { $ref: '#/components/schemas/StackWarning' }
+            failure: { $ref: '#/components/schemas/RunFailure' }
+            exitCode:
+              type: integer
+              description: >-
+                Exit code of `awf run`, when a source gives it (the operator, for a finished run). `-1` when a signal
+                killed the process. Absent otherwise.
+            usage: { $ref: '#/components/schemas/RunUsage' }
+            lostMessages:
+              type: object
+              description: >-
+                Number of messages of the run that an emitter (`agent`, `plugin`, `collector`) reported as lost: the log of
+                the run may be incomplete. Absent when the run lost nothing or the source does not have the count.
+              additionalProperties: { type: integer, minimum: 1 }
+            requestedAt:
+              type: string
+              format: date-time
+              description: >-
+                Time the run was requested, when the source gives it (the operator). `startedAt` is then the time the agent
+                connected, or the request time when it did not connect.
+            resumes:
+              type: object
+              description: The suspended run that this run resumes, and the resume step. Absent for a run that resumes nothing.
+              required: [run, from]
+              properties:
+                run: { type: string }
+                from: { type: string }
+            resumedBy:
+              type: object
+              description: The run that resumes this one, and the time it was requested. Absent when no known run resumes it.
+              required: [run]
+              properties:
+                run: { type: string }
+                requestedAt: { type: string, format: date-time }
+            push: { $ref: '#/components/schemas/RunPush' }
+    RunUsage:
+      type: object
+      description: >-
+        Tokens consumed by the run, when a source gives them. `input`, `output` and `cache` are present only when the
+        source distinguishes these tokens, never estimated.
+      required: [total]
+      properties:
+        total: { type: integer, minimum: 0 }
+        input: { type: integer, minimum: 0 }
+        output: { type: integer, minimum: 0 }
+        cache: { type: integer, minimum: 0 }
+    StackWarning:
+      type: object
+      required: [service, feature, reason]
+      properties:
+        service: { type: string }
+        feature:
+          type: string
+          description: Compose feature without a translation, for example `published_port`.
+        reason: { type: string }
+        detail: { type: string }
+    RunPush:
+      type: object
+      description: >-
+        What the workspace of the run did with the current branch of the clone, when the source gives it (the operator).
+        `pushed`: the branch is pushed under its name; `unchanged`: it has nothing new; `default_branch` and
+        `detached`: nothing is pushed; `rejected`: the forge rejects a push that is not a fast-forward; `failed`: any other failure.
+      required: [status]
+      properties:
+        status: { type: string, enum: [pushed, unchanged, default_branch, detached, rejected, failed] }
+        branch: { type: string }
+        commit: { type: string }
+        message:
+          type: string
+          description: End of the output of git, without the forge token.
+    RunFailure:
+      type: object
+      description: >-
+        Why the run failed outside awf: before it started (the clone of its repository, the services of its stack), or
+        on the push of its branch (`BranchPushRejected`, `BranchPushFailed`). Absent otherwise.
+      required: [reason, message]
+      properties:
+        reason: { type: string, description: For example `WorkspaceCloneFailed` or `BranchPushRejected`. }
+        message:
+          type: string
+          description: Names the repository and the commit, never a secret.
+    RunPage:
+      type: object
+      required: [items, total, limit, offset]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/RunSummary' }
+        total: { type: integer, minimum: 0 }
+        limit: { type: integer }
+        offset: { type: integer }
+    Source:
+      type: object
+      required: [state, lastSyncAt, sources]
+      properties:
+        state: { type: string, enum: [available, unavailable] }
+        lastSyncAt: { type: [string, 'null'], format: date-time }
+        sources:
+          type: array
+          description: >-
+            State of each source, in priority order: `states` (states directory), `serve` (awf serve servers),
+            `otlp` (OpenTelemetry traces), `operator` (operator). Empty when the source is not composed.
+          items: { $ref: '#/components/schemas/SourceEntry' }
+    SourceEntry:
+      type: object
+      required: [name, state, lastSyncAt]
+      properties:
+        name: { type: string, enum: [states, serve, otlp, operator] }
+        state:
+          type: string
+          enum: [available, unavailable, disabled]
+          description: >-
+            `disabled`: the source is not configured, which is not a failure.
+        lastSyncAt: { type: [string, 'null'], format: date-time, description: Last successful read. }
+    Reachability:
+      type: object
+      description: Result of the last probe of a server.
+      required: [state, reason, checkedAt]
+      properties:
+        state:
+          type: string
+          enum: [reachable, unreachable, unknown]
+          description: >-
+            `unknown`: the server was just registered and has not been probed yet.
+        reason:
+          type: [string, 'null']
+          enum: [timeout, refused, not_awf, tls, plaintext, null]
+          description: >-
+            Why the server is unreachable. `timeout`: it did not answer in time; `refused`: the connection is refused or
+            the address cannot be resolved; `not_awf`: something answers, but not the awf serve API; `tls`: the TLS
+            handshake failed (unknown certificate, client certificate rejected, server that does not speak TLS);
+            `plaintext`: the address uses http while the dashboard is configured for mutual TLS, nothing was sent.
+        checkedAt: { type: string, format: date-time }
+    ServerEntry:
+      type: object
+      required: [id, name, url, registeredAt, reachability]
+      properties:
+        id: { type: string }
+        name:
+          type: string
+          description: Name of the project this server serves (an awf serve server serves one project only).
+        url: { type: string, format: uri }
+        registeredAt: { type: string, format: date-time }
+        reachability: { $ref: '#/components/schemas/Reachability' }
+    ServerList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/ServerEntry' }
+    ServerRegistration:
+      type: object
+      required: [name, url]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 64 }
+        url:
+          type: string
+          description: Absolute http or https address, without credentials, for example http://127.0.0.1:2511.
+    WorkflowStepState:
+      type: object
+      description: State of a step in the run.
+      required: [name, status]
+      properties:
+        name: { type: string }
+        status: { $ref: '#/components/schemas/StepStatus' }
+    WorkflowDefinition:
+      type: object
+      description: A workflow in the shape of the YAML its author writes.
+      required: [name, version, description, inputs, initial, steps]
+      properties:
+        name: { type: string }
+        version: { type: string }
+        description: { type: string }
+        inputs:
+          type: array
+          description: Inputs of the workflow (`name`, `type`, `required`, `default`, `description`, `validation`).
+          items: { type: object, additionalProperties: true }
+        initial: { type: string }
+        steps:
+          type: array
+          description: Steps, in flow order from the initial step, then the ones no link reaches, by name.
+          items:
+            type: object
+            required: [name, type]
+            additionalProperties: true
+            properties:
+              name: { type: string }
+              type: { type: string }
+    RunWorkflow:
+      type: object
+      required: [project, workflow, retrievedAt, definition, omittedFields, stepStates]
+      properties:
+        project: { type: string, description: "The project, so the server, that produced the run." }
+        workflow: { type: string, description: The name of the workflow of the run. }
+        retrievedAt: { type: string, format: date-time }
+        definition: { $ref: '#/components/schemas/WorkflowDefinition' }
+        omittedFields:
+          type: array
+          description: Advanced fields that the definition has and that this response does not show.
+          items: { type: string }
+        stepStates:
+          type: array
+          description: State of each step that the run reached.
+          items: { $ref: '#/components/schemas/WorkflowStepState' }
+    RelayedDocument:
+      description: >-
+        JSON document of the operator, returned as is by the relay. Its shape follows docs/susan/output.schema.json.
+      type: object
+      additionalProperties: true
+    RepositoryReadiness:
+      type: object
+      required: [repository, branch, ready, checks, proposal]
+      properties:
+        repository: { type: string, description: Full name of the repository. }
+        branch: { type: string, description: Default branch the dashboard read. }
+        ready: { type: boolean, description: True when every check passes. }
+        checks:
+          type: array
+          description: The five checks, in this order, factory_runtime, runtime_image, openspec, languages, gitignore.
+          items: { $ref: '#/components/schemas/ReadinessCheck' }
+        proposal:
+          type: array
+          description: The files a preparation commits; empty when the repository is ready or only a person can fix it.
+          items: { $ref: '#/components/schemas/ProposedFile' }
+    ReadinessCheck:
+      type: object
+      required: [id, ok, detail, manual]
+      properties:
+        id: { type: string, enum: [factory_runtime, runtime_image, openspec, languages, gitignore] }
+        ok: { type: boolean }
+        detail: { type: string, description: "What the check found, in French, for the person." }
+        manual: { type: boolean, description: True for a failed check that no file of the proposal fixes. }
+    ProposedFile:
+      type: object
+      required: [path, action, summary]
+      properties:
+        path: { type: string }
+        action: { type: string, enum: [create, update] }
+        summary: { type: string, description: "What the commit does to the file, in one line of French, for the person." }
+    RepositoryPreparationRequest:
+      type: object
+      required: [files]
+      additionalProperties: false
+      properties:
+        files:
+          type: array
+          items: { $ref: '#/components/schemas/PreparationFile' }
+    PreparationFile:
+      type: object
+      required: [path, action]
+      additionalProperties: false
+      properties:
+        path: { type: string, minLength: 1 }
+        action: { type: string, enum: [create, update] }
+    RepositoryPreparation:
+      type: object
+      required: [committed, branch, files]
+      properties:
+        committed: { type: boolean, description: False when the repository lacked nothing. }
+        commit: { type: string, description: The commit the operator made; absent without commit. }
+        branch: { type: string }
+        files:
+          type: array
+          items: { $ref: '#/components/schemas/PreparationFile' }
+    OpenedPullRequest:
+      type: object
+      required: [number, url, created]
+      properties:
+        number: { type: integer, description: Number of the pull request in the repository. }
+        url: { type: string, description: Address of the pull request on the forge. }
+        created: { type: boolean, description: False when the pull request was already open. }
+    Problem:
+      description: Error in the RFC 9457 format. The detail field is for the developer of the client, not for the end user.
+      type: object
+      required: [type, title, status, code]
+      properties:
+        type: { type: string, format: uri }
+        title: { type: string }
+        status: { type: integer }
+        code:
+          type: string
+          description: Stable machine-readable code.
+          enum: [run_not_found, invalid_request, internal_error, server_not_found, invalid_server_name, invalid_server_url, server_name_taken, server_url_taken, workflow_not_found, run_has_no_server, server_not_registered, server_unreachable, item_not_found, invalid_item, request_not_found, invalid_ask, request_already_answered, resume_failed, request_not_answered, not_in_backlog, change_not_valid, change_missing, no_forge_repository, human_only, agent_type_forbidden, agent_cap_reached, unauthorized, invalid_webhook, state_not_found, run_not_started, unknown_status, cross_site_request, sign_in_required, route_not_relayed, operator_unreachable, operator_unauthorized, item_ambiguous, item_mismatch, invalid_month, run_finished, missing_parameter, run_active, project_already_set, item_closed, invalid_cursor, invalid_filter, milestone_unknown, repository_not_found, forge_unreachable, readiness_unavailable, preparation_outdated, preparation_refused, pull_request_not_ready, pull_request_refused, pull_requests_unavailable]
+        detail: { type: string }
+        items:
+          type: array
+          items: { type: string }
+          description: Identifiers of the items that carry the change, present with the code item_ambiguous.
+        run:
+          type: string
+          description: >-
+            Identifier of the run, present with `run_not_started` when the run started and then could not be linked to its
+            item.
+        cap:
+          type: integer
+          description: Agent ticket cap of the sprint, present with the code agent_cap_reached.
+        refusal:
+          type: object
+          description: >-
+            Why the run was not started, present with `run_not_started` and `resume_failed`: what the operator said in its
+            error document, or what the dashboard found when it read the repository of the project. `title` and `hint`
+            are for the person who starts the run. Also present with the problems of the readiness and of the preparation
+            of a repository (`repository_not_found`, `forge_unreachable`, `readiness_unavailable`, `preparation_outdated`,
+            `preparation_refused`) and of the opening of a pull request (`pull_request_not_ready`, `pull_request_refused`,
+            `pull_requests_unavailable`), with the codes `repository_unreadable`, `forge_access_denied`, `forge_unreachable`,
+            `factory_runtime_file_too_large`, `readiness_unavailable`, `preparation_outdated`, `preparation_unanswered` and
+            those of the operator route of the preparation.
+          required: [code, title, hint]
+          properties:
+            code:
+              type: string
+              description: >-
+                Code of the operator, for example `credentials_missing`, or of the dashboard when it reads the stack of
+                the project: `project_directory_not_loaded` (the dashboard has not read the list of the projects yet, right
+                after a restart: retry in a few seconds), `repository_unreadable` (the forge answers 404 for the branch: the account of the dashboard
+                cannot read the repository, or the branch does not exist), `forge_access_denied` (401 or 403),
+                `forge_unreachable`, `factory_runtime_missing` (no `.awf/factory.json`, no `runtime` section or no Compose
+                file in it), `factory_runtime_invalid`, `factory_runtime_file_missing`, `factory_runtime_file_too_large` (a file larger than 1 MiB),
+                `factory_runtime_image_without_files`. For an item whose project is a repository `owner/name` that no
+                cluster project holds yet, the dashboard prepares its project before the run (60 s at most) and the codes
+                of that preparation are those of the operator, `repository_unknown`, `repository_external`,
+                `repository_invalid`, `project_not_ready` (a step failed: retry to resume it), `forge_refused`,
+                `admin_disabled`, and those of the dashboard, `project_preparation_unanswered` (no answer of the operator
+                in time: retry in a minute) and `project_not_listed` (the prepared project is not in the list of the
+                projects read again: retry in a few seconds).
+            title: { type: string }
+            hint: { type: string }
+    ItemType:
+      type: string
+      enum: [Epic, Task, Sub-task, Bug, Spike]
+    ItemStatus:
+      type: string
+      description: Computed, never written.
+      enum: [backlog, ready, in-progress, awaiting-answer, in-review, done]
+    Priority:
+      type: string
+      enum: [P0, P1, P2, P3]
+    Creator:
+      type: object
+      required: [kind, name]
+      properties:
+        kind: { type: string, enum: [human, agent] }
+        name:
+          type: string
+          description: Your name for a person, the run for an agent.
+    Item:
+      type: object
+      required: [id, type, title, priority, creator, status, blocked, runs]
+      properties:
+        id: { type: string }
+        type: { $ref: '#/components/schemas/ItemType' }
+        title: { type: string }
+        description: { type: string }
+        priority: { $ref: '#/components/schemas/Priority' }
+        parent: { type: string, description: "Identifier of the parent Epic or Task." }
+        change: { type: string, description: "Name of the directory under openspec/changes; the content of the change stays in the project repository." }
+        blockedBy:
+          type: array
+          items: { type: string }
+        creator: { $ref: '#/components/schemas/Creator' }
+        externalRef: { type: string, description: "Reference in another tracking tool; nothing reads it." }
+        project: { type: string, description: "Project whose workflows the runs of the item use." }
+        closedAt: { type: string, format: date-time, description: "When the item was closed; absent while it is open." }
+        closeReason: { type: string, description: "Why the item was closed; absent when no reason was given." }
+        status: { $ref: '#/components/schemas/ItemStatus' }
+        blocked:
+          type: boolean
+          description: True while an item that blocks this one is not finished. A flag, not a status.
+        runs:
+          type: array
+          description: Runs linked to the item, in link order, resumptions included. Empty when no run has started.
+          items: { type: string }
+        progress:
+          $ref: '#/components/schemas/ChangeProgress'
+          description: Progress of the change read on the forge; absent for an item without change or without project.
+        repository:
+          type: string
+          description: >-
+            Repository of the cluster forge the item works on, as "owner/name": its project when the project is such a
+            name, or the repository of its registered project. Absent without project, for a project the dashboard does
+            not list yet, and for a repository of an external forge.
+        client:
+          type: string
+          description: Owner of the repository, a user or an organisation of the forge; absent when repository is.
+        milestone:
+          $ref: '#/components/schemas/Milestone'
+          description: Milestone of the repository the item is attached to; absent when it is attached to none.
+        buildBranch:
+          $ref: '#/components/schemas/BuildBranch'
+          description: >-
+            Build branch of the change of the item as the last read of the forge found it; absent when the forge holds
+            none, or the item has no repository on the cluster forge.
+    BuildBranch:
+      type: object
+      required: [name, defaultBranch, ahead, pullRequest]
+      properties:
+        name: { type: string, description: "Name of the build branch, as ChangeProgress.changeBranch names it." }
+        defaultBranch: { type: string, description: "Default branch of the repository, which the branch is compared with." }
+        ahead:
+          type: integer
+          minimum: 0
+          description: >-
+            Commits of the branch that the default branch does not hold. 0 once the branch is merged, with or without a
+            pull request.
+        pullRequest:
+          type: [integer, 'null']
+          description: Number of the open pull request of the branch; null when none is open.
+    Place:
+      type: [string, 'null']
+      description: Where a folder of a change is; null when the progress is not known.
+      enum: [none, branch, main, null]
+    ChangeProgress:
+      type: object
+      description: >-
+        Progress of a change as the forge holds it. When `known` is false, `reason` says why and every other field is null;
+        when it is true, `reason` is null.
+      required: [known, reason, draftingBranch, accepted, archived, tasks, draftingBranchUrl, changeBranch, changeBranchUrl]
+      properties:
+        known: { type: boolean }
+        reason:
+          type: [string, 'null']
+          enum: [untracked-project, forge-unavailable, null]
+        draftingBranch: { type: [boolean, 'null'], description: True while the drafting branch of the change exists. }
+        accepted:
+          $ref: '#/components/schemas/Place'
+          description: Where the accepted change folder is.
+        archived:
+          $ref: '#/components/schemas/Place'
+          description: Where the archived change folder is.
+        tasks:
+          type: [object, 'null']
+          description: Checked and total numbered tasks of the tasks.md of the change; null when it has none.
+          required: [done, total]
+          properties:
+            done: { type: integer, minimum: 0 }
+            total: { type: integer, minimum: 0 }
+        draftingBranchUrl: { type: [string, 'null'], description: Page of the drafting branch on the forge; null when it does not exist. }
+        changeBranch:
+          type: [string, 'null']
+          description: >-
+            Name of the build branch of the change on the forge: `<type>/<name>` (or `feat/<change>` for an untyped name)
+            pushed by pack openspec-tdd 0.11.0, else `change/<change>` of the packs before; null when none exists.
+        changeBranchUrl: { type: [string, 'null'], description: Page of the change branch on the forge; null when it does not exist. }
+    ItemDetail:
+      allOf:
+        - $ref: '#/components/schemas/Item'
+        - type: object
+          required: [requests]
+          properties:
+            requests:
+              type: array
+              items: { $ref: '#/components/schemas/Request' }
+    ForgeRepository:
+      type: object
+      required: [fullName, owner, name, private, archived, mirror, empty, defaultBranch, project]
+      properties:
+        fullName: { type: string, description: 'Owner and name, as "owner/name": the name under which the dashboard shows a project.' }
+        owner: { type: string }
+        name: { type: string }
+        private: { type: boolean }
+        archived: { type: boolean }
+        mirror: { type: boolean }
+        empty: { type: boolean, description: True while the repository has no commit. }
+        defaultBranch: { type: string }
+        project:
+          type: [string, 'null']
+          description: Name of the registered cluster project that holds the repository; null until its first run.
+    RepositoryList:
+      type: object
+      required: [repositories, total, page, limit, state, refreshedAt]
+      properties:
+        repositories:
+          type: array
+          items: { $ref: '#/components/schemas/ForgeRepository' }
+        total: { type: integer, description: 'Repositories that match the filters, on every page.' }
+        page: { type: integer }
+        limit: { type: integer }
+        state:
+          type: string
+          enum: [fresh, stale, unavailable]
+          description: >-
+            fresh for a recent list; stale when the last read failed or is old, the last list read is served;
+            unavailable when the list was never read, as without forge.
+        refreshedAt: { type: [string, 'null'], format: date-time, description: Last successful read; null when never read. }
+    ItemList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Item' }
+        nextCursor:
+          type: string
+          description: Cursor of the next page; absent on the last page and without limit.
+    Milestone:
+      type: object
+      description: >-
+        A milestone of a repository of the forge. state is unknown, title empty and dueOn null for a milestone the last
+        read of the forge did not list, such as one deleted since the item was attached to it.
+      required: [id, title, dueOn, state, late]
+      properties:
+        id: { type: integer, format: int64, minimum: 1 }
+        title: { type: string }
+        dueOn: { type: [string, 'null'], format: date-time, description: Due date; null when the milestone has none. }
+        state: { type: string, enum: [open, closed, unknown] }
+        late: { type: boolean, description: True when the due date has passed and the milestone is not closed. }
+    MilestoneList:
+      type: object
+      required: [milestones, state, refreshedAt]
+      properties:
+        milestones:
+          type: array
+          items: { $ref: '#/components/schemas/Milestone' }
+        state:
+          type: string
+          enum: [fresh, stale, unavailable]
+          description: How current the list of the repositories, and of their milestones, is; as in RepositoryList.
+        refreshedAt: { type: [string, 'null'], format: date-time, description: Last successful read; null when never read. }
+    BoardColumnId:
+      type: string
+      enum: [idea, design, ready, in-progress, awaiting-answer, in-review, done]
+    BoardRun:
+      type: object
+      description: The last run of the card.
+      required: [id, status]
+      properties:
+        id: { type: string }
+        status:
+          type: [string, 'null']
+          enum: [pending, running, completed, failed, cancelled, lost, unknown, null]
+          description: Status of the run as the dashboard lists it; null when it does not list the run.
+        cause:
+          $ref: '#/components/schemas/BoardRunCause'
+        workflow:
+          type: string
+          description: The workflow of a run listed `pending` or `running`, as awf names it (`openspec-tdd/flow-apply`). Absent for any other run.
+        currentStep:
+          type: string
+          description: The step a run listed `pending` or `running` runs. Absent while none runs, and for any other run.
+        stepsDone:
+          type: integer
+          minimum: 0
+          description: >-
+            The steps of a run listed `pending` or `running` that ended, failed ones included. When `stepsTotal` is known,
+            only the steps of the definition that are not terminal count, and never more than `stepsTotal`. Absent for any
+            other run.
+        stepsTotal:
+          type: integer
+          minimum: 1
+          description: >-
+            The steps of the workflow of a run listed `pending` or `running`, terminal steps left out, from the definition
+            the dashboard holds (the one GET /runs/{id}/workflow serves). Absent when it holds none, and for any other run.
+        startedAt:
+          type: string
+          format: date-time
+          description: When a run listed `pending` or `running` started. Absent for any other run.
+    BoardRunCause:
+      type: object
+      description: >-
+        Why a run listed `failed` or `lost` ended so. Absent for any other run, and when the dashboard knows nothing of
+        why. The page writes its own text from these fields.
+      required: [step, reason, summary]
+      properties:
+        step:
+          type: [string, 'null']
+          description: The first step that failed; null when the run failed outside awf (the clone of its repository, the push of its branch).
+        reason:
+          type: [string, 'null']
+          description: The reason of a failure outside awf, as in RunFailure (`WorkspaceCloneFailed`, `BranchPushRejected`, `BranchPushFailed`); null otherwise.
+        summary:
+          type: [string, 'null']
+          maxLength: 200
+          description: >-
+            One line of the failure, at most 200 characters, `…` included when cut, without colour codes nor stack trace:
+            the first line of the message of a failure outside awf, else the last line of the output of the failed step
+            that is not a frame of a stack trace. Null when the source gives no output.
+    BoardCard:
+      type: object
+      required: [item, lastRun]
+      properties:
+        item: { $ref: '#/components/schemas/Item' }
+        lastRun:
+          description: The last run linked to the item; null when no run was started.
+          oneOf:
+            - $ref: '#/components/schemas/BoardRun'
+            - type: 'null'
+    BoardColumn:
+      type: object
+      required: [id, total, cards]
+      properties:
+        id: { $ref: '#/components/schemas/BoardColumnId' }
+        total: { type: integer, minimum: 0, description: 'Cards of the column under the filters, on every page.' }
+        cards:
+          type: array
+          items: { $ref: '#/components/schemas/BoardCard' }
+    ClientCount:
+      type: object
+      required: [client, cards]
+      properties:
+        client: { type: string }
+        cards: { type: integer, minimum: 0 }
+    Board:
+      type: object
+      required: [columns, clients]
+      properties:
+        columns:
+          type: array
+          description: Every column, in the order of the board.
+          items: { $ref: '#/components/schemas/BoardColumn' }
+        clients:
+          type: array
+          description: Cards of each client under every filter but client, sorted by name without case.
+          items: { $ref: '#/components/schemas/ClientCount' }
+    ClientMilestone:
+      type: object
+      required: [repository, id, title, dueOn, late]
+      properties:
+        repository: { type: string }
+        id: { type: integer, format: int64 }
+        title: { type: string }
+        dueOn: { type: string, format: date-time }
+        late: { type: boolean }
+    ClientSummary:
+      type: object
+      required: [name, kind, favorite, repositories, openCards, awaitingYou, failedRuns24h, nextMilestone, lastActivity]
+      properties:
+        name: { type: string, description: 'Owner of the repositories, as the forge spells it.' }
+        kind:
+          type: [string, 'null']
+          enum: [user, organization, null]
+          description: null when the forge did not tell.
+        favorite: { type: boolean }
+        repositories: { type: integer, minimum: 0, description: Repositories of the owner on the forge. }
+        openCards: { type: integer, minimum: 0, description: 'Open Task items of the client, the cards of the board.' }
+        awaitingYou:
+          type: integer
+          minimum: 0
+          description: >-
+            Open cards that wait for a person: the last run failed or was lost, or the card is in the column
+            awaiting-answer (a question), in-review (a pull request to review) or ready (a run to launch).
+        failedRuns24h: { type: integer, minimum: 0, description: Runs of the items of the client that failed or were lost over the last 24 hours. }
+        nextMilestone:
+          description: >-
+            The open milestone with the earliest due date among the repositories of the client; null when none has a due
+            date.
+          oneOf:
+            - $ref: '#/components/schemas/ClientMilestone'
+            - type: 'null'
+        lastActivity:
+          type: [string, 'null']
+          format: date-time
+          description: Latest of the last update of its repositories and of the start of the runs of its items; null when none is known.
+    ClientList:
+      type: object
+      required: [clients, total, page, limit]
+      properties:
+        clients:
+          type: array
+          items: { $ref: '#/components/schemas/ClientSummary' }
+        total: { type: integer, description: 'Clients that match the filters, on every page.' }
+        page: { type: integer }
+        limit: { type: integer }
+    Estimate:
+      type: object
+      required: [runs, median]
+      properties:
+        runs:
+          type: integer
+          description: Number of the last completed runs read, 20 at most.
+        median:
+          description: Median total cost in micro-euros and median tokens of those runs, null when runs is 0.
+          type: [object, 'null']
+          required: [totalMicros, tokens]
+          properties:
+            totalMicros: { type: integer, format: int64 }
+            tokens: { type: integer, format: int64 }
+    ItemCreation:
+      type: object
+      required: [type, title, priority]
+      properties:
+        type: { $ref: '#/components/schemas/ItemType' }
+        title: { type: string, minLength: 1 }
+        description: { type: string }
+        priority: { $ref: '#/components/schemas/Priority' }
+        parent: { type: string }
+        change: { type: string }
+        blockedBy:
+          type: array
+          items: { type: string }
+        externalRef: { type: string }
+        project: { type: string, description: "Project whose workflows the runs of the item use." }
+        milestone:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Identifier of a milestone of the repository of the project of the item.
+    ItemUpdate:
+      type: object
+      description: Give at least one field.
+      properties:
+        project: { type: string, minLength: 1, description: "Project to give to an item that has none." }
+        priority: { $ref: '#/components/schemas/Priority' }
+        milestone:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Identifier of a milestone of the repository of the item; 0 detaches the item from its milestone.
+    ItemClosure:
+      type: object
+      properties:
+        reason: { type: string, description: "Why the item is closed, for example a test item or a duplicate." }
+    RequestKind:
+      type: string
+      description: Information that expects no answer is not a request.
+      enum: [decision, validation, failure-triage]
+    RequestState:
+      type: string
+      enum: [open, answered]
+    Request:
+      type: object
+      required: [id, item, run, kind, question, resumeStep, sequence, state, deadline]
+      properties:
+        id: { type: string, description: "Run and question identifier." }
+        item: { type: string }
+        run: { type: string }
+        kind: { $ref: '#/components/schemas/RequestKind' }
+        question: { type: string }
+        options:
+          type: array
+          items: { type: string }
+        recommended:
+          type: string
+          description: Option applied at the deadline when the action is reversible.
+        resumeStep: { type: string, description: "Step where the run resumes; a step already executed, the decision that reads the answer." }
+        sequence:
+          type: integer
+          minimum: 1
+          description: Rank of the question in the run; the answer arrives in the input reponse_<rank>.
+        state: { $ref: '#/components/schemas/RequestState' }
+        response: { type: string }
+        deadline: { type: string, format: date-time }
+        overdue:
+          type: boolean
+          description: True when the deadline has passed and the request is still waiting for you.
+    RequestList:
+      type: object
+      required: [requests]
+      properties:
+        requests:
+          type: array
+          items: { $ref: '#/components/schemas/Request' }
+    Answer:
+      type: object
+      required: [answer]
+      properties:
+        answer: { type: string, minLength: 1 }
+    StartRun:
+      type: object
+      required: [project, workflow]
+      additionalProperties: false
+      properties:
+        project: { type: string, minLength: 1 }
+        workflow: { type: string, minLength: 1 }
+        inputs:
+          type: object
+          description: The inputs of the workflow, name and value.
+          additionalProperties: { type: string }
+    RunOrder:
+      type: object
+      required: [project, workflow]
+      properties:
+        project: { type: string, minLength: 1 }
+        workflow: { type: string, minLength: 1 }
+        inputs:
+          type: object
+          description: The inputs of the workflow, name and value. The change input names the implicit item of the project.
+          additionalProperties: { type: string }
+        item: { type: string, description: "Identifier of the item to link the run to." }
+        requester:
+          type: string
+          description: Name of the person who starts the run, as declared; it becomes the creator of the created item.
+    RunStart:
+      type: object
+      required: [run, item, itemCreated]
+      properties:
+        run:
+          type: object
+          additionalProperties: true
+          description: The run returned by the operator, as is. Its shape follows the run shape of docs/susan/output.schema.json. The generated Go code already imports encoding/json, hence no x-go-type-import.
+          x-go-type: json.RawMessage
+        item: { type: string, description: "Identifier of the item the run is linked to." }
+        itemCreated: { type: boolean, description: "True when the item was created for this run." }
+    StartedRun:
+      type: object
+      required: [run_id]
+      properties:
+        run_id: { type: string }
+    AskMessage:
+      type: object
+      required: [run_id, kind, question, resume_step]
+      properties:
+        run_id: { type: string }
+        question_id: { type: string, description: "Defaults to the resume step." }
+        kind: { $ref: '#/components/schemas/RequestKind' }
+        question: { type: string }
+        options:
+          type: array
+          items: { type: string }
+        recommended: { type: string }
+        resume_step: { type: string }
+    UsageMessage:
+      type: object
+      required: [run_id, step, total_tokens]
+      properties:
+        run_id: { type: string }
+        step: { type: string }
+        provider: { type: string }
+        model: { type: string }
+        total_tokens: { type: integer, minimum: 0 }
+        input_tokens: { type: integer, minimum: 0 }
+        output_tokens: { type: integer, minimum: 0 }
+    ModelCost:
+      type: object
+      required: [model, label, tokens, amount_micros, estimated]
+      properties:
+        model: { type: string, description: Identifier of the model as the source reports it. }
+        label: { type: string, description: Display name of the price table; the identifier when the model has no price. }
+        tokens: { type: integer, format: int64, minimum: 0 }
+        amount_micros:
+          type: [integer, 'null']
+          format: int64
+          description: Amount in millionths of a euro; null when the model has no price.
+        estimated:
+          type: boolean
+          description: True when the amount prices the total tokens at the higher price, the breakdown being unknown.
+    ClusterStatus:
+      type: string
+      enum: [priced, no-reservation, no-rate]
+      description: >-
+        priced when the amount is computed; no-reservation when no run recorded its reserved resources; no-rate when the
+        cluster rates are not configured.
+    ClusterCost:
+      type: object
+      required: [status, amount_micros, ongoing]
+      properties:
+        status: { $ref: '#/components/schemas/ClusterStatus' }
+        amount_micros: { type: integer, format: int64, minimum: 0 }
+        ongoing: { type: boolean, description: True when a run is still active and its amount grows. }
+    Cost:
+      type: object
+      required: [model_micros, cluster, total_micros, tokens, unpriced_tokens, estimated, models, runs]
+      properties:
+        model_micros: { type: integer, format: int64, minimum: 0 }
+        cluster: { $ref: '#/components/schemas/ClusterCost' }
+        total_micros: { type: integer, format: int64, minimum: 0 }
+        tokens: { type: integer, format: int64, minimum: 0 }
+        unpriced_tokens: { type: integer, format: int64, minimum: 0 }
+        estimated: { type: boolean }
+        models:
+          type: array
+          items: { $ref: '#/components/schemas/ModelCost' }
+          description: Ordered by decreasing amount, then by model.
+        runs: { type: integer, minimum: 0, description: Number of runs counted. }
+    RunClusterCost:
+      type: object
+      required: [status, amount_micros, ongoing, cpu_millicores, memory_bytes, seconds]
+      properties:
+        status: { $ref: '#/components/schemas/ClusterStatus' }
+        amount_micros: { type: integer, format: int64, minimum: 0 }
+        ongoing: { type: boolean }
+        cpu_millicores: { type: integer, format: int64, minimum: 0 }
+        memory_bytes: { type: integer, format: int64, minimum: 0 }
+        seconds: { type: integer, format: int64, minimum: 0 }
+    RunCost:
+      type: object
+      description: Cost of a run; its cluster line also gives the reserved resources and the duration.
+      required: [model_micros, cluster, total_micros, tokens, unpriced_tokens, estimated, models, runs]
+      properties:
+        model_micros: { type: integer, format: int64, minimum: 0 }
+        cluster: { $ref: '#/components/schemas/RunClusterCost' }
+        total_micros: { type: integer, format: int64, minimum: 0 }
+        tokens: { type: integer, format: int64, minimum: 0 }
+        unpriced_tokens: { type: integer, format: int64, minimum: 0 }
+        estimated: { type: boolean }
+        models:
+          type: array
+          items: { $ref: '#/components/schemas/ModelCost' }
+        runs: { type: integer, minimum: 0 }
+    MonthCosts:
+      type: object
+      required: [month, total, projects, models, changes]
+      properties:
+        month: { type: string, description: Month as YYYY-MM. }
+        total: { $ref: '#/components/schemas/Cost' }
+        projects:
+          type: array
+          description: Ordered by project name.
+          items: { $ref: '#/components/schemas/ProjectCost' }
+        models:
+          type: array
+          items: { $ref: '#/components/schemas/ModelCost' }
+        changes:
+          type: array
+          description: Ordered by decreasing total, then by change name.
+          items: { $ref: '#/components/schemas/ChangeCost' }
+    ProjectCost:
+      type: object
+      required: [project, cost]
+      properties:
+        project: { type: string }
+        cost: { $ref: '#/components/schemas/Cost' }
+    ChangeCost:
+      type: object
+      required: [change, cost]
+      properties:
+        change: { type: string }
+        cost: { $ref: '#/components/schemas/Cost' }

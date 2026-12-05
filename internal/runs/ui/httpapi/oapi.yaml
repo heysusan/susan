@@ -1,0 +1,8 @@
+package: httpapi
+generate:
+  std-http-server: true
+  strict-server: true
+  models: true
+output: api.gen.go
+output-options:
+  include-tags: [runs]

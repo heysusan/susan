@@ -1,0 +1,19 @@
+name: e2e-hold
+version: "1.0.0"
+description: Scénario de bout en bout de l'opérateur, tient un pod pendant quelques secondes
+
+inputs:
+  - name: hold
+    type: integer
+    default: 10
+
+states:
+  initial: hold
+
+  hold:
+    type: step
+    command: 'sleep {{.inputs.hold}}; echo held'
+    on_success: done
+
+  done:
+    type: terminal

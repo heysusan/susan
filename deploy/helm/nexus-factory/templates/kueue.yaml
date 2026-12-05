@@ -1,0 +1,21 @@
+# Plafond global des runs : les Jobs de tous les projets passent par cette ClusterQueue.
+{{- if .Values.rbac.createClusterObjects }}
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: ResourceFlavor
+metadata:
+  name: default-flavor
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: ClusterQueue
+metadata:
+  name: nexus-cq
+spec:
+  namespaceSelector: {}
+  resourceGroups:
+    - coveredResources: ["cpu", "memory"]
+      flavors:
+        - name: default-flavor
+          resources:
+            - { name: cpu, nominalQuota: {{ .Values.kueue.cpu | quote }} }
+            - { name: memory, nominalQuota: {{ .Values.kueue.memory | quote }} }
+{{- end }}

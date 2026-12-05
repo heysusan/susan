@@ -1,0 +1,26 @@
+name: ask
+version: "1.0.0"
+inputs:
+  - name: reponse
+    type: string
+    default: "none"
+states:
+  initial: first
+  first: {type: step, command: "echo first-ran", on_success: check, on_failure: err}
+  check: {type: step, command: "test '{{.inputs.reponse}}' != 'none'", on_success: use, on_failure: ask}
+  ask:
+    type: operation
+    operation: nexus.ask
+    inputs:
+      kind: decision
+      question: "A ou B ?"
+      options: "A,B"
+      recommended: "A"
+      resume_step: use
+    on_success: pause
+    on_failure: err
+  pause: {type: step, command: "exit 75", on_success: use, on_failure: waiting}
+  use: {type: step, command: "echo ANSWER={{.inputs.reponse}}", on_success: done, on_failure: err}
+  done: {type: terminal, status: success}
+  waiting: {type: terminal, status: failure}
+  err: {type: terminal, status: failure}
