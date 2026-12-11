@@ -14,6 +14,14 @@ import { configureServers } from './servers-services';
 import { configure } from './services';
 import './index';
 
+/** The control starts with a decorative icon, then a label that names it. */
+const expectIconFirst = (el: Element): void => {
+  const [icon, label] = [...el.children];
+  expect(icon?.matches('.pos-btn-icon[aria-hidden="true"]'), el.textContent!).toBe(true);
+  expect(icon?.querySelector('svg'), el.textContent!).not.toBeNull();
+  expect(label?.textContent?.trim(), el.textContent!).not.toBe('');
+};
+
 const at = new Date('2026-10-27T09:00:05Z');
 const server = (id: string, name: string, reachability: Reachability): Server => ({
   id, name, url: `http://${name}:2511`, registeredAt: at, reachability,
@@ -294,6 +302,7 @@ describe('<nexus-servers-page>', () => {
   it('names the server in the accessible name of its Retirer button', async () => {
     await mount();
     expect(q('[data-key="remove:1"]').getAttribute('aria-label')).toBe('Retirer le serveur park');
+    expectIconFirst(q('[data-key="remove:1"]'));
   });
 
   it('moves the focus to the form from the control of the card header', async () => {

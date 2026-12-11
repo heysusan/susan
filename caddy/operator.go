@@ -33,13 +33,15 @@ func (o *Operator) validate() error {
 }
 
 // check reads the files once at loading, so that a missing token stops the configuration instead of failing at each
-// synchronization. It returns the TLS configuration of the connection, nil when the system's authorities are used.
+// synchronization. It returns the TLS configuration of the connection: TLS 1.3 at least, the only version that carries
+// the hybrid post-quantum key exchange in Go, and the system's authorities when no CA is given.
 func (o *Operator) check() (*tls.Config, error) {
 	if _, err := os.Stat(o.TokenFile); err != nil {
 		return nil, &OperatorFileError{Directive: "token_file", Path: o.TokenFile, Cause: err}
 	}
+	cfg := &tls.Config{MinVersion: tls.VersionTLS13}
 	if o.CA == "" {
-		return nil, nil
+		return cfg, nil
 	}
 	pem, err := os.ReadFile(o.CA)
 	if err != nil {
@@ -49,5 +51,6 @@ func (o *Operator) check() (*tls.Config, error) {
 	if !pool.AppendCertsFromPEM(pem) {
 		return nil, &OperatorFileError{Directive: "ca", Path: o.CA, Cause: errNoCertificate}
 	}
-	return &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: pool}, nil
+	cfg.RootCAs = pool
+	return cfg, nil
 }

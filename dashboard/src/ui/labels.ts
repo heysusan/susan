@@ -3,6 +3,7 @@ import type { BoardAction, Column } from '../domain/board';
 import type { Run, RunRequest, RunStatus, SourceEntry, StepStatus } from '../domain/run';
 import type { ConnectionState } from '../application/ports';
 import type { LoadFailure } from '../application/usecases';
+import { ACCEPT_ICON, ARCHIVE_ICON, DRAFT_ICON, LAUNCH_ICON, PULL_REQUEST_ICON, READY_ICON, REVIEW_ICON, REVISE_ICON, SYNC_ICON } from './positronic/icons';
 
 /** Le glyphe double la couleur : un statut ne repose jamais sur la couleur seule. */
 export const STATUS: Record<RunStatus | StepStatus, { glyph: string; label: string }> = {
@@ -56,6 +57,19 @@ export const ACTION: Record<BoardAction, string> = {
   archive: 'Archiver',
   confirm: 'Prêt',
   'pull-request': 'Ouvrir la pull request',
+};
+
+/** The icon of an action of the board, by action: the same action shows the same drawing on the board and in the backlog. */
+export const ACTION_ICON: Record<BoardAction, string> = {
+  draft: DRAFT_ICON,
+  review: REVIEW_ICON,
+  accept: ACCEPT_ICON,
+  revise: REVISE_ICON,
+  apply: LAUNCH_ICON,
+  sync: SYNC_ICON,
+  archive: ARCHIVE_ICON,
+  confirm: READY_ICON,
+  'pull-request': PULL_REQUEST_ICON,
 };
 
 /** Le stade d'une carte du tableau, lu en texte. */

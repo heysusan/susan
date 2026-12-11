@@ -10,6 +10,7 @@ import {
 import { h } from './dom';
 import { editorServices, newViewer, runWorkflows } from './editor-services';
 import { formatTime } from './labels';
+import { CODE_ICON, DELETE_ICON, iconLabel, PROPERTIES_ICON } from './positronic/icons';
 import { POSITRONIC_SHEET } from './positronic/sheet';
 import { ReactiveElement } from './reactive-element';
 import { STYLE } from './workflow-editor-style';
@@ -80,8 +81,8 @@ function stepChoice(key: string, names: readonly string[], current: string | und
   return choice(key, options, current ?? '', onChange);
 }
 
-function button(label: string, onClick: () => void, attrs: Attrs = {}): HTMLButtonElement {
-  const el = h('button', { type: 'button', ...attrs }, label);
+function button(label: string, onClick: () => void, attrs: Attrs = {}, icon?: string): HTMLButtonElement {
+  const el = h('button', { type: 'button', ...attrs }, ...(icon === undefined ? [label] : iconLabel(icon, label)));
   el.addEventListener('click', onClick);
   return el;
 }
@@ -105,7 +106,7 @@ export class WorkflowEditorElement extends ReactiveElement<View> {
 
   /** Les onglets de la troisième colonne, gardés d'un rendu à l'autre : l'onglet choisi reste affiché. */
   private readonly tabs = Object.assign(h('pos-tabs' as 'div', { selected: 'properties' }), {
-    tabs: [{ id: 'properties', label: 'Propriétés' }, { id: 'yaml', label: 'YAML' }],
+    tabs: [{ id: 'properties', label: 'Propriétés', icon: PROPERTIES_ICON }, { id: 'yaml', label: 'YAML', icon: CODE_ICON }],
   });
 
   private readonly notice$ = new BehaviorSubject<Notice | null>(null);
@@ -281,7 +282,7 @@ export class WorkflowEditorElement extends ReactiveElement<View> {
     return h(
       'div',
       { class: 'step' },
-      cardHead(input.name, input.type ?? 'string', button('Supprimer', () => this.edit((w) => removeInput(w, i)), { 'data-act': 'del-input', 'data-key': `input:${i}:del` })),
+      cardHead(input.name, input.type ?? 'string', button('Supprimer', () => this.edit((w) => removeInput(w, i)), { 'data-act': 'del-input', 'data-key': `input:${i}:del` }, DELETE_ICON)),
       labelled('Nom', textInput(key('name'), input.name, set('name'))),
       labelled('Type', choice(key('type'), pairs(['string', 'integer', 'boolean']), input.type ?? 'string', set('type'))),
       labelled('Défaut', textInput(key('default'), shown(input, 'default'), set('default'))),
@@ -349,7 +350,7 @@ export class WorkflowEditorElement extends ReactiveElement<View> {
       cardHead(
         textInput('step:name', name, (raw) => this.renameStep(name, raw), { class: 'name-input', 'aria-label': "Nom de l'étape" }),
         name === workflow.initial ? `${type} · initiale` : type,
-        button('Supprimer', () => this.removeStep(name), { 'data-act': 'del', 'data-key': 'step:del' }),
+        button('Supprimer', () => this.removeStep(name), { 'data-act': 'del', 'data-key': 'step:del' }, DELETE_ICON),
       ),
       ...body,
     );

@@ -28,6 +28,9 @@ POSITRONIC_SHEET.replaceSync(`
 .pos-icon[data-tone="alert"] { background: var(--pos-err-tint); color: var(--pos-err); }
 .pos-stat { display: flex; align-items: center; gap: var(--pos-s4); }
 .pos-stat .pos-icon { width: var(--pos-icon-box-stat); height: var(--pos-icon-box-stat); }
+button:has(> .pos-btn-icon) { display: inline-flex; align-items: center; gap: var(--pos-s2); }
+.pos-btn-icon { display: inline-flex; flex: none; }
+.pos-btn-icon svg { width: 16px; height: 16px; }
 .pos-stale { margin: 0; font-size: var(--pos-fs-sm); color: var(--pos-muted); }
 @media (prefers-reduced-motion: reduce) {
   .pos-button:active:not(:focus-visible), .pos-chip:active:not(:focus-visible) { transform: none; }

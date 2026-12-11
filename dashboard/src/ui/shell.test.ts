@@ -10,6 +10,7 @@ import { type EventSourceLike, MercureFeed } from '../infrastructure/mercure-fee
 import { configureRequests } from './requests-services';
 import { configure } from './services';
 import { AppShellElement, defineShell, DRAWER_MAX_WIDTH, PAGES } from './shell';
+import { SourceStatusElement } from './source-status';
 
 /** EventSource double: each one built by the counted factory, with its message listener to emit on. */
 class FakeEventSource implements EventSourceLike {
@@ -142,6 +143,7 @@ const resizeTo = (width: number): void => {
 };
 
 defineShell();
+if (customElements.get('nexus-source-status') === undefined) customElements.define('nexus-source-status', SourceStatusElement);
 
 const frame = () => new Promise((r) => requestAnimationFrame(() => r(undefined)));
 
@@ -365,6 +367,20 @@ describe('<nexus-shell>', () => {
     expect(breadcrumb(root)).toBe('Susan / Clients');
   });
 
+  it('shows a distinct stroked icon, hidden from assistive technologies, before the label of every navigation entry', async () => {
+    const root = await mount('<nexus-shell current="dashboard"></nexus-shell>');
+    const links = [...mainNav(root)!.querySelectorAll('a')];
+    expect(links).toHaveLength(PAGES.length);
+    for (const a of links) {
+      const icon = a.firstElementChild;
+      expect(icon?.classList.contains('pos-icon'), a.textContent!).toBe(true);
+      expect(icon?.getAttribute('aria-hidden'), a.textContent!).toBe('true');
+      expect(icon?.querySelector('svg')?.getAttribute('stroke'), a.textContent!).toBe('currentColor');
+      expect(a.querySelector('.label')?.textContent).toBe(a.textContent!.trim());
+    }
+    expect(new Set(links.map((a) => a.querySelector('.pos-icon')!.innerHTML)).size).toBe(PAGES.length);
+  });
+
   it('follows the current attribute when it changes', async () => {
     const root = await mount('<nexus-shell current="dashboard"></nexus-shell>');
     host().setAttribute('current', 'editor');
@@ -503,6 +519,47 @@ describe('<nexus-shell>', () => {
       expect(events).toHaveLength(1);
       expect(events[0]!.bubbles).toBe(true);
       expect(events[0]!.composed).toBe(true);
+    });
+
+    it('keeps the icon of every entry visible in the rail, and names the entry by its tooltip', async () => {
+      html.setAttribute('data-sidebar', 'rail');
+      const { root } = await mountWithPageLink();
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      for (const { label } of PAGES) {
+        const a = entry(root, label);
+        expect(a.querySelector('.pos-icon svg'), label).not.toBeNull();
+        a.focus();
+        vi.advanceTimersByTime(400);
+        expect(visibleTooltip(root)).toBe(label);
+      }
+    });
+
+    it('makes the sources card compact while the sidebar is a rail, both ways, and from a rail restored at load', async () => {
+      html.setAttribute('data-sidebar', 'rail');
+      const { root } = await mountWithPageLink();
+      const status = root.querySelector('nexus-source-status')!;
+      expect(status.hasAttribute('compact')).toBe(true);
+      pointerClick(toggle(root));
+      expect(status.hasAttribute('compact')).toBe(false);
+      expect(status.shadowRoot!.querySelector('.tile')!.hasAttribute('tabindex')).toBe(false);
+      pointerClick(toggle(root));
+      expect(status.hasAttribute('compact')).toBe(true);
+    });
+
+    it('shows the summary of the sources card in the tooltip 400 ms after the focus reaches its tile in the rail', async () => {
+      html.setAttribute('data-sidebar', 'rail');
+      const { root } = await mountWithPageLink();
+      await settle();
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const status = root.querySelector<SourceStatusElement>('nexus-source-status')!;
+      const tile = status.shadowRoot!.querySelector<HTMLElement>('.tile')!;
+      expect(tile.getAttribute('tabindex')).toBe('0');
+      tile.focus();
+      vi.advanceTimersByTime(399);
+      expect(visibleTooltip(root)).toBeNull();
+      vi.advanceTimersByTime(1);
+      expect(status.summary).toMatch(/^Sources : /);
+      expect(visibleTooltip(root)).toBe(status.summary);
     });
 
     it('shows the tooltip « Serveurs » 400 ms after the focus comes from the page to the entry of the rail, and not before', async () => {
@@ -735,6 +792,7 @@ describe('<nexus-shell>', () => {
       await settle();
       expect(menuButton(root).hidden).toBe(false);
       expect(host().hasAttribute('data-rail')).toBe(false);
+      expect(root.querySelector('nexus-source-status')!.hasAttribute('compact')).toBe(false);
 
       await openDrawer(root);
       expect(menuButton(root).getAttribute('aria-expanded')).toBe('true');

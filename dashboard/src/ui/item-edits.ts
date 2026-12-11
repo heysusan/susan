@@ -2,6 +2,7 @@ import type { BacklogItem } from '../domain/backlog';
 import { projectChoice, UNLOADED_REPOSITORIES, type RepositoryDirectory } from '../domain/repositories';
 import { CLOSE_WARNING } from './backlog-messages';
 import { h } from './dom';
+import { ASSIGN_ICON, CLOSE_ICON, iconLabel, KEEP_ICON } from './positronic/icons';
 import { projectChoiceError, REPOSITORY_LIST_ID } from './project-field';
 
 /** What a page does with an edit of a card: it sends it, then shows its outcome on the card. */
@@ -48,7 +49,7 @@ export class ItemEdits {
     const id = `edit-${++ids}`;
     const input = h('input', { type: 'text', id: `${id}-project`, autocomplete: 'off', list: REPOSITORY_LIST_ID, spellcheck: 'false' });
     const error = h('p', { class: 'error', id: `${id}-project-error`, hidden: '' });
-    const assign = h('button', { type: 'submit', class: 'pos-chip' }, 'Attribuer');
+    const assign = h('button', { type: 'submit', class: 'pos-chip' }, ...iconLabel(ASSIGN_ICON, 'Attribuer'));
     const project = h(
       'form',
       { novalidate: '' },
@@ -57,9 +58,9 @@ export class ItemEdits {
     );
 
     const reason = h('input', { type: 'text', id: `${id}-reason`, autocomplete: 'off' });
-    const close = h('button', { type: 'button', class: 'pos-chip' }, 'Fermer');
-    const confirm = h('button', { type: 'button', class: 'pos-chip' }, 'Confirmer la fermeture');
-    const keep = h('button', { type: 'button', class: 'pos-chip' }, 'Garder l’idée');
+    const close = h('button', { type: 'button', class: 'pos-chip' }, ...iconLabel(CLOSE_ICON, 'Fermer'));
+    const confirm = h('button', { type: 'button', class: 'pos-chip' }, ...iconLabel(CLOSE_ICON, 'Confirmer la fermeture'));
+    const keep = h('button', { type: 'button', class: 'pos-chip' }, ...iconLabel(KEEP_ICON, 'Garder l’idée'));
     const confirmation = h(
       'div',
       { hidden: '' },

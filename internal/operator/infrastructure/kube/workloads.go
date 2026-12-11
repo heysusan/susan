@@ -68,7 +68,49 @@ func (w *JobWorkloads) run(ctx context.Context, project domain.ProjectID, id dom
 			return w.failed(ctx, project, id)
 		}
 	}
-	return application.Workload{Phase: application.WorkloadActive}, nil
+	return w.active(ctx, project, id)
+}
+
+// deadEnds are the waiting reasons from which a container does not start without a person: the run stays active, and
+// its silence makes it lost.
+var deadEnds = map[string]bool{
+	"ErrImagePull": true, "ImagePullBackOff": true, "InvalidImageName": true,
+	"CrashLoopBackOff": true, "CreateContainerConfigError": true, "CreateContainerError": true,
+}
+
+// active tells a run whose pod still prepares (images, clone, services of the stack) from one whose agent runs. Until the
+// agent container starts, no heartbeat is due: the run is starting. A pod in a dead end (an image that cannot be pulled,
+// a container that crashes in a loop, no node to schedule it on) is active, so that its silence makes the run lost.
+func (w *JobWorkloads) active(ctx context.Context, project domain.ProjectID, id domain.RunID) (application.Workload, error) {
+	var pods corev1.PodList
+	if err := w.r.List(ctx, &pods, client.InNamespace(string(project)), client.MatchingLabels{runLabel: string(id)}); err != nil {
+		return application.Workload{}, &ExecutorError{Op: "observe", Err: err}
+	}
+	activeOnly := application.Workload{Phase: application.WorkloadActive}
+	for _, pod := range pods.Items {
+		if pod.DeletionTimestamp != nil || pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed {
+			continue
+		}
+		for _, c := range pod.Status.Conditions {
+			if c.Type == corev1.PodScheduled && c.Status == corev1.ConditionFalse && c.Reason == corev1.PodReasonUnschedulable {
+				return activeOnly, nil
+			}
+		}
+		for _, statuses := range [][]corev1.ContainerStatus{pod.Status.InitContainerStatuses, pod.Status.ContainerStatuses} {
+			for _, status := range statuses {
+				if status.State.Waiting != nil && deadEnds[status.State.Waiting.Reason] {
+					return activeOnly, nil
+				}
+			}
+		}
+		for _, status := range pod.Status.ContainerStatuses {
+			if status.Name == agentName && (status.State.Running != nil || status.State.Terminated != nil) {
+				return activeOnly, nil
+			}
+		}
+		return application.Workload{Phase: application.WorkloadStarting}, nil
+	}
+	return activeOnly, nil
 }
 
 // failed reads the exit code in the status of the agent container. The agent exits with the code of awf, so a plain code

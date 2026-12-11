@@ -4,6 +4,7 @@ import {
   ACTION_LABEL, CANCEL, CHECK_LABEL, COMMIT_PREPARATION, COMMITTING, committed, loading, MANUAL_ONLY, missing, NOTHING_TO_COMMIT,
   panelTitle, PREPARE_REPOSITORY, preparationFailure, READY_FOR_CYCLE,
 } from './preparation-messages';
+import { CANCEL_ICON, COMMIT_ICON, iconLabel } from './positronic/icons';
 import { POSITRONIC_SHEET } from './positronic/sheet';
 import { repositoryPreparation } from './preparation-services';
 
@@ -142,10 +143,10 @@ export class RepositoryPreparationElement extends HTMLElement {
   }
 
   private buttons(commit: boolean): HTMLElement {
-    const cancel = h('button', { type: 'button', class: 'pos-chip' }, CANCEL);
+    const cancel = h('button', { type: 'button', class: 'pos-chip' }, ...iconLabel(CANCEL_ICON, CANCEL));
     cancel.addEventListener('click', () => this.close());
     if (!commit) return h('div', { class: 'actions' }, cancel);
-    const submit = h('button', { type: 'button', class: 'pos-button primary' }, COMMIT_PREPARATION);
+    const submit = h('button', { type: 'button', class: 'pos-button primary' }, ...iconLabel(COMMIT_ICON, COMMIT_PREPARATION));
     submit.addEventListener('click', () => void this.commit(submit, cancel));
     return h('div', { class: 'actions' }, submit, cancel);
   }
@@ -154,7 +155,7 @@ export class RepositoryPreparationElement extends HTMLElement {
     if (this.readiness === null) return;
     submit.disabled = cancel.disabled = true;
     submit.setAttribute('aria-busy', 'true');
-    submit.textContent = COMMITTING;
+    submit.querySelector('.pos-label')!.textContent = COMMITTING;
     const outcome = await repositoryPreparation().prepare(this.readiness);
     const notice = outcome.kind === 'committed'
       ? h('p', { role: 'status' }, committed(outcome.value.branch, outcome.value.commit))

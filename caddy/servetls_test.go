@@ -2,6 +2,7 @@ package nexusdashboard_test
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -138,6 +139,31 @@ func TestTheRunsAndTheWorkflowAreReadThroughMutualTLSAndTheServerIsProbedWithIt(
 	}
 	if _, body := serve(t, h, "/servers"); !strings.Contains(body, `"state":"reachable"`) {
 		t.Fatalf("servers: %s", body)
+	}
+}
+
+// TLS 1.2 has no hybrid post-quantum key exchange in Go: a proxy that stops at 1.2 is refused.
+func TestAServerLimitedToTLS12IsNotReachable(t *testing.T) {
+	ca := testpki.NewAuthority(t, "park")
+	caFile, certFile, keyFile := testpki.Files(t, ca, ca.Client(t))
+	old := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`{"body":{"executions":[]}}`)) }))
+	old.TLS = &tls.Config{Certificates: []tls.Certificate{ca.Server(t).Certificate}, MaxVersion: tls.VersionTLS12}
+	old.StartTLS()
+	t.Cleanup(old.Close)
+	h := &nexusdashboard.Handler{StatesDir: t.TempDir(), MercureHubURL: "http://127.0.0.1:1", MercurePublisherSecret: "s", PollInterval: caddy.Duration(10 * time.Millisecond),
+		ServeTLS: &nexusdashboard.ServeTLS{CA: caFile, ClientCert: certFile, ClientKey: keyFile}}
+	ctx, cancel := caddy.NewContext(caddy.Context{Context: context.Background()})
+	t.Cleanup(cancel)
+	if err := h.Provision(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = h.Cleanup() })
+
+	if code, body := send(t, h, http.MethodPost, "/servers", `{"name":"park","url":"`+old.URL+`"}`); code != http.StatusCreated {
+		t.Fatalf("register: %d %s", code, body)
+	}
+	if _, body := serve(t, h, "/servers"); strings.Contains(body, `"state":"reachable"`) {
+		t.Fatalf("a TLS 1.2 server is reachable: %s", body)
 	}
 }
 

@@ -117,6 +117,17 @@ check "a failed accept exits with code 1" [ "$rc" = 1 ]
 check "the failure names the step accept" contains "$out" "FAILED: the step accept of the cycle broke: the run run-2 ended as failed"
 check "the failure prints the failed step and its output" contains "$out" "openspec validate: change not found"
 check "no step runs after the failure" [ "$(grep -c 'openspec-tdd/flow-apply' "$WORK/requests.log" || true)" = 0 ]
+item=$(sed -n 's/^   item \([^ ]*\) (resume.*/\1/p' <<<"$out")
+check "the failure of accept says how to resume it" contains "$out" "resume with --from accept --item $item"
+
+echo "# a failing drafting run asks for a new cycle, which --from propose --item would refuse"
+start_stub --fail-workflow openspec-tdd/flow-propose
+run_script gplanchat/sandbox
+item=$(sed -n 's/^   item \([^ ]*\) (resume.*/\1/p' <<<"$out")
+check "a failed propose exits with code 1" [ "$rc" = 1 ]
+check "the failure names the step propose" contains "$out" "FAILED: the step propose of the cycle broke"
+check "the failure does not offer a resume that the script refuses" bash -c '! grep -q -- "--from propose --item" <<<"$1"' _ "$out"
+check "the failure asks to close the item and run the cycle again" contains "$out" "close the item $item (POST /api/items/$item/closure), then run the script again without --from and --item"
 
 echo "# a refused pull request stops the cycle with the refusal"
 start_stub --refuse-pull-request

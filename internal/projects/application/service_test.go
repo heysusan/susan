@@ -873,6 +873,22 @@ func TestItemViewProgress(t *testing.T) {
 		}
 	})
 
+	t.Run("a failed read logs the root cause of the error, not only its envelope", func(t *testing.T) {
+		e, reader := newProgressEnv(t)
+		var logs bytes.Buffer
+		e.svc.Log = slog.New(slog.NewTextHandler(&logs, nil))
+		reader.read = func(context.Context) (application.ChangeProgress, error) {
+			return application.ChangeProgress{}, &envelopeError{err: errors.New("forge timed out")}
+		}
+
+		if _, _, err := e.svc.GetItem(ctx, "s2"); err != nil {
+			t.Fatalf("GetItem error: %v", err)
+		}
+		if !strings.Contains(logs.String(), `root="forge timed out"`) {
+			t.Errorf("log %q, want the root cause", logs.String())
+		}
+	})
+
 	t.Run("a read that misses the deadline gives an unknown progress and ListItems returns", func(t *testing.T) {
 		e, reader := newProgressEnv(t)
 		reader.read = func(ctx context.Context) (application.ChangeProgress, error) {
@@ -1074,3 +1090,9 @@ func TestStartRunActive(t *testing.T) {
 		}
 	})
 }
+
+// envelopeError wraps a cause behind a message that does not repeat it, as the readers of the forge do.
+type envelopeError struct{ err error }
+
+func (*envelopeError) Error() string   { return "The progress could not be read: see the cause." }
+func (e *envelopeError) Unwrap() error { return e.err }

@@ -35,7 +35,8 @@ func (s *ServeTLS) config() (*tls.Config, error) {
 	if s == nil {
 		return nil, nil
 	}
-	cfg := &tls.Config{MinVersion: tls.VersionTLS12}
+	// TLS 1.3 at least: in Go only 1.3 carries the hybrid post-quantum key exchange (X25519MLKEM768).
+	cfg := &tls.Config{MinVersion: tls.VersionTLS13}
 	if s.CA != "" {
 		pem, err := os.ReadFile(s.CA)
 		if err != nil {

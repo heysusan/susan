@@ -8,6 +8,8 @@
 #
 # Le script refuse de pousser quand des fichiers suivis par git sont modifiés : l'image ne correspondrait à aucun commit.
 # ALLOW_DIRTY=1 pousse quand même, sous une étiquette qui finit par -dirty.
+# Il refuse aussi une étiquette que le registre contient déjà, avant tout push : les nœuds tirent les images en IfNotPresent,
+# et un nœud qui a déjà l'image sous cette étiquette garderait l'ancienne.
 #
 # Accès demandé : registry-push, 30 minutes, port-forward dans le namespace du registre. Aucun Secret n'est lu.
 # Variables : NEXUS_IMAGE_OWNER (par défaut nexus), NEXUS_REGISTRY_NAMESPACE (par défaut container-registry),
@@ -98,6 +100,14 @@ start_forward() {
 trap 'stop_forward; release_access' EXIT
 
 start_forward || fail "Le registre ne répond pas sur $REGISTRY : le port-forward vers svc/registry du namespace $REGISTRY_NS n'a pas abouti. Vérifiez que le port $PORT est libre et que l'addon registry tourne (nexusctl -n $REGISTRY_NS get pods)."
+
+# A tag is pushed once. The pods pull with IfNotPresent: a node that already holds an image under this tag keeps running
+# it, whatever the registry holds after a second push. Checked before any push, so the registry keeps one image per tag.
+for name in "${IMAGES[@]}"; do
+  if curl -s "http://$REGISTRY/v2/$OWNER/$name/tags/list" | grep -q "\"$tag\""; then
+    fail "L'étiquette $tag est déjà dans le registre pour $OWNER/$name : un nœud qui a déjà tiré cette image sous $tag garderait l'ancienne. Aucune image n'a été poussée. Relancez avec une version suivante, par exemple TAG=<x.y.z+1>."
+  fi
+done
 
 # push_image <nom> pushes the image, then checks its tag in the registry: an interrupted push does not pass for a
 # delivery. On failure it restarts the forward and pushes again, NEXUS_PUSH_TRIES times in all (3 by default). The layers

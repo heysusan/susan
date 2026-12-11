@@ -15,6 +15,14 @@ import { RunPageElement } from './run-page';
 import { configure, realtime, type Services, services } from './services';
 import './index';
 
+/** The control starts with a decorative icon, then a label that names it. */
+const expectIconFirst = (el: Element): void => {
+  const [icon, label] = [...el.children];
+  expect(icon?.matches('.pos-btn-icon[aria-hidden="true"]'), el.textContent!).toBe(true);
+  expect(icon?.querySelector('svg'), el.textContent!).not.toBeNull();
+  expect(label?.textContent?.trim(), el.textContent!).not.toBe('');
+};
+
 const t = (s: number) => new Date(Date.UTC(2026, 10, 16, 17, 0, s));
 const run: Run = {
   id: 'r1', workflow: 'apply-change', project: 'local', workflowReadable: true, status: 'failed', requestedAt: t(0), startedAt: t(2), finishedAt: t(40), exitCode: 1,
@@ -266,6 +274,7 @@ describe('<nexus-run-page>', () => {
     expect(tabs.getAttribute('selected')).toBe('journal');
     const selected = tabs.shadowRoot!.querySelector('[role="tab"][aria-selected="true"]')!;
     expect(selected.textContent).toBe('Journal');
+    tabs.shadowRoot!.querySelectorAll('[role="tab"]').forEach(expectIconFirst);
     const panels = [...tabs.shadowRoot!.querySelectorAll<HTMLElement>('[role="tabpanel"]')];
     const journal = panels.find((panel) => panel.querySelector('slot')!.getAttribute('name') === 'journal')!;
     expect(journal.hidden).toBe(false);

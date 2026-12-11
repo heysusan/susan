@@ -38,6 +38,7 @@ harnessctl allow <dossier> --reason <texte> [--days 1..30] [--project <nom>]
 harnessctl revoke <dossier>
 harnessctl list [--json]
 harnessctl import
+harnessctl report [--days N]
 ```
 
 Sans argument, ou avec une sous-commande inconnue, `harnessctl` affiche cet usage sur la sortie d'erreur et se termine avec le code 2.
@@ -63,7 +64,7 @@ Remplace du texte dans un fichier du harnais, comme l'outil Edit de Claude Code,
 
 Une valeur qui commence par `@` est lue dans un fichier du projet : `--new @brouillon.md` lit `brouillon.md`. Un fichier hors du projet termine la commande avec le code 1. Commencez la valeur par `@@` pour passer un texte qui commence par un seul `@`.
 
-La fenêtre montre le fichier, le dossier de travail, la raison, le nombre d'occurrences, les lignes retirées (préfixées par `-`) et les lignes ajoutées (préfixées par `+`). Après votre autorisation, `harnessctl` relit le fichier : s'il a changé entre-temps, rien n'est écrit et la commande se termine avec le code 1. L'écriture passe par un fichier temporaire et un renommage, et garde le mode du fichier.
+La fenêtre montre le fichier, le dossier de travail, le nombre d'occurrences, le nombre de lignes retirées et ajoutées, les lignes retirées (préfixées par `-`) et les lignes ajoutées (préfixées par `+`). La raison vient en dernier, sous `TEXTE FOURNI PAR L'AGENT, NON VÉRIFIÉ`, chacune de ses lignes préfixée par `|` : `harnessctl` vérifie les autres informations sur le fichier, pas la raison. Quand la modification retire une occurrence de `exit 2`, `harnessctl hook`, `PreToolUse` ou du nom d'un dossier de secrets, la fenêtre commence par `ATTENTION : cette modification retire une garde`, suivi des marqueurs retirés. Quand elle ajoute `disableAllHooks`, `bypassPermissions`, `dangerously` ou une clé `"allow"`, la fenêtre commence par `ATTENTION : cette modification ajoute un réglage qui affaiblit les gardes`. Dans les informations de la fenêtre, un retour à la ligne à l'intérieur d'une valeur s'affiche `\n`, de sorte qu'une valeur ne puisse pas ajouter de ligne. Après votre autorisation, `harnessctl` relit le fichier : s'il a changé entre-temps, rien n'est écrit et la commande se termine avec le code 1. L'écriture passe par un fichier temporaire et un renommage, et garde le mode du fichier.
 
 Les fichiers du harnais sont :
 
@@ -73,6 +74,8 @@ Les fichiers du harnais sont :
 | `~/.claude/CLAUDE.md`, `~/.claude/settings.json`, `~/.claude/settings.local.json` | Consignes et réglages valables pour tout le compte. |
 | `CLAUDE.md`, `openspec/config.yaml` | Fichiers à la racine du projet. |
 | `.claude/`, `.agents/`, `.vibe/` | Dossiers à la racine du projet, avec tout ce qu'ils contiennent. |
+| `internal/costs/infrastructure/prices/prices.json` | Table des prix des modèles, embarquée dans les binaires, d'où les coûts sont calculés. |
+| `AGENTS.md` | Consignes pour les agents, dans n'importe quel dossier du projet. |
 
 Les liens symboliques sont suivis avant la vérification. Tout autre chemin termine la commande avec le code 1 : modifiez-le directement. Le projet est le clone depuis lequel `harnessctl` s'exécute.
 
@@ -96,9 +99,11 @@ Un chemin est permis quand il tombe dans l'un de ces emplacements :
 - un dossier du registre des exceptions dont l'octroi n'a pas expiré ;
 - tout emplacement hors de votre dossier personnel et hors de `/mnt`, `/media`, `/srv`, `/opt`, `/data` et `/root`. Les chemins système comme `/usr`, `/etc` ou `/tmp` ne sont pas gardés.
 
-Pour les outils de fichiers, la garde vérifie les champs `file_path`, `path`, `notebook_path` et `directory`. Pour `Bash`, elle lit le texte de la commande : chemins absolus, chemins qui commencent par `~` ou `$HOME`, et cibles de `cd` et `pushd`, relatives comprises. Un chemin gardé cité dans une chaîne ou un commentaire est bloqué aussi.
+Pour les outils de fichiers, la garde vérifie les champs `file_path`, `path`, `notebook_path` et `directory`. Pour `Bash`, elle lit le texte de la commande : chemins absolus, chemins qui commencent par `~`, `$HOME` ou `${HOME}`, chemins relatifs qui remontent par `..` (`../x`, `./../x`), et cibles de `cd` et `pushd`, relatives comprises. Un chemin relatif se résout depuis le dossier de travail de l'appel, pas depuis un `cd` placé plus tôt dans la même commande. Un chemin gardé cité dans une chaîne ou un commentaire est bloqué aussi. Dans le corps d'un heredoc (`<<'EOF'` ... `EOF`), les chemins relatifs ne sont pas lus : ce corps est le plus souvent du texte de programme, dont les imports et les liens en `../` ne sont pas des chemins du shell. Les chemins absolus et ceux qui commencent par `~` y sont lus comme partout ailleurs.
 
 La garde bloque aussi la création d'un worktree sous `.claude/worktrees/` : `EnterWorktree` avec un `name` ou sans `path`, un sous-agent avec `isolation: "worktree"`, et une commande `git worktree add` qui vise `.claude/worktrees`. Les worktrees se placent sous `<projet>/.worktrees/<nom>`.
+
+Pour les sous-agents de lecture de Claude Code (`agent_type` `Explore`, `Plan` ou `claude-code-guide`), qui ont Bash mais ni Write ni Edit, la garde bloque aussi les commandes Bash qui écrivent : une redirection de sortie vers un autre fichier que `/dev/null` ou un flux standard, `tee`, `mv`, `rm`, `cp`, `touch` et les autres programmes qui écrivent leurs arguments, `sed -i` et `perl -i`, et les sous-commandes git qui modifient l'arbre de travail, l'index, l'historique ou un dépôt distant (`commit`, `checkout`, `reset`, `stash`, `push`…). `git worktree list`, `git stash list` et `git stash show` passent. La même vérification s'applique dans `bash -c`, `eval`, `$(...)` et les accents graves. Un script qui écrit de lui-même (`python3 -c`, un heredoc) n'est pas vu.
 
 Chaque blocage, et chaque usage d'une exception, ajoute une ligne au journal d'audit, `sandbox-audit.log` à côté du registre des exceptions (`$XDG_CONFIG_HOME/harnessctl/`, mode 600) ; l'ancien `~/.claude/sandbox-audit.log` n'est plus écrit et reste l'archive : date, genre (`DENIED`, `DENIED-WORKTREE` ou `exception-used`), dossier de travail, outil, chemin et détail.
 
@@ -162,7 +167,7 @@ Ouvre à l'agent un dossier hors du projet, après confirmation.
 | `--days N` | Validité, de 1 à 30 jours. Par défaut : 30. L'octroi se termine à la date du jour plus `N` jours. |
 | `--project <nom>` | Nom du projet enregistré dans le registre. Par défaut : le nom du dossier du clone. |
 
-Le dossier doit exister. La commande se termine avec le code 1 pour votre dossier personnel ou l'un de ses parents, pour un dossier de secrets ou un dossier qui en contient un (`.kube`, `.ssh`, `.gnupg`, `.config/nexus`, `.config/harnessctl`, `.local/share/keyrings`, `.claude` dans votre dossier personnel), et pour un dossier déjà dans le projet. Quand une exception couvre déjà le dossier, la fenêtre l'indique et l'octroi la renouvelle. Après votre autorisation, la commande ajoute un octroi au registre et affiche la date d'expiration.
+Le dossier doit exister. La commande se termine avec le code 1 pour votre dossier personnel ou l'un de ses parents, pour un dossier de secrets ou un dossier qui en contient un (`.kube`, `.ssh`, `.gnupg`, `.config/nexus`, `.config/harnessctl`, `.local/share/keyrings`, `.claude` dans votre dossier personnel), et pour un dossier déjà dans le projet. Quand une exception couvre le même dossier, la fenêtre l'indique et l'octroi la renouvelle. La fenêtre liste aussi les exceptions en vigueur sur un dossier parent, qui ouvrent déjà celui-ci, et celles sur un sous-dossier, qu'une révocation ne referme plus tant que ce dossier reste ouvert. La raison vient en dernier, sous `TEXTE FOURNI PAR L'AGENT, NON VÉRIFIÉ`, chacune de ses lignes préfixée par `|`. Après votre autorisation, la commande ajoute un octroi au registre et affiche la date d'expiration.
 
 ```
 harnessctl allow ../shared-fixtures --reason "Lire les jeux de test partagés" --days 7
@@ -183,6 +188,18 @@ harnessctl list [--json]
 ```
 
 Affiche les exceptions en vigueur, triées par dossier : une ligne par dossier avec le dossier, la date d'expiration, le projet et la raison, séparés par des tabulations. Sans aucune exception, la sortie est `Aucune exception en vigueur.` Avec `--json`, chaque exception est un objet JSON sur sa propre ligne, et l'absence d'exception n'affiche rien.
+
+## report
+
+```
+harnessctl report [--days N]
+```
+
+Affiche les décisions prises dans les fenêtres de confirmation de `nexusctl`, `nexusadm` et `harnessctl` sur les `N` derniers jours (30 par défaut, 3650 au plus), lues dans le journal du clone. Une ligne par outil et par commande, avec le nombre de fenêtres autorisées (`ACCORDÉES`), refusées (`REFUSÉES`) et restées sans réponse (`SANS RÉPONSE` : fenêtre non affichée ou deux minutes écoulées), et la part des autorisations parmi les fenêtres qui ont reçu une réponse (`ACCEPTÉES`). La commande est le premier argument qui n'est ni une option ni la valeur d'une option sans `=`. Les lignes illisibles du journal sont ignorées et comptées sur la dernière ligne. Un journal absent termine la commande avec le code 1.
+
+```
+harnessctl report --days 7
+```
 
 ## import
 

@@ -8,6 +8,14 @@ import { configurePreparation } from './preparation-services';
 import { COMMIT_PREPARATION, PREPARE_REPOSITORY } from './preparation-messages';
 import './index';
 
+/** The control starts with a decorative icon, then a label that names it. */
+const expectIconFirst = (el: Element): void => {
+  const [icon, label] = [...el.children];
+  expect(icon?.matches('.pos-btn-icon[aria-hidden="true"]'), el.textContent!).toBe(true);
+  expect(icon?.querySelector('svg'), el.textContent!).not.toBeNull();
+  expect(label?.textContent?.trim(), el.textContent!).not.toBe('');
+};
+
 const notReady: Readiness = {
   repository: 'acme/shop', branch: 'trunk', ready: false,
   checks: [
@@ -96,6 +104,8 @@ describe('<nexus-repository-preparation>', () => {
     document.body.addEventListener('nexus-repository-prepared', (e) => (prepared = (e as CustomEvent<string>).detail));
     button(el, PREPARE_REPOSITORY).click();
     await settle();
+    expectIconFirst(button(el, COMMIT_PREPARATION));
+    expectIconFirst(button(el, 'Annuler'));
     button(el, COMMIT_PREPARATION).click();
     await settle();
     expect(gateway.prepared).toEqual([[{ path: '.awf/factory.json', action: 'update' }, { path: '.gitignore', action: 'update' }]]);

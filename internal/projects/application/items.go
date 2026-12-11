@@ -327,7 +327,11 @@ func hasChange(item *domain.Item) bool { return item.Change() != "" && item.Proj
 func (s *Service) readProgress(ctx context.Context, item *domain.Item) *ChangeProgress {
 	p, err := s.Progress.Progress(ctx, item.Project(), item.Change())
 	if err != nil {
-		s.logger().Warn("change progress unknown", "item", item.ID(), "error", err)
+		root := err
+		for next := errors.Unwrap(root); next != nil; next = errors.Unwrap(root) {
+			root = next
+		}
+		s.logger().Warn("change progress unknown", "item", item.ID(), "error", err, "root", root.Error())
 		return &ChangeProgress{Known: false, Reason: ForgeUnavailable}
 	}
 	return &p

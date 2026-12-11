@@ -4,6 +4,7 @@ import type { Server } from '../domain/server';
 import { h, keyed } from './dom';
 import { formatTime } from './labels';
 import { problem } from './problem';
+import { DELETE_ICON, iconLabel } from './positronic/icons';
 import { POSITRONIC_SHEET } from './positronic/sheet';
 import { ReactiveElement } from './reactive-element';
 import { serversBoard } from './servers-services';
@@ -156,7 +157,7 @@ export class ServersPageElement extends ReactiveElement<View> {
   }
 
   private row(): HTMLElement {
-    return h('tr', {}, h('th', { scope: 'row' }), h('td', { class: 'url' }, h('code')), h('td', { class: 'state-cell' }), h('td', { class: 'actions' }, h('button', { type: 'button', class: 'danger' }, 'Retirer')));
+    return h('tr', {}, h('th', { scope: 'row' }), h('td', { class: 'url' }, h('code')), h('td', { class: 'state-cell' }), h('td', { class: 'actions' }, h('button', { type: 'button', class: 'danger' }, ...iconLabel(DELETE_ICON, 'Retirer'))));
   }
 
   private updateRow(tr: Element, server: Server): void {

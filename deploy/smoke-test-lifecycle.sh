@@ -111,6 +111,15 @@ pause() {
 }
 # broke <step> <message>: stops the cycle on a failure of a step.
 broke() { fail "the step $1 of the cycle broke: $2"; }
+# resume_from <step>: how to go on after a stop at that step. propose creates its own item, and --item refuses it: a cycle
+# stopped at propose starts again with a new item, once the item of the failed one is closed.
+resume_from() {
+  if [ "$1" = propose ]; then
+    echo "close the item $ITEM (POST /api/items/$ITEM/closure), then run the script again without --from and --item"
+  else
+    echo "resume with --from $1 --item $ITEM"
+  fi
+}
 
 TITLE="Smoke test: change lifecycle"
 DESCRIPTION="Created by deploy/smoke-test-lifecycle.sh. Add a CONTRIBUTING note that says how to run the tests. You can close it."
@@ -200,7 +209,7 @@ expect_column() {
 CLIENT=""
 set_client() {
   CLIENT=$(item_field "d.get('client','')")
-  [ -n "$CLIENT" ] || fail "the item $ITEM has no client: the dashboard does not list $REPO among the repositories of its forge yet, so the board shows the card under no client. Wait for the next read of the repositories (GET /api/repositories gives its state), then resume with --from $FROM --item $ITEM."
+  [ -n "$CLIENT" ] || fail "the item $ITEM has no client: the dashboard does not list $REPO among the repositories of its forge yet, so the board shows the card under no client. Wait for the next read of the repositories (GET /api/repositories gives its state), then $(resume_from "$FROM")."
 }
 
 # print_refusal <answer>: prints the refusal of a Problem, else its code and detail, on stderr.
@@ -239,7 +248,7 @@ print(json.dumps({"project": item.get("project",""), "workflow": "openspec-tdd/f
   answer=$(api POST "/api/items/$ITEM/runs" "$body")
   if [ "$(code "$answer")" != 201 ]; then
     print_refusal "$answer"
-    broke "$s" "the run was not started (HTTP $(code "$answer")). Read the refusal above, fix its cause, then resume with --from $s --item $ITEM."
+    broke "$s" "the run was not started (HTTP $(code "$answer")). Read the refusal above, fix its cause, then $(resume_from "$s")."
   fi
   run=$(json "$answer" | get "d['run_id']")
   echo "   run $run"
@@ -259,7 +268,7 @@ print(json.dumps({"project": item.get("project",""), "workflow": "openspec-tdd/f
   case $run_status in
     completed) ;;
     waiting|awaiting_answer) broke "$s" "the run $run waits for an answer (status $run_status). Answer it on the dashboard, wait for its end, then resume with --from $(next_step "$s") --item $ITEM." ;;
-    *) broke "$s" "the run $run ended as $run_status. The failed step and its output are above; GET /api/runs/$run gives the rest. Fix the cause, then resume with --from $s --item $ITEM." ;;
+    *) broke "$s" "the run $run ended as $run_status. The failed step and its output are above; GET /api/runs/$run gives the rest. Fix the cause, then $(resume_from "$s")." ;;
   esac
 }
 next_step() {

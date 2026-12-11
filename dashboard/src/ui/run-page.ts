@@ -5,6 +5,7 @@ import { journalOf } from '../domain/journal';
 import { durationMs, withRequests } from '../domain/run';
 import type { FollowedRun, View } from '../application/usecases';
 import { BASE_STYLE, h } from './dom';
+import { FLAMEGRAPH_ICON, JOURNAL_ICON, SEQUENCE_ICON } from './positronic/icons';
 import { POSITRONIC_SHEET } from './positronic/sheet';
 import { FLAME_STYLE, flameGraph } from './flame-graph';
 import { formatDuration, formatTime, runStatus } from './labels';
@@ -45,9 +46,9 @@ pos-tabs { margin-top: var(--pos-s6); }
 `);
 
 const TABS = [
-  { id: 'flamegraph', label: 'Flamegraph' },
-  { id: 'sequence', label: 'Diagramme de séquence' },
-  { id: 'journal', label: 'Journal' },
+  { id: 'flamegraph', label: 'Flamegraph', icon: FLAMEGRAPH_ICON },
+  { id: 'sequence', label: 'Diagramme de séquence', icon: SEQUENCE_ICON },
+  { id: 'journal', label: 'Journal', icon: JOURNAL_ICON },
 ] as const;
 
 /**

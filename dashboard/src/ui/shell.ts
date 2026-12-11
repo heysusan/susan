@@ -1,26 +1,25 @@
 import { combineLatest, defer, filter, finalize, map, Observable, pairwise } from 'rxjs';
 import { saveSidebar, saveTheme } from '../infrastructure/local-storage-preferences';
 import { h } from './dom';
+import { BACKLOG_ICON, BOARD_ICON, CLIENTS_ICON, COSTS_ICON, DASHBOARD_ICON, EDITOR_ICON, REQUESTS_ICON, SERVERS_ICON } from './positronic/icons';
 import { POSITRONIC_SHEET } from './positronic/sheet';
 import { ReactiveElement } from './reactive-element';
 import { requestsBoard, requestsFeed } from './requests-services';
+import type { SourceStatusElement } from './source-status';
 import { realtime } from './services';
 import type { Edition } from './theme';
 
-/** Clients icon: a building, stroked. Constant, without external data. */
-const CLIENTS_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 21h18M5 21V4h10v17M15 9h4v12M8 8h4M8 12h4M8 16h4"/></svg>`;
-
-/** Les pages de l'application, dans l'ordre de la navigation. `href` est relatif : il vaut depuis `/`, `/editor`, `/requests`, `/backlog`, `/board`, `/clients`, `/costs` et `/servers`. `icon`, quand il existe, est un SVG constant posé dans une boîte `pos-icon`. */
+/** The pages of the application, in the order of the navigation. `href` is relative: it holds from `/`, `/editor`, `/requests`, `/backlog`, `/board`, `/clients`, `/costs` and `/servers`. `icon`, mandatory, is a constant SVG set in a `pos-icon` box. */
 export const PAGES = [
-  { id: 'dashboard', label: 'Tableau de bord', title: 'Tableau de bord', href: './' },
-  { id: 'editor', label: 'Éditeur', title: 'Éditeur de workflows', href: 'editor' },
-  { id: 'requests', label: 'À traiter', title: 'À traiter par vous', href: 'requests' },
-  { id: 'backlog', label: 'Backlog', title: 'Backlog', href: 'backlog' },
-  { id: 'board', label: 'Tableau', title: 'Tableau', href: 'board' },
+  { id: 'dashboard', label: 'Tableau de bord', title: 'Tableau de bord', href: './', icon: DASHBOARD_ICON },
+  { id: 'editor', label: 'Éditeur', title: 'Éditeur de workflows', href: 'editor', icon: EDITOR_ICON },
+  { id: 'requests', label: 'À traiter', title: 'À traiter par vous', href: 'requests', icon: REQUESTS_ICON },
+  { id: 'backlog', label: 'Backlog', title: 'Backlog', href: 'backlog', icon: BACKLOG_ICON },
+  { id: 'board', label: 'Tableau', title: 'Tableau', href: 'board', icon: BOARD_ICON },
   { id: 'clients', label: 'Clients', title: 'Clients', href: 'clients', icon: CLIENTS_ICON },
-  { id: 'costs', label: 'Coûts', title: 'Coûts', href: 'costs' },
-  { id: 'servers', label: 'Serveurs', title: 'Serveurs AWF', href: 'servers' },
-] as const;
+  { id: 'costs', label: 'Coûts', title: 'Coûts', href: 'costs', icon: COSTS_ICON },
+  { id: 'servers', label: 'Serveurs', title: 'Serveurs AWF', href: 'servers', icon: SERVERS_ICON },
+] as const satisfies readonly { id: string; label: string; title: string; href: string; icon: string }[];
 
 export type PageId = (typeof PAGES)[number]['id'];
 
@@ -145,6 +144,9 @@ function navIcon(svg: string): HTMLElement {
 
 const MENU_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" focusable="false"><path d="M4 7h16M4 12h16M4 17h16"/></svg>`;
 
+/** An element of the rail and the text its tooltip shows. */
+type RailTarget = { element: HTMLElement; text: string };
+
 /** Delay before the first tooltip of the rail. */
 const TOOLTIP_DELAY = 400;
 
@@ -202,6 +204,7 @@ export class AppShellElement extends ReactiveElement<ShellState> {
   private sidebar!: HTMLElement;
   private collapse!: HTMLButtonElement;
   private tooltip!: HTMLElement;
+  private sources!: SourceStatusElement;
   private tooltipTimer: ReturnType<typeof setTimeout> | undefined;
   /** A tooltip has shown since the pointer or the focus entered the sidebar: the next one shows without delay. */
   private warm = false;
@@ -250,6 +253,7 @@ export class AppShellElement extends ReactiveElement<ShellState> {
   private reflectRail(): void {
     const rail = this.isRail() && !this.narrow.matches;
     this.toggleAttribute('data-rail', rail);
+    this.sources.toggleAttribute('compact', rail);
     this.collapse.setAttribute('aria-expanded', String(!rail));
     if (!rail) this.hideTooltip();
   }
@@ -338,12 +342,12 @@ export class AppShellElement extends ReactiveElement<ShellState> {
     target.focus();
   }
 
-  private showTooltip(link: HTMLAnchorElement): void {
+  private showTooltip({ element, text }: RailTarget): void {
     clearTimeout(this.tooltipTimer);
     const show = (): void => {
       this.warm = true;
-      this.tooltip.textContent = link.querySelector('.label')!.textContent;
-      this.tooltip.style.top = `${link.offsetTop}px`;
+      this.tooltip.textContent = text;
+      this.tooltip.style.top = `${element.offsetTop}px`;
       this.tooltip.hidden = false;
     };
     if (this.warm) show();
@@ -360,8 +364,11 @@ export class AppShellElement extends ReactiveElement<ShellState> {
     if (!this.pointerInside && !this.focusInside) this.warm = false;
   }
 
-  private navLink(target: EventTarget | null): HTMLAnchorElement | null {
-    return this.links.find((a) => a === target) ?? null;
+  /** An entry of the rail that the tooltip names: a link of the navigation, or the compact sources card. */
+  private railTarget(target: EventTarget | null): RailTarget | null {
+    if (target === this.sources) return { element: this.sources, text: this.sources.summary };
+    const link = this.links.find((a) => a === target);
+    return link === undefined ? null : { element: link, text: link.querySelector('.label')!.textContent ?? '' };
   }
 
   private listenToSidebar(): void {
@@ -376,8 +383,8 @@ export class AppShellElement extends ReactiveElement<ShellState> {
     });
     this.sidebar.addEventListener('focusin', (event) => {
       this.focusInside = true;
-      const link = this.navLink(event.target);
-      if (link !== null && this.isRail()) this.showTooltip(link);
+      const target = this.railTarget(event.target);
+      if (target !== null && this.isRail()) this.showTooltip(target);
     });
     this.sidebar.addEventListener('focusout', (event) => {
       this.hideTooltip();
@@ -388,11 +395,11 @@ export class AppShellElement extends ReactiveElement<ShellState> {
     });
     this.sidebar.addEventListener('pointerover', (event) => {
       this.pointerInside = true;
-      const link = this.navLink(event.target);
-      if (link !== null && this.isRail()) this.showTooltip(link);
+      const target = this.railTarget(event.target);
+      if (target !== null && this.isRail()) this.showTooltip(target);
     });
     this.sidebar.addEventListener('pointerout', (event) => {
-      if (this.navLink(event.target) !== null) this.hideTooltip();
+      if (this.railTarget(event.target) !== null) this.hideTooltip();
     });
     this.sidebar.addEventListener('pointerleave', () => {
       this.pointerInside = false;
@@ -407,7 +414,7 @@ export class AppShellElement extends ReactiveElement<ShellState> {
     this.menu = h('button', { type: 'button', class: 'menu', 'aria-label': 'Menu', 'aria-controls': SIDEBAR_ID, 'aria-expanded': 'false' });
     this.menu.innerHTML = MENU_ICON;
     this.scrim = h('div', { class: 'scrim' });
-    this.links = PAGES.map((p) => h('a', { href: p.href }, ...('icon' in p ? [navIcon(p.icon)] : []), h('span', { class: 'label' }, p.label)));
+    this.links = PAGES.map((p) => h('a', { href: p.href }, navIcon(p.icon), h('span', { class: 'label' }, p.label)));
     this.count = h('span', { class: 'count', hidden: '' });
     this.links[REQUESTS_INDEX]!.append(this.count);
     this.crumbs = h('ol', {});
@@ -419,6 +426,7 @@ export class AppShellElement extends ReactiveElement<ShellState> {
       h('span', { class: 'label', 'aria-hidden': 'true' }, 'Replier ', h('kbd', {}, '[')),
     );
     this.tooltip = h('div', { class: 'tooltip', role: 'tooltip', hidden: '' });
+    this.sources = document.createElement('nexus-source-status') as SourceStatusElement;
     this.themeToggle = h('button', { type: 'button', class: 'theme' });
     this.themeToggle.innerHTML = THEME_ICON;
     this.themeToggle.addEventListener('click', () => this.toggleTheme());
@@ -432,7 +440,7 @@ export class AppShellElement extends ReactiveElement<ShellState> {
           h('span', { class: 'words' }, h('span', { class: 'name' }, 'Hey Susan', h('span', { class: 'dot' }, '.')), h('span', { class: 'product' }, this.product)),
         ),
         h('nav', { 'aria-label': 'Navigation principale' }, h('ul', {}, ...this.links.map((a) => h('li', {}, a)))),
-        document.createElement('nexus-source-status'),
+        this.sources,
         this.collapse,
         this.tooltip,
     );

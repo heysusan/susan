@@ -183,3 +183,80 @@ func TestASuccessfulCloneLeavesTheOutcomeToTheAgent(t *testing.T) {
 		t.Errorf("got %+v", got)
 	}
 }
+
+// startingPod is the pod of a run that is still preparing: its init containers (collector, clone, services of the stack)
+// carry the given states, and the agent container waits.
+func startingPod(agent corev1.ContainerState, init ...corev1.ContainerStatus) *corev1.Pod {
+	return &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "proj-a", Name: "nexus-run-run-1-abc", Labels: map[string]string{"nexus.dashboard/run": "run-1"}},
+		Status: corev1.PodStatus{
+			Phase:                 corev1.PodPending,
+			InitContainerStatuses: init,
+			ContainerStatuses:     []corev1.ContainerStatus{{Name: "agent", State: agent}},
+		},
+	}
+}
+
+func waiting(reason string) corev1.ContainerState {
+	return corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: reason}}
+}
+
+func TestARunWhoseAgentWaitsForTheServicesOfItsStackIsStarting(t *testing.T) {
+	pod := startingPod(waiting("PodInitializing"),
+		corev1.ContainerStatus{Name: "collector", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}},
+		corev1.ContainerStatus{Name: "postgres", State: waiting("ContainerCreating")})
+	got, err := observe(t, interceptor.Funcs{}, job(), pod)
+
+	mustDo(t, err)
+	if got.Phase != application.WorkloadStarting {
+		t.Errorf("got %+v", got)
+	}
+}
+
+func TestARunWhosePodHasNoContainerStatusYetIsStarting(t *testing.T) {
+	pod := startingPod(corev1.ContainerState{})
+	pod.Status.ContainerStatuses = nil
+	got, err := observe(t, interceptor.Funcs{}, job(), pod)
+
+	mustDo(t, err)
+	if got.Phase != application.WorkloadStarting {
+		t.Errorf("got %+v", got)
+	}
+}
+
+func TestARunWhoseAgentRunsIsActive(t *testing.T) {
+	pod := startingPod(corev1.ContainerState{Running: &corev1.ContainerStateRunning{}})
+	pod.Status.Phase = corev1.PodRunning
+	got, err := observe(t, interceptor.Funcs{}, job(), pod)
+
+	mustDo(t, err)
+	if got.Phase != application.WorkloadActive {
+		t.Errorf("got %+v", got)
+	}
+}
+
+func TestARunStuckBeforeItsAgentStartsIsActiveSoThatItsSilenceMakesItLost(t *testing.T) {
+	for _, reason := range []string{"ErrImagePull", "ImagePullBackOff", "CrashLoopBackOff", "CreateContainerConfigError", "InvalidImageName"} {
+		t.Run(reason, func(t *testing.T) {
+			pod := startingPod(waiting("PodInitializing"), corev1.ContainerStatus{Name: "api-tools", State: waiting(reason)})
+			got, err := observe(t, interceptor.Funcs{}, job(), pod)
+
+			mustDo(t, err)
+			if got.Phase != application.WorkloadActive {
+				t.Errorf("got %+v", got)
+			}
+		})
+	}
+}
+
+func TestAnUnschedulableRunIsActiveSoThatItsSilenceMakesItLost(t *testing.T) {
+	pod := startingPod(corev1.ContainerState{})
+	pod.Status.ContainerStatuses = nil
+	pod.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodScheduled, Status: corev1.ConditionFalse, Reason: corev1.PodReasonUnschedulable}}
+	got, err := observe(t, interceptor.Funcs{}, job(), pod)
+
+	mustDo(t, err)
+	if got.Phase != application.WorkloadActive {
+		t.Errorf("got %+v", got)
+	}
+}

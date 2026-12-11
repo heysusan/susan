@@ -894,6 +894,53 @@ describe('<nexus-source-status> card', () => {
   });
 });
 
+describe('<nexus-source-status> in compact form (sidebar rail)', () => {
+  const nine = new Date(2026, 9, 13, 9, 0, 0);
+  const tile = (el: Element) => el.shadowRoot!.querySelector<HTMLElement>('.tile.pos-icon');
+  const compactCard = async (source: () => Observable<Source>): Promise<SourceStatusElement> => {
+    setup({ source });
+    return (await mount('<nexus-source-status compact></nexus-source-status>')) as SourceStatusElement;
+  };
+
+  it('shows a neutral focusable tile with a stroked icon, keeps the full card text in the DOM, and sums it up as « Sources : toutes disponibles · temps réel inactif »', async () => {
+    const el = await compactCard(() => of({ state: 'available', lastSyncAt: nine, sources: [{ name: 'states', state: 'available', lastSyncAt: nine }, { name: 'otlp', state: 'disabled', lastSyncAt: null }] }));
+    expect(tile(el)!.querySelector('svg')?.getAttribute('stroke')).toBe('currentColor');
+    expect(tile(el)!.hasAttribute('data-tone')).toBe(false);
+    expect(tile(el)!.getAttribute('tabindex')).toBe('0');
+    expect(el.shadowRoot!.querySelectorAll('ul.sources > li')).toHaveLength(2);
+    expect(el.shadowRoot!.querySelector('p.sync')!.textContent).toBe('Dernière synchronisation à 09:00:00');
+    expect(el.shadowRoot!.querySelector('p.realtime')!.textContent).toBe('Temps réel : inactif');
+    expect(el.summary).toBe('Sources : toutes disponibles · temps réel inactif');
+    expect(tile(el)!.getAttribute('aria-label')).toBe(el.summary);
+  });
+
+  it('turns the tile to alert and names the unavailable source, « Sources : Serveurs awf serve indisponible », when a source is unavailable', async () => {
+    const el = await compactCard(() => of({ state: 'available', lastSyncAt: nine, sources: [{ name: 'states', state: 'available', lastSyncAt: nine }, { name: 'serve', state: 'unavailable', lastSyncAt: null }] }));
+    expect(tile(el)!.dataset.tone).toBe('alert');
+    expect(el.summary).toBe('Sources : Serveurs awf serve indisponible · temps réel inactif');
+  });
+
+  it('turns the tile to alert and sums up « Sources : AWF indisponible » when AWF is unavailable', async () => {
+    const el = await compactCard(() => of({ state: 'unavailable', lastSyncAt: null, sources: [] }));
+    expect(tile(el)!.dataset.tone).toBe('alert');
+    expect(el.summary).toBe('Sources : AWF indisponible · temps réel inactif');
+  });
+
+  it('turns the tile to alert and sums up « Sources : état inconnu » when the API does not answer', async () => {
+    const el = await compactCard(() => throwError(() => new GatewayUnreachableError()));
+    expect(tile(el)!.dataset.tone).toBe('alert');
+    expect(el.summary).toBe('Sources : état inconnu · temps réel inactif');
+  });
+
+  it('leaves the tile out of the tab order once the card is no longer compact, and puts it back when it is again', async () => {
+    const el = await compactCard(() => of({ state: 'available', lastSyncAt: nine, sources: [] }));
+    el.removeAttribute('compact');
+    expect(tile(el)!.hasAttribute('tabindex')).toBe(false);
+    el.setAttribute('compact', '');
+    expect(tile(el)!.getAttribute('tabindex')).toBe('0');
+  });
+});
+
 describe('<nexus-source-status> on the rendering base', () => {
   it('adopts the sheets of its module, by identity, and renders no <style>', async () => {
     setup();

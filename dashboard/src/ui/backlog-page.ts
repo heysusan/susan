@@ -8,7 +8,8 @@ import { SHEET } from './backlog-page-style';
 import { backlogBoard, backlogFeed } from './backlog-services';
 import { h, keyed, type Child } from './dom';
 import { ItemEdits } from './item-edits';
-import { BLOCKED, ITEM_STATUS, runHref, STATUS } from './labels';
+import { ACTION, ACTION_ICON, BLOCKED, ITEM_STATUS, runHref, STATUS } from './labels';
+import { iconLabel } from './positronic/icons';
 import { POSITRONIC_SHEET } from './positronic/sheet';
 import { problem } from './problem';
 import { fillRepositoryList, projectChoiceError, REPOSITORY_LIST_ID, repositoryList } from './project-field';
@@ -162,10 +163,10 @@ export class BacklogPageElement extends ReactiveElement<Page> {
     }
     const buttons: HTMLButtonElement[] = [];
     if (actions.confirm) {
-      buttons.push(button('Prêt', busy, () => void this.confirm(item)));
+      buttons.push(button(ACTION.confirm, ACTION_ICON.confirm, busy, () => void this.confirm(item)));
     }
     if (actions.draft || actions.draftDisabledReason !== null) {
-      buttons.push(button('Rédiger le change', busy || !actions.draft, () => void this.draft(item), 'primary'));
+      buttons.push(button(ACTION.draft, ACTION_ICON.draft, busy || !actions.draft, () => void this.draft(item), 'primary'));
     }
     const notes = [
       ...(actions.draftDisabledReason === 'no-project' ? [NO_PROJECT] : []),
@@ -303,8 +304,8 @@ export function lastRunView(run: LastRun): Child[] {
   }
 }
 
-function button(label: string, disabled: boolean, onClick: () => void, cls = ''): HTMLButtonElement {
-  const el = h('button', { type: 'button', class: `pos-button ${cls}`.trim() }, label);
+function button(label: string, icon: string, disabled: boolean, onClick: () => void, cls = ''): HTMLButtonElement {
+  const el = h('button', { type: 'button', class: `pos-button ${cls}`.trim() }, ...iconLabel(icon, label));
   el.disabled = disabled;
   el.addEventListener('click', onClick);
   return el;

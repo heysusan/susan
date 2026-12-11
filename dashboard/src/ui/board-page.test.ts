@@ -19,7 +19,7 @@ import { NO_LOCAL_WRITES, UNTYPED_NAME } from './backlog-messages';
 import { CORRECTIONS_REQUIRED, disabledReason, EMPTY_COLUMN, launchNotStarted, milestonesUnread, NO_ESTIMATE, NO_REPOSITORY_MILESTONES, planFailure, PREPARING_PROJECT, progressReason, RUN_ACTIVE, stageLine } from './board-messages';
 import { STYLE } from './board-page-style';
 import { configureCosts } from './costs-services';
-import { ACTION, COLUMN } from './labels';
+import { ACTION, ACTION_ICON, COLUMN } from './labels';
 import { configureRequests } from './requests-services';
 import { configure } from './services';
 import { configureRepositories } from './repositories-services';
@@ -28,6 +28,21 @@ import { RepositoryPreparation } from '../application/repository-preparation';
 import type { Readiness } from '../domain/readiness';
 import { configurePreparation } from './preparation-services';
 import './index';
+
+/** An icon constant as the DOM serialises it once parsed. */
+const parsed = (svg: string): string => {
+  const box = document.createElement('span');
+  box.innerHTML = svg;
+  return box.innerHTML;
+};
+
+/** The control starts with a decorative icon, then a label that names it. */
+const expectIconFirst = (el: Element): void => {
+  const [icon, label] = [...el.children];
+  expect(icon?.matches('.pos-btn-icon[aria-hidden="true"]'), el.textContent!).toBe(true);
+  expect(icon?.querySelector('svg'), el.textContent!).not.toBeNull();
+  expect(label?.textContent?.trim(), el.textContent!).not.toBe('');
+};
 
 // Loaded per test, so that a missing module fails each test instead of the whole file.
 let S: typeof import('./board-services');
@@ -488,6 +503,9 @@ describe('<nexus-board-page>', () => {
     expect(text(c)).toContain(stageLine('pull-request-to-open', applied));
     expect(c.querySelector(`a[href="${CHANGE_URL}"]`)?.textContent).toBe('change/export-csv');
     expect([...c.querySelectorAll('.actions button')].map((b) => text(b))).toEqual(['Ouvrir la pull request']);
+    const open = c.querySelector('.actions button')!;
+    expectIconFirst(open);
+    expect(open.querySelector('.pos-btn-icon')!.innerHTML).toBe(parsed(ACTION_ICON['pull-request']));
   });
 
   it('labels the branch link with the build branch of pack 0.11.0 that the API returns', async () => {
@@ -786,11 +804,13 @@ describe('Editing a card of the board', () => {
 
     const input = field(card('Audit'), 'Attribuer un projet');
     input.value = 'acme/api';
+    expectIconFirst(buttonOf(card('Audit'), 'Attribuer')!);
     await click(card('Audit'), 'Attribuer');
 
     expect(gateway.assigned).toEqual([['Audit', 'acme/api']]);
     expect(offers(card('Audit'), ACTION.draft)).toBe(true);
     expect(buttonOf(card('Audit'), 'Attribuer')).toBeUndefined();
+    expect(buttonOf(card('Audit'), ACTION.draft)!.querySelector('.pos-btn-icon')!.innerHTML).toBe(parsed(ACTION_ICON.draft));
   });
 
   it('closes a card after its confirmation, even where runs cannot be launched', async () => {
@@ -798,6 +818,10 @@ describe('Editing a card of the board', () => {
       gateway.items = [item('Audit'), item('Badge')];
     }, { localWrites: 'false' });
 
+    expectIconFirst(buttonOf(card('Audit'), 'Fermer')!);
+    await click(card('Audit'), 'Fermer');
+    expectIconFirst(buttonOf(card('Audit'), 'Confirmer la fermeture')!);
+    expectIconFirst(buttonOf(card('Audit'), 'Garder l’idée')!);
     await click(card('Audit'), 'Fermer');
     await click(card('Audit'), 'Confirmer la fermeture');
 

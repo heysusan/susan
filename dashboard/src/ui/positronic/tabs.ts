@@ -1,7 +1,9 @@
 import { h } from '../dom';
+import { iconLabel } from './icons';
 import { POSITRONIC_SHEET } from './sheet';
 
-export type Tab = { readonly id: string; readonly label: string };
+/** A tab: its id, the label that names it, and its icon (a constant SVG of icons.ts). */
+export type Tab = { readonly id: string; readonly label: string; readonly icon: string };
 
 const TABS_SHEET = new CSSStyleSheet();
 TABS_SHEET.replaceSync(`
@@ -76,7 +78,7 @@ export class PosTabsElement extends HTMLElement {
   private render(): void {
     if (this.built !== this.items) {
       this.built = this.items;
-      const tabs = this.items.map((tab) => h('button', { type: 'button', role: 'tab', 'data-id': tab.id }, tab.label));
+      const tabs = this.items.map((tab) => h('button', { type: 'button', role: 'tab', 'data-id': tab.id }, ...iconLabel(tab.icon, tab.label)));
       const panels = this.items.map((tab) => h('div', { role: 'tabpanel' }, h('slot', { name: tab.id })));
       this.root.replaceChildren(h('div', { role: 'tablist' }, ...tabs), ...panels);
     }

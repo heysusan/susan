@@ -86,14 +86,25 @@ func (r *ChangeReader) read(ctx context.Context, repository, change string) (pro
 		mainBranch = "main"
 	}
 	draftingBranch, changeBranches := "docs/propose-"+change, projdomain.ChangeBranches(change)
-	heads := map[string]string{}
-	for _, branch := range append([]string{mainBranch, draftingBranch}, changeBranches...) {
-		sha, found, err := r.Files.Commit(ctx, repository, branch)
-		if err != nil {
-			return projapp.ChangeProgress{}, err
+	// The forge answers each call in up to a few seconds: the heads are read together, then the three lookups below run
+	// together, each trying its branches in order. One after the other, the 3 to 11 calls missed the deadline of the progress.
+	branches := append([]string{mainBranch, draftingBranch}, changeBranches...)
+	shas := make([]string, len(branches))
+	found := make([]bool, len(branches))
+	reads := make([]func() error, len(branches))
+	for i, branch := range branches {
+		reads[i] = func() (err error) {
+			shas[i], found[i], err = r.Files.Commit(ctx, repository, branch)
+			return err
 		}
-		if found {
-			heads[branch] = sha
+	}
+	if err := concurrently(reads...); err != nil {
+		return projapp.ChangeProgress{}, err
+	}
+	heads := map[string]string{}
+	for i, branch := range branches {
+		if found[i] {
+			heads[branch] = shas[i]
 		}
 	}
 	progress := projapp.ChangeProgress{Known: true, Accepted: projapp.PlaceNone, Archived: projapp.PlaceNone}
@@ -114,53 +125,85 @@ func (r *ChangeReader) read(ctx context.Context, repository, change string) (pro
 	}{{mainBranch, projapp.PlaceMain}, {draftingBranch, projapp.PlaceBranch}}
 
 	dir := "openspec/changes/" + change + "/"
-	for _, p := range places {
-		sha, ok := heads[p.branch]
-		if !ok {
-			continue
-		}
-		_, found, err := r.Files.File(ctx, repository, sha, dir+"acceptance.yaml")
-		if err != nil {
-			return projapp.ChangeProgress{}, err
-		}
-		if found {
-			progress.Accepted = p.place
-			break
-		}
-	}
 	archived := regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}-` + regexp.QuoteMeta(change) + `$`)
-archive:
-	for _, p := range places {
-		sha, ok := heads[p.branch]
-		if !ok {
-			continue
-		}
-		names, _, err := r.Files.Entries(ctx, repository, sha, archiveFolder)
-		if err != nil {
-			return projapp.ChangeProgress{}, err
-		}
-		for _, name := range names {
-			if archived.MatchString(name) {
-				progress.Archived = p.place
-				break archive
+	accepted := func() error {
+		for _, p := range places {
+			sha, ok := heads[p.branch]
+			if !ok {
+				continue
+			}
+			_, found, err := r.Files.File(ctx, repository, sha, dir+"acceptance.yaml")
+			if err != nil {
+				return err
+			}
+			if found {
+				progress.Accepted = p.place
+				return nil
 			}
 		}
+		return nil
 	}
-	for _, branch := range []string{progress.ChangeBranch, mainBranch, draftingBranch} {
-		sha, ok := heads[branch]
-		if !ok {
-			continue
+	archive := func() error {
+		for _, p := range places {
+			sha, ok := heads[p.branch]
+			if !ok {
+				continue
+			}
+			names, _, err := r.Files.Entries(ctx, repository, sha, archiveFolder)
+			if err != nil {
+				return err
+			}
+			for _, name := range names {
+				if archived.MatchString(name) {
+					progress.Archived = p.place
+					return nil
+				}
+			}
 		}
-		content, found, err := r.Files.File(ctx, repository, sha, dir+"tasks.md")
-		if err != nil {
-			return projapp.ChangeProgress{}, err
+		return nil
+	}
+	tasks := func() error {
+		for _, branch := range []string{progress.ChangeBranch, mainBranch, draftingBranch} {
+			sha, ok := heads[branch]
+			if !ok {
+				continue
+			}
+			content, found, err := r.Files.File(ctx, repository, sha, dir+"tasks.md")
+			if err != nil {
+				return err
+			}
+			if found {
+				progress.Tasks = countTasks(string(content))
+				return nil
+			}
 		}
-		if found {
-			progress.Tasks = countTasks(string(content))
-			break
-		}
+		return nil
+	}
+	// Each lookup writes its own field of progress.
+	if err := concurrently(accepted, archive, tasks); err != nil {
+		return projapp.ChangeProgress{}, err
 	}
 	return progress, nil
+}
+
+// concurrently runs the reads together and returns the first error, once all of them are over.
+func concurrently(reads ...func() error) error {
+	errs := make([]error, len(reads))
+	var wg sync.WaitGroup
+	for i, read := range reads {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			errs[i] = read()
+		}()
+	}
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func countTasks(content string) *projapp.TaskCount {

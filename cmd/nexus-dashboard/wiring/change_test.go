@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -19,6 +20,7 @@ const repo = "gplanchat/susan"
 
 // changeForge serves heads, files and directory entries from maps and counts the forge calls (Commit, File, Entries).
 type changeForge struct {
+	mu      sync.Mutex                     // the reader calls the forge from several goroutines
 	heads   map[string]string              // branch -> commit
 	files   map[string]map[string]string   // commit -> path -> content
 	entries map[string]map[string][]string // commit -> dir -> names
@@ -47,6 +49,8 @@ func (f *changeForge) branch(name string) string {
 }
 
 func (f *changeForge) Commit(_ context.Context, repository, branch string) (string, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.calls++
 	if entered := f.entered; entered != nil {
 		f.entered = nil
@@ -61,6 +65,8 @@ func (f *changeForge) Commit(_ context.Context, repository, branch string) (stri
 }
 
 func (f *changeForge) File(_ context.Context, repository, ref, path string) ([]byte, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.calls++
 	if f.err != nil {
 		return nil, false, f.err
@@ -70,6 +76,8 @@ func (f *changeForge) File(_ context.Context, repository, ref, path string) ([]b
 }
 
 func (f *changeForge) Entries(_ context.Context, repository, ref, dir string) ([]string, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.calls++
 	if f.err != nil {
 		return nil, false, f.err
@@ -671,5 +679,62 @@ func TestChangeReaderRepositoryWithoutClusterProject(t *testing.T) {
 		if got, _ := r.Progress(context.Background(), project, "export-csv"); got.Known || got.Reason != projapp.UntrackedProject {
 			t.Errorf("Progress(%q) = %+v, want untracked-project", project, got)
 		}
+	}
+}
+
+// slowForge holds each call of the forge for a while and records how many calls of each kind ran at once.
+type slowForge struct {
+	*changeForge
+	mu                 sync.Mutex
+	inHeads, inFiles   int // calls in flight
+	maxHeads, maxFiles int
+}
+
+func (s *slowForge) hold(inFlight, max *int) func() {
+	s.mu.Lock()
+	*inFlight++
+	if *inFlight > *max {
+		*max = *inFlight
+	}
+	s.mu.Unlock()
+	time.Sleep(50 * time.Millisecond)
+	return func() { s.mu.Lock(); *inFlight--; s.mu.Unlock() }
+}
+
+func (s *slowForge) Commit(ctx context.Context, repository, branch string) (string, bool, error) {
+	defer s.hold(&s.inHeads, &s.maxHeads)()
+	return s.changeForge.Commit(ctx, repository, branch)
+}
+
+func (s *slowForge) File(ctx context.Context, repository, ref, path string) ([]byte, bool, error) {
+	defer s.hold(&s.inFiles, &s.maxFiles)()
+	return s.changeForge.File(ctx, repository, ref, path)
+}
+
+func (s *slowForge) Entries(ctx context.Context, repository, ref, dir string) ([]string, bool, error) {
+	defer s.hold(&s.inFiles, &s.maxFiles)()
+	return s.changeForge.Entries(ctx, repository, ref, dir)
+}
+
+// TestChangeReaderReadsTheForgeConcurrently: a forge that answers in 1 to 2 s per call made the 3 to 11 calls of one change
+// miss the deadline of the progress (5 s) when they ran one after the other.
+func TestChangeReaderReadsTheForgeConcurrently(t *testing.T) {
+	forge := &slowForge{changeForge: newChangeForge()}
+	for _, branch := range []string{"main", draftingBranch} {
+		sha := forge.branch(branch)
+		forge.files[sha][tasksPath] = tasksFile(3, 12)
+	}
+	r := &ChangeReader{Files: forge, Directory: changeDirectory{"susan": repo}, TTL: 30 * time.Second, Now: startClock().Now}
+
+	progress := read(t, r, "export-csv")
+
+	if forge.maxHeads < 4 {
+		t.Errorf("heads read at once: %d, want the 4 branches together", forge.maxHeads)
+	}
+	if forge.maxFiles < 3 {
+		t.Errorf("files read at once: %d, want acceptance, archive and tasks together", forge.maxFiles)
+	}
+	if !progress.Known || progress.Tasks == nil || progress.Tasks.Done != 3 || progress.Accepted != projapp.PlaceNone {
+		t.Errorf("progress = %+v", progress)
 	}
 }

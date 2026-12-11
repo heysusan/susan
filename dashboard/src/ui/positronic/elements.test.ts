@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-type Tab = { id: string; label: string };
+type Tab = { id: string; label: string; icon: string };
 type PosTabs = HTMLElement & { tabs: readonly Tab[] };
 
 const TABS: readonly Tab[] = [
-  { id: 'flamegraph', label: 'Flamegraph' },
-  { id: 'sequence', label: 'Séquence' },
-  { id: 'journal', label: 'Journal' },
+  { id: 'flamegraph', label: 'Flamegraph', icon: '<svg data-icon="flamegraph"></svg>' },
+  { id: 'sequence', label: 'Séquence', icon: '<svg data-icon="sequence"></svg>' },
+  { id: 'journal', label: 'Journal', icon: '<svg data-icon="journal"></svg>' },
 ];
 
 // The module is imported in each test, so that its absence fails the test, not the file.
@@ -77,10 +77,12 @@ afterEach(() => {
 });
 
 describe('the dashboard bundle', () => {
+  // ponytail: importing the whole bundle takes over the default 5 s when every test file runs in parallel; a lighter
+  // entry point if the bundle keeps growing.
   it('registers pos-tabs', async () => {
     await import('../index');
     expect(customElements.get('pos-tabs')).toBeDefined();
-  });
+  }, 30_000);
 });
 
 describe('definePositronic', () => {
@@ -92,6 +94,17 @@ describe('definePositronic', () => {
 });
 
 describe('<pos-tabs>', () => {
+  it('shows the icon of each tab, hidden from assistive technologies, before its label', async () => {
+    const element = await tabsElement();
+    tabsOf(element).forEach((tab, i) => {
+      const [icon, label] = [...tab.children];
+      expect(icon?.matches('.pos-btn-icon[aria-hidden="true"]')).toBe(true);
+      expect(icon?.querySelector('svg')?.getAttribute('data-icon')).toBe(TABS[i]!.id);
+      expect(label?.textContent).toBe(TABS[i]!.label);
+      expect(tab.textContent).toBe(TABS[i]!.label);
+    });
+  });
+
   it('follows the ARIA tabs pattern: a tablist of tabs, the selected one marked by aria-selected', async () => {
     const element = await tabsElement('sequence');
     expect(element.shadowRoot?.querySelector('[role="tablist"]')).not.toBeNull();

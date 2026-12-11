@@ -118,11 +118,7 @@ func (h *Handler) Provision(ctx caddy.Context) error {
 		if err != nil {
 			return err
 		}
-		var opts []operator.Option
-		if operatorTLS != nil {
-			opts = append(opts, operator.WithTLS(operatorTLS))
-		}
-		sources = append(sources, application.Named("operator", operator.New(h.Operator.Address, h.Operator.TokenFile, log, opts...)))
+		sources = append(sources, application.Named("operator", operator.New(h.Operator.Address, h.Operator.TokenFile, log, operator.WithTLS(operatorTLS))))
 	} else {
 		disabled = append(disabled, "operator")
 	}

@@ -2,6 +2,7 @@ package nexusdashboard_test
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/pem"
 	"errors"
 	"net/http"
@@ -80,7 +81,13 @@ func TestAMissingTokenFileStopsTheConfigurationAndIsNamed(t *testing.T) {
 // fakeOperator serves runs over TLS and returns the files the Caddy block names. A closed gate makes it answer 503.
 func fakeOperator(t *testing.T, runs string, gate *atomic.Bool) *nexusdashboard.Operator {
 	t.Helper()
-	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return fakeOperatorUpTo(t, runs, gate, 0)
+}
+
+// fakeOperatorUpTo is fakeOperator with a highest TLS version; 0 keeps the default.
+func fakeOperatorUpTo(t *testing.T, runs string, gate *atomic.Bool, maxVersion uint16) *nexusdashboard.Operator {
+	t.Helper()
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if gate != nil && !gate.Load() { // closed: the operator is down
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
@@ -91,6 +98,8 @@ func fakeOperator(t *testing.T, runs string, gate *atomic.Bool) *nexusdashboard.
 		}
 		_, _ = w.Write([]byte(`{"runs":[` + runs + `]}`))
 	}))
+	srv.TLS = &tls.Config{MaxVersion: maxVersion}
+	srv.StartTLS()
 	t.Cleanup(srv.Close)
 	dir := t.TempDir()
 	ca := filepath.Join(dir, "ca.pem")
@@ -133,6 +142,16 @@ func TestTheRunsOfTheOperatorAppearWithTheirProjectAndTheLostStatus(t *testing.T
 	})
 	if code, body := serve(t, h, "/runs?status=lost"); code != http.StatusOK || !strings.Contains(body, "rabc") {
 		t.Fatalf("%d %s", code, body)
+	}
+}
+
+// TLS 1.2 has no hybrid post-quantum key exchange in Go: an operator that stops at 1.2 is not read.
+func TestAnOperatorLimitedToTLS12IsNotRead(t *testing.T) {
+	run := strings.NewReplacer(`"id":"%s"`, `"id":"old-tls"`, `"project":"%s"`, `"project":"park"`, `"state":"%s"`, `"state":"completed"`).Replace(operatorRun)
+	h := withOperator(t, fakeOperatorUpTo(t, run, nil, tls.VersionTLS12))
+	time.Sleep(100 * time.Millisecond) // several synchronizations
+	if code, body := serve(t, h, "/runs/old-tls"); code == http.StatusOK {
+		t.Fatalf("a run read over TLS 1.2: %s", body)
 	}
 }
 

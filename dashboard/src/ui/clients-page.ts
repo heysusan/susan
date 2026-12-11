@@ -6,6 +6,7 @@ import { SHEET } from './clients-page-style';
 import { clientDirectory, clientsClock } from './clients-services';
 import { h, keyed } from './dom';
 import { formatRelative } from './labels';
+import { CLIENTS_ICON, REQUESTS_ICON, stroked } from './positronic/icons';
 import { POSITRONIC_SHEET } from './positronic/sheet';
 import { ReactiveElement } from './reactive-element';
 
@@ -29,23 +30,20 @@ const COLUMNS = ['Favori', 'Client', 'Dépôts', 'À traiter', 'Cartes ouvertes'
 
 const KIND: Record<'user' | 'organization', string> = { organization: 'Organisation', user: 'Compte personnel' };
 
-const svg = (paths: string): string =>
-  `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${paths}</svg>`;
-
-const STAR = svg('<path d="M12 3l2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9z"/>');
+const STAR = stroked('<path d="M12 3l2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9z"/>');
 
 /** The four figure cards, in order; `scope` writes the line under the label. */
 const STATS: readonly { label: string; icon: string; alert?: true; figure: (o: ClientsOverview) => number; scope?: (o: ClientsOverview) => string }[] = [
-  { label: 'Clients actifs, 30 jours', icon: svg('<path d="M3 21h18M5 21V4h10v17M15 9h4v12M8 8h4M8 12h4M8 16h4"/>'), figure: (o) => o.active30d },
-  { label: 'Cartes à traiter', icon: svg('<path d="M4 13h4l2 3h4l2-3h4M4 13l2-8h12l2 8v6H4z"/>'), figure: (o) => o.awaitingYou },
+  { label: 'Clients actifs, 30 jours', icon: CLIENTS_ICON, figure: (o) => o.active30d },
+  { label: 'Cartes à traiter', icon: REQUESTS_ICON, figure: (o) => o.awaitingYou },
   {
     label: 'Runs en échec, 24 h',
-    icon: svg('<circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/>'),
+    icon: stroked('<circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/>'),
     alert: true,
     figure: (o) => o.failedRuns24h,
     scope: (o) => (o.failedRuns24h > 0 ? `✕ chez ${o.failingClients} ${o.failingClients === 1 ? 'client' : 'clients'}` : ''),
   },
-  { label: 'Milestones en retard', icon: svg('<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>'), figure: (o) => o.lateMilestones },
+  { label: 'Milestones en retard', icon: stroked('<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>'), figure: (o) => o.lateMilestones },
 ];
 
 const NUMBER = new Intl.NumberFormat('fr-FR');

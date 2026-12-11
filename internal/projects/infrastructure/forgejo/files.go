@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -75,24 +76,66 @@ func (f *Forge) CloneURL(repository string) string {
 	return strings.TrimRight(f.BaseURL, "/") + "/" + repository + ".git"
 }
 
-// Entries returns the names of the entries of a directory of the repository at a ref. found is false when the directory
-// does not exist there.
+// Entries returns the names of the entries of a directory of the repository at a ref. found is false when the ref or the
+// directory does not exist there. It walks the git trees from the ref, one call per segment of dir: the contents API listed
+// a large folder (openspec/changes/archive) in several seconds, since it reads the last commit of each entry.
 func (f *Forge) Entries(ctx context.Context, repository, ref, dir string) (names []string, found bool, err error) {
-	var entries []struct {
-		Name string `json:"name"`
-	}
-	if err := f.get(ctx, "/repos/"+repository+"/contents/"+escapePath(dir), url.Values{"ref": {ref}}, &entries); err != nil {
-		var status *StatusError
-		if errors.As(err, &status) && status.Status == http.StatusNotFound {
+	tree := ref
+	for _, segment := range strings.Split(strings.Trim(dir, "/"), "/") {
+		entries, found, err := f.treeEntries(ctx, repository, tree)
+		if err != nil || !found {
+			return nil, false, err
+		}
+		next := ""
+		for _, e := range entries {
+			if e.Path == segment && e.Type == "tree" {
+				next = e.SHA
+				break
+			}
+		}
+		if next == "" {
 			return nil, false, nil
 		}
+		tree = next
+	}
+	entries, found, err := f.treeEntries(ctx, repository, tree)
+	if err != nil || !found {
 		return nil, false, err
 	}
 	names = make([]string, len(entries))
 	for i, e := range entries {
-		names[i] = e.Name
+		names[i] = e.Path
 	}
 	return names, true, nil
+}
+
+type treeEntry struct {
+	Path string `json:"path"`
+	Type string `json:"type"`
+	SHA  string `json:"sha"`
+}
+
+// treeEntries reads the entries of one git tree, a commit or a branch standing for its root tree, page after page while
+// the forge says the list is truncated. found is false when the forge does not know the tree.
+func (f *Forge) treeEntries(ctx context.Context, repository, sha string) (entries []treeEntry, found bool, err error) {
+	for page := 1; ; page++ {
+		var answer struct {
+			Tree      []treeEntry `json:"tree"`
+			Truncated bool        `json:"truncated"`
+		}
+		query := url.Values{"page": {strconv.Itoa(page)}}
+		if err := f.get(ctx, "/repos/"+repository+"/git/trees/"+url.PathEscape(sha), query, &answer); err != nil {
+			var status *StatusError
+			if errors.As(err, &status) && status.Status == http.StatusNotFound {
+				return nil, false, nil
+			}
+			return nil, false, err
+		}
+		entries = append(entries, answer.Tree...)
+		if !answer.Truncated || len(answer.Tree) == 0 {
+			return entries, true, nil
+		}
+	}
 }
 
 // Tree returns the path in the repository of every file under a directory at a ref, through the contents of each

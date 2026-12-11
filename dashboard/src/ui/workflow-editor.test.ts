@@ -16,6 +16,14 @@ import { type EventSourceLike, MercureFeed } from '../infrastructure/mercure-fee
 import { configureEditor } from './editor-services';
 import { configure, configureRequests } from './editor-index';
 
+/** The control starts with a decorative icon, then a label that names it. */
+const expectIconFirst = (el: Element): void => {
+  const [icon, label] = [...el.children];
+  expect(icon?.matches('.pos-btn-icon[aria-hidden="true"]'), el.textContent!).toBe(true);
+  expect(icon?.querySelector('svg'), el.textContent!).not.toBeNull();
+  expect(label?.textContent?.trim(), el.textContent!).not.toBe('');
+};
+
 /** Moteur de graphe de test : un nœud par étape et une flèche par lien du DOT, avec les mêmes `<title>` que Graphviz. */
 class FakeRenderer implements GraphRenderer {
   calls: string[] = [];
@@ -197,6 +205,13 @@ describe('<nexus-workflow-editor>', () => {
     await settle();
     expect(heading()).toBe('etape-3');
     expect(root.activeElement?.getAttribute('data-key')).toBe('step:name');
+  });
+
+  it('shows an icon before the label of the delete button of a step and of each tab', async () => {
+    expectIconFirst(root.querySelector('[data-act="del"]')!);
+    const tabs = root.querySelector('pos-tabs')!.shadowRoot!.querySelectorAll('[role="tab"]');
+    expect(tabs).toHaveLength(2);
+    tabs.forEach(expectIconFirst);
   });
 
   it('removes a step without asking, and brings it back with the Annuler button of the message', async () => {

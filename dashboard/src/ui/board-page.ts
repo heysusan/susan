@@ -36,7 +36,8 @@ import { boardFeed, changeBoard, pageVisibility, savedViews } from './board-serv
 import { h, keyed, type Child } from './dom';
 import { ItemEdits } from './item-edits';
 import { milestoneTitle, PlanEdits } from './plan-edits';
-import { ACTION, BLOCKED, COLUMN, REQUEST_STATUS, runHref, STAGE, STATUS } from './labels';
+import { ACTION, ACTION_ICON, BLOCKED, COLUMN, REQUEST_STATUS, runHref, STAGE, STATUS } from './labels';
+import { iconLabel } from './positronic/icons';
 import { POSITRONIC_SHEET } from './positronic/sheet';
 import { fillRepositoryList, repositoryList } from './project-field';
 import { ReactiveElement } from './reactive-element';
@@ -767,7 +768,7 @@ export class BoardPageElement extends ReactiveElement<Page> {
    */
   private offer(item: BacklogItem, offer: ActionOffer, busy: boolean, launching: boolean): Node[] {
     const preparing = launching && offer.action !== 'pull-request' && needsProjectPreparation(item.project, this.edits.repositories);
-    const el = h('button', { type: 'button', class: offer.primary ? 'pos-button primary' : 'pos-chip' }, preparing ? PREPARING_PROJECT : ACTION[offer.action]);
+    const el = h('button', { type: 'button', class: offer.primary ? 'pos-button primary' : 'pos-chip' }, ...iconLabel(ACTION_ICON[offer.action], preparing ? PREPARING_PROJECT : ACTION[offer.action]));
     if (preparing || (launching && offer.action === 'pull-request')) {
       el.setAttribute('aria-busy', 'true');
     }

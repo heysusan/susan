@@ -16,10 +16,26 @@ import { configureCosts } from './costs-services';
 import { configureRequests } from './requests-services';
 import { CHANGE_UNTYPED, UNTYPED_NAME } from './backlog-messages';
 import { configure } from './services';
+import { ACTION_ICON } from './labels';
 import { configureRepositories } from './repositories-services';
 import { RepositoryCatalog } from '../application/repositories';
 import type { ForgeRepository } from '../domain/repositories';
 import './index';
+
+/** An icon constant as the DOM serialises it once parsed. */
+const parsed = (svg: string): string => {
+  const box = document.createElement('span');
+  box.innerHTML = svg;
+  return box.innerHTML;
+};
+
+/** The control starts with a decorative icon, then a label that names it. */
+const expectIconFirst = (el: Element): void => {
+  const [icon, label] = [...el.children];
+  expect(icon?.matches('.pos-btn-icon[aria-hidden="true"]'), el.textContent!).toBe(true);
+  expect(icon?.querySelector('svg'), el.textContent!).not.toBeNull();
+  expect(label?.textContent?.trim(), el.textContent!).not.toBe('');
+};
 
 // Loaded per test, so that a missing module fails each test instead of the whole file.
 let S: typeof import('./backlog-services');
@@ -410,6 +426,9 @@ describe('<nexus-backlog-page>', () => {
     const c = card('Badge');
     expect(offers(c, 'Prêt')).toBe(true);
     expect(offers(c, 'Rédiger le change')).toBe(true);
+    const actions = [...c.querySelectorAll('.actions button')];
+    actions.forEach(expectIconFirst);
+    expect(actions.map((b) => b.querySelector('.pos-btn-icon')!.innerHTML)).toEqual([parsed(ACTION_ICON.confirm), parsed(ACTION_ICON.draft)]);
     expect(text(c)).not.toContain('uniquement');
     expect(text(c)).not.toContain("n'a pas de projet");
   });
