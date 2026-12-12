@@ -13,8 +13,8 @@
 ARG AWF_REF=v0.11.9
 # Pack openspec-tdd, version épinglée : sa somme SHA-256 est celle du checksums.txt de la release, recopiée ici, si bien
 # qu'une archive republiée sous la même étiquette fait échouer la construction.
-ARG OPENSPEC_TDD_VERSION=0.12.0
-ARG OPENSPEC_TDD_SHA256=097eef0ea9e03df2aeff346e9497cd7678c7ccef43e40c7996fd2ee24c1e27d7
+ARG OPENSPEC_TDD_VERSION=0.13.0
+ARG OPENSPEC_TDD_SHA256=8d8ad17f11020fd02df808bbfc9c48f8010b3cacc2f60a6f6d3e3ad3a46697db
 # EGM (elephant-goldfish-model) : les relecteurs que lance flow-review du pack openspec-tdd. Le pack lit ses agents et ses
 # standards de document sous EGM_ROOT. Épinglé par étiquette : le pack lit les fichiers que l'étiquette fixe (design D1 du change
 # dashboard-review, contrat 2).
