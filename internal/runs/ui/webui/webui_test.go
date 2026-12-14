@@ -409,3 +409,18 @@ func TestBudgetPageServed(t *testing.T) {
 		t.Errorf("/budget : Content-Length %s for %d bytes", length, len(body))
 	}
 }
+
+// A page opened at its file name (/board.html) carries the same attributes as at its short address (/board): without
+// them, the board behind the sign-in shows the Solo edition and no launch button.
+func TestAPageAtItsFileNameIsServedWithTheAttributesOfItsShortAddress(t *testing.T) {
+	page := `<!doctype html><html lang="fr" data-edition="solo" data-local-writes="false"><body>page</body></html>`
+	files := http.FileServerFS(fstest.MapFS{"board.html": {Data: []byte(page)}, "run.html": {Data: []byte(page)}})
+	for _, path := range []string{"/board.html", "/run.html"} {
+		rec := httptest.NewRecorder()
+		webui.Pages(files, webui.Nexus, "", "", true).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		body := rec.Body.String()
+		if rec.Code != http.StatusOK || !strings.Contains(body, `data-edition="nexus"`) || !strings.Contains(body, `data-local-writes="true"`) {
+			t.Errorf("%s : status %d, body %q", path, rec.Code, body)
+		}
+	}
+}

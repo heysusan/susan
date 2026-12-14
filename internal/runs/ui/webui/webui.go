@@ -60,6 +60,7 @@ func Handler() (http.Handler, error) {
 // and with the data-mercure-hub attribute of hubURL, escaped for HTML; an empty hubURL leaves the default address. Its
 // data-forge-url attribute holds forgeURL, the public address of the forge, escaped for HTML.
 // On a loopback host (LocalHost), or on any host when sso is true, its data-local-writes attribute is set to true.
+// A page asked by its file name ("/board.html") is served the same way as at its short address.
 func Pages(files http.Handler, edition Edition, hubURL, forgeURL string, sso bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// The file names stay the same from one build to the next: no-cache makes the browser check Last-Modified before
@@ -69,7 +70,8 @@ func Pages(files http.Handler, edition Edition, hubURL, forgeURL string, sso boo
 		if id, run := strings.CutPrefix(r.URL.Path, "/runs/"); run && id != "" && !strings.Contains(id, "/") {
 			file, ok = runPage, true // the identifier stays in the address: the page reads it there
 		}
-		if !ok && r.URL.Path != "/" {
+		// A page opened at its file name (/board.html) gets the same attributes as at its short address.
+		if !ok && r.URL.Path != "/" && !strings.HasSuffix(r.URL.Path, ".html") {
 			files.ServeHTTP(w, r)
 			return
 		}
