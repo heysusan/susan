@@ -1,1 +1,8 @@
-{ "currency": "EUR", "models": [] }
+{
+  "currency": "EUR",
+  "models": [
+    { "model": "unknown", "label": "Claude (abonnement)", "since": "2026-01-01",
+      "input": "0", "output": "0", "cache": "0",
+      "source": "The runner pays Claude by a subscription (OAuth token): no marginal price per token. awf 0.11 gives no model name." }
+  ]
+}

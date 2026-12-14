@@ -112,3 +112,19 @@ func TestEmbeddedTableLoads(t *testing.T) {
 		t.Fatalf("Load() error = %v", err)
 	}
 }
+
+// The runner pays Claude by a subscription (CLAUDE_CODE_OAUTH_TOKEN): a token has no marginal price. awf gives no model,
+// so its usage is recorded under "unknown", priced at 0 € so that a cap in euros does not stop every run.
+func TestTheEmbeddedTablePricesTheUnknownModelOfTheSubscriptionAtZero(t *testing.T) {
+	table, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	p, ok := table.Lookup("unknown", time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC))
+	if !ok {
+		t.Fatal(`Lookup("unknown") found no entry: every run of the month is unpriced`)
+	}
+	if p.Input != 0 || p.Output != 0 || p.Cache != 0 {
+		t.Errorf("price of unknown = %+v, want 0 for each kind of token", p)
+	}
+}
