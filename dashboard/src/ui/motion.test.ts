@@ -58,12 +58,12 @@ describe('motion of the run table', () => {
   });
 
   // Scenario "Durée de l'éclat".
-  it('animates the background of a flashed row from --pos-accent-tint in 600 ms, ease', async () => {
+  it('animates the background of a flashed row from --pos-accent-tint in --pos-dur-flash (600 ms), ease', async () => {
     const sheets = await runListSheets();
     const animations = topLevelStyleRules(sheets)
       .filter((rule) => rule.selectorText.split(',').some((part) => /tbody\[data-live\]\s*>\s*tr\.flash\b/.test(part)))
       .map((rule) => rule.style.getPropertyValue('animation'))
-      .filter((value) => /\b600ms\s+ease(?![-\w])/.test(value));
+      .filter((value) => /var\(--pos-dur-flash\)\s+ease(?![-\w])/.test(value));
     const fadingFromTint = keyframes(sheets)
       .filter((rule) =>
         Array.from(rule.cssRules).some(

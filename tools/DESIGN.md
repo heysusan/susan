@@ -37,7 +37,8 @@ déclarés sous `:root[data-edition="nexus"]`.
 | `--pos-ink` | `#111827` | `#E7EBF2` | Texte |
 | `--pos-muted` | `#5B6474` | `#9AA4B5` | Texte secondaire, navigation inactive |
 | `--pos-line` | `#E3E7EE` | `#263044` | Filets, séparateurs |
-| `--pos-line-strong` | `#CBD2DD` | `#34405A` | Bord des champs, filet appuyé |
+| `--pos-line-strong` | `#CBD2DD` | `#34405A` | Filet appuyé, bord des boutons et des puces |
+| `--pos-field-border` | `#868F9F` | `#66738E` | Bord des champs (`input`, `select`, `textarea`), 3,26:1 en clair et 3,58:1 en sombre sur `--pos-paper` |
 | `--pos-shadow-color` | `rgb(17 24 39 / .04)` | `transparent` | Couleur de l'ombre |
 | `--pos-shadow` | `0 3.5px 5.5px var(--pos-shadow-color), 0 1px 2px var(--pos-shadow-color)` | même géométrie | Seule ombre |
 | `--pos-edge` | `transparent` | `rgb(255 255 255 / .06)` | Filet des cartes |
@@ -138,6 +139,28 @@ Les durées, les courbes et les cas sans animation sont fixés par les exigences
 ([spec](../../openspec/specs/dashboard-ui/spec.md)) : « Retour d'appui et mouvement au clavier », « Animation du tiroir »,
 « Apparition d'une ligne nouvelle », « Éclat du statut », « Barre latérale repliable » et « Mouvement réduit ». Les
 courbes sont les jetons `--pos-ease-out`, `--pos-ease-in-out` et `--pos-ease-drawer` de `positronic.css`.
+
+| Jeton | Valeur | Usage |
+|---|---|---|
+| `--pos-dur-press` | 160 ms | Retour d'appui des boutons, des puces, du logo et des sujets ; entrée du lien d'évitement |
+| `--pos-dur-drawer-in` | 250 ms | Entrée du tiroir de navigation et de son voile |
+| `--pos-dur-drawer-out` | 200 ms | Sortie du tiroir de navigation et de son voile |
+| `--pos-dur-flash` | 600 ms | Éclat du statut d'une ligne |
+
+Les autres durées (120, 125, 150 ms, et 200 ms pour une ligne nouvelle, les avis et la largeur de la barre latérale)
+restent écrites en clair.
+
+## Plans
+
+| Jeton | Valeur | Usage |
+|---|---|---|
+| `--pos-z-topbar` | 1 | Barre du haut, collante |
+| `--pos-z-tooltip` | 2 | Info-bulle du rail |
+| `--pos-z-nav-scrim` | 5 | Voile du tiroir de navigation, sous 960 px |
+| `--pos-z-nav-drawer` | 6 | Tiroir de navigation, sous 960 px |
+| `--pos-z-skip-link` | 10 | Lien d'évitement, au-dessus de tout quand il prend le focus |
+
+Aucune feuille n'écrit de nombre en `z-index` : elle lit l'un de ces jetons.
 
 ## Accessibilité
 

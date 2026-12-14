@@ -14,7 +14,7 @@ export const STYLE = `
   .primary { background: var(--pos-accent); border: 1px solid var(--pos-accent); color: var(--pos-on-accent); }
   a { color: var(--pos-accent); font-weight: 500; border-radius: 2px; overflow-wrap: anywhere; }
   input, select, textarea { min-height: 36px; padding: 0 var(--pos-s3); background: var(--pos-paper); color: var(--pos-ink);
-                            border: 1px solid var(--pos-line-strong); border-radius: var(--pos-radius-control); font: inherit; }
+                            border: 1px solid var(--pos-field-border); border-radius: var(--pos-radius-control); font: inherit; }
   input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--pos-accent); outline-offset: -1px; border-color: var(--pos-accent); }
 
   /* top of the page: the count of the cards, the search, « Nouvelle idée » */
