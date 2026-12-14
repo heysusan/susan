@@ -220,20 +220,37 @@ func (s *Service) matching(ctx context.Context, f ItemFilter) ([]ItemView, error
 	if err != nil {
 		return nil, &StorageError{Op: "list items", Err: err}
 	}
-	out := make([]ItemView, 0, len(all))
+	kept := make([]*domain.Item, 0, len(all))
 	for _, item := range all {
-		repository, client := s.repositoryOf(item)
-		if !f.keeps(item, repository, client) {
-			continue
+		if repository, client := s.repositoryOf(item); f.keeps(item, repository, client) {
+			kept = append(kept, item)
 		}
-		v, err := s.baseView(ctx, item)
+	}
+	// The status of an item reads the facts of its runs from the operator, one call after the other: read several items at once.
+	views := make([]ItemView, len(kept))
+	errs := make([]error, len(kept))
+	sem := make(chan struct{}, progressBatch)
+	var wg sync.WaitGroup
+	for i, item := range kept {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func() {
+			defer wg.Done()
+			defer func() { <-sem }()
+			views[i], errs[i] = s.baseView(ctx, item)
+		}()
+	}
+	wg.Wait()
+	for _, err := range errs {
 		if err != nil {
 			return nil, err
 		}
-		if f.Status != "" && v.Status != f.Status {
-			continue
+	}
+	out := make([]ItemView, 0, len(views))
+	for _, v := range views {
+		if f.Status == "" || v.Status == f.Status {
+			out = append(out, v)
 		}
-		out = append(out, v)
 	}
 	return out, nil
 }
