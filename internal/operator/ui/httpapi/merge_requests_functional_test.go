@@ -114,10 +114,10 @@ func decodeMergeError(t *testing.T, rec *httptest.ResponseRecorder) mergeErrorJS
 	return got
 }
 
-// Scenarios « No merge request yet », « Other branch » and « Merge only at the tested commit » of branch-merge, through
-// the three routes of the operator.
+// Scenarios « No merge request yet », « Other branch », « Merge only at the tested commit » and « Forge merge by the
+// operator » of branch-merge, through the three routes of the operator.
 func TestMergeRequestRoutes(t *testing.T) {
-	for _, branch := range []string{"docs/propose-export-csv", "change/export-csv"} {
+	for _, branch := range []string{"docs/propose-export-csv", "change/export-csv", "feat/export-csv"} {
 		t.Run("the merge request routes of "+branch+" answer 200 and call the forge with the project token", func(t *testing.T) {
 			f := &routeForge{headBranch: branch}
 			h := mergeAPI(f)
@@ -168,26 +168,28 @@ func TestMergeRequestRoutes(t *testing.T) {
 		})
 	}
 
-	t.Run("a branch other than change/ or docs/propose- gives 400 branch_not_mergeable and no forge call", func(t *testing.T) {
-		f := &routeForge{}
-		h := mergeAPI(f)
+	for _, branch := range []string{"feature/x", "wip/x"} {
+		t.Run(branch+", not a build branch nor docs/propose-, gives 400 branch_not_mergeable and no forge call", func(t *testing.T) {
+			f := &routeForge{}
+			h := mergeAPI(f)
 
-		for name, rec := range map[string]*httptest.ResponseRecorder{
-			"state": mergeCall(h, http.MethodGet, "/v1/projects/proj-a/merge-requests/state?branch=feature/x&commit=abc123", ""),
-			"open":  mergeCall(h, http.MethodPost, "/v1/projects/proj-a/merge-requests", `{"branch":"feature/x"}`),
-		} {
-			if rec.Code != http.StatusBadRequest {
-				t.Errorf("%s: status = %d, want 400: %s", name, rec.Code, rec.Body)
-				continue
+			for name, rec := range map[string]*httptest.ResponseRecorder{
+				"state": mergeCall(h, http.MethodGet, "/v1/projects/proj-a/merge-requests/state?branch="+branch+"&commit=abc123", ""),
+				"open":  mergeCall(h, http.MethodPost, "/v1/projects/proj-a/merge-requests", `{"branch":"`+branch+`"}`),
+			} {
+				if rec.Code != http.StatusBadRequest {
+					t.Errorf("%s: status = %d, want 400: %s", name, rec.Code, rec.Body)
+					continue
+				}
+				if got := decodeMergeError(t, rec); got.Error.Code != "branch_not_mergeable" {
+					t.Errorf("%s: code = %q, want branch_not_mergeable", name, got.Error.Code)
+				}
 			}
-			if got := decodeMergeError(t, rec); got.Error.Code != "branch_not_mergeable" {
-				t.Errorf("%s: code = %q, want branch_not_mergeable", name, got.Error.Code)
+			if f.calls != 0 {
+				t.Errorf("the forge received %d calls, want none", f.calls)
 			}
-		}
-		if f.calls != 0 {
-			t.Errorf("the forge received %d calls, want none", f.calls)
-		}
-	})
+		})
+	}
 
 	for _, c := range []struct {
 		name   string
