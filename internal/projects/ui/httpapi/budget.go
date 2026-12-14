@@ -41,17 +41,23 @@ func (s *Server) GetBudget(ctx context.Context, req GetBudgetRequestObject) (Get
 	return GetBudget200JSONResponse(budgetOf(r)), nil
 }
 
-// budgetAuthor is the author of every budget write that passes writeGate (design D8): the identity of the caller is not
-// known yet, and an author sent by the client is ignored.
+// budgetAuthor is the author of a budget write when Author names nobody (design D8): Solo, the sign-in off, or no
+// identity in its headers. An author sent in the body is always ignored.
 const budgetAuthor = "local"
 
-// SetBudget sends the new caps to the operator with the author budgetAuthor.
+// SetBudget sends the new caps to the operator with the author that Author names, the signed-in person, or budgetAuthor.
 func (s *Server) SetBudget(ctx context.Context, req SetBudgetRequestObject) (SetBudgetResponseObject, error) {
 	if req.Body == nil || negative(req.Body.Tokens) || negative(req.Body.EurosMicros) {
 		return nil, &invalidBodyError{}
 	}
 	u := application.CapsUpdate{Tokens: unsigned(req.Body.Tokens), EurosMicros: unsigned(req.Body.EurosMicros)}
-	r, err := s.svc.SetCaps(ctx, req.Name, u, budgetAuthor)
+	author := budgetAuthor
+	if r, _ := ctx.Value(requestKey{}).(*http.Request); r != nil && s.Author != nil {
+		if a := s.Author(r); a != nil && a.Name != "" {
+			author = a.Name
+		}
+	}
+	r, err := s.svc.SetCaps(ctx, req.Name, u, author)
 	if err != nil {
 		return nil, err
 	}

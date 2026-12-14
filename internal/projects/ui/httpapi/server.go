@@ -72,7 +72,7 @@ type Server struct {
 	// PullRequests opens the pull requests of the build branches. Nil answers pull_requests_unavailable.
 	PullRequests PullRequestOpener
 	// Author names the person who sends a request, from the sign-in; nil, or a nil result, leaves the commit of a
-	// preparation to the account of the operator.
+	// preparation to the account of the operator and records a budget write under the author local.
 	Author func(*http.Request) *Author
 }
 
