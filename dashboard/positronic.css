@@ -13,6 +13,7 @@
   --pos-muted: light-dark(#5B6474, #9AA4B5);
   --pos-line: light-dark(#E3E7EE, #263044);
   --pos-line-strong: light-dark(#CBD2DD, #34405A);
+  --pos-field-border: light-dark(#868F9F, #66738E);
   --pos-shadow-color: light-dark(rgb(17 24 39 / .04), transparent);
   --pos-shadow: 0 3.5px 5.5px var(--pos-shadow-color), 0 1px 2px var(--pos-shadow-color);
   --pos-edge: light-dark(transparent, rgb(255 255 255 / .06));
@@ -41,6 +42,15 @@
   --pos-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --pos-ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
   --pos-ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --pos-dur-press: 160ms;
+  --pos-dur-drawer-in: 250ms;
+  --pos-dur-drawer-out: 200ms;
+  --pos-dur-flash: 600ms;
+  --pos-z-topbar: 1;
+  --pos-z-tooltip: 2;
+  --pos-z-nav-scrim: 5;
+  --pos-z-nav-drawer: 6;
+  --pos-z-skip-link: 10;
   --pos-radius-control: 16px;
   --pos-radius-card: 20px;
   --pos-card-padding: 22px;
@@ -104,7 +114,7 @@ main.pos-home {
   position: absolute;
   left: var(--pos-s4);
   top: var(--pos-s2);
-  z-index: 10;
+  z-index: var(--pos-z-skip-link);
   transform: translateY(-160%);
   padding: var(--pos-s2) var(--pos-s4);
   border: 1px solid var(--pos-line-strong);
@@ -113,7 +123,7 @@ main.pos-home {
   color: var(--pos-ink);
   font-weight: 500;
   text-decoration: none;
-  transition: transform 160ms var(--pos-ease-out);
+  transition: transform var(--pos-dur-press) var(--pos-ease-out);
 }
 
 .skip-link:focus {

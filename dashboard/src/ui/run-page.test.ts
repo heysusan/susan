@@ -253,17 +253,53 @@ describe('<nexus-run-page>', () => {
     expect((root.activeElement as SVGGElement | null)?.getAttribute('data-key')).toBe(key);
   });
 
-  it('puts the flamegraph, the sequence diagram and the journal in three tabs linked to their anchors, the flamegraph shown first', async () => {
+  it('puts the flamegraph, the sequence diagram, the journal and the conversation in four tabs linked to their anchors, the flamegraph shown first', async () => {
     setup(() => of(run), [question]);
     const root = await mount('r1');
     const tabs = tabsOf(root);
-    expect(tabs.tabs.map((tab) => tab.id)).toEqual(['flamegraph', 'sequence', 'journal']);
+    expect(tabs.tabs.map((tab) => tab.id)).toEqual(['flamegraph', 'sequence', 'journal', 'conversation']);
+    expect(tabs.tabs.map((tab) => tab.label)).toEqual(['Flamegraph', 'Diagramme de séquence', 'Journal', 'Conversation']);
     expect(tabs.getAttribute('selected')).toBe('flamegraph');
     // jsdom resolves `:scope >` to nothing inside a shadow root: look up the direct child by its slot instead.
     const panel = (slot: string): Element | undefined => [...tabs.children].find((e) => e.getAttribute('slot') === slot);
     expect(panel('flamegraph')?.querySelector('svg.flame')).not.toBeNull();
     expect(panel('sequence')?.querySelector('svg.sequence')).not.toBeNull();
     expect(panel('journal')?.querySelector('.journal')).not.toBeNull();
+    expect(panel('conversation')?.querySelector('nexus-run-conversation')?.getAttribute('run-id')).toBe('r1');
+  });
+
+  it('opens the Conversation tab and shows its panel from a link to #conversation (Lien profond vers la conversation)', async () => {
+    history.replaceState(null, '', '#conversation');
+    setup(() => of(run), [question]);
+    const root = await mount('r1');
+    const tabs = tabsOf(root);
+    expect(tabs.getAttribute('selected')).toBe('conversation');
+    const selected = tabs.shadowRoot!.querySelector('[role="tab"][aria-selected="true"]')!;
+    expect(selected.textContent).toBe('Conversation');
+    const panels = [...tabs.shadowRoot!.querySelectorAll<HTMLElement>('[role="tabpanel"]')];
+    const conversation = panels.find((panel) => panel.querySelector('slot')!.getAttribute('name') === 'conversation');
+    expect(conversation, 'the panel of the Conversation tab').toBeDefined();
+    expect(conversation!.hidden).toBe(false);
+    expect(panels.filter((panel) => !panel.hidden)).toEqual([conversation]);
+  });
+
+  it('moves between the four tabs with the arrow keys, from the journal to the conversation and around to the flamegraph', async () => {
+    history.replaceState(null, '', '#journal');
+    setup(() => of(run), [question]);
+    const root = await mount('r1');
+    const tabs = tabsOf(root);
+    const tab = (id: string) => tabs.shadowRoot!.querySelector<HTMLButtonElement>(`[role="tab"][data-id="${id}"]`)!;
+    const press = (target: HTMLElement, key: string) => target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, composed: true }));
+
+    press(tab('journal'), 'ArrowRight');
+    expect(tabs.getAttribute('selected')).toBe('conversation');
+    expect(tabs.shadowRoot!.activeElement).toBe(tab('conversation'));
+    press(tab('conversation'), 'ArrowRight');
+    expect(tabs.getAttribute('selected')).toBe('flamegraph');
+    press(tab('flamegraph'), 'ArrowLeft');
+    expect(tabs.getAttribute('selected')).toBe('conversation');
+    press(tab('conversation'), 'ArrowLeft');
+    expect(tabs.getAttribute('selected')).toBe('journal');
   });
 
   it('opens the Journal tab and shows its panel from a link to #journal (Lien profond vers le journal)', async () => {

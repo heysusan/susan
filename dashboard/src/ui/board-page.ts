@@ -29,14 +29,15 @@ import { archiveStageOf, cardOffers, COLUMNS, designStageOf, pullRequestToOpen, 
 import { pullRequestUrl } from '../domain/forge-links';
 import { backlogFailure, NO_LOCAL_WRITES } from './backlog-messages';
 import { lastRunView, status } from './backlog-page';
-import { boardReadFailure, boardSummary, CORRECTIONS_REQUIRED, moreCards, VIEW_NAME_REQUIRED, viewKeptOnPage, disabledReason, EMPTY_COLUMN, failureLine, formatEstimate, launchNotStarted, NO_ESTIMATE, planFailure, PREPARING_PROJECT, progressReason, pullRequestNotOpened, RUN_ACTIVE, runningSince, runStepLine, stageLine, stepsDoneText, tasksLine } from './board-messages';
+import { boardReadFailure, boardSummary, moreCards, VIEW_NAME_REQUIRED, viewKeptOnPage, disabledReason, EMPTY_COLUMN, failureLine, formatEstimate, launchNotStarted, NO_ESTIMATE, planFailure, PREPARING_PROJECT, progressReason, pullRequestNotOpened, RUN_ACTIVE, runningSince, runStepLine, stageLine, stepsDoneText, tasksLine } from './board-messages';
 import type { OpenedPullRequest } from '../application/kanban';
 import { SHEET } from './board-page-style';
-import { boardFeed, changeBoard, pageVisibility, savedViews } from './board-services';
+import { boardFeed, changeBoard, followConversation, pageVisibility, savedViews } from './board-services';
+import { DiscussionPanel } from './discussion-panel';
 import { h, keyed, type Child } from './dom';
 import { ItemEdits } from './item-edits';
 import { milestoneTitle, PlanEdits } from './plan-edits';
-import { ACTION, ACTION_ICON, BLOCKED, COLUMN, REQUEST_STATUS, runHref, STAGE, STATUS } from './labels';
+import { ACTION, ACTION_ICON, ANSWER, BLOCKED, COLUMN, REQUEST_STATUS, runHref, STAGE, STATUS } from './labels';
 import { iconLabel } from './positronic/icons';
 import { POSITRONIC_SHEET } from './positronic/sheet';
 import { fillRepositoryList, repositoryList } from './project-field';
@@ -49,17 +50,16 @@ interface CardState {
   readonly busy: ReadonlySet<string>;
   readonly launching: ReadonlyMap<string, BoardAction>;
   readonly messages: ReadonlyMap<string, string>;
-  readonly revising: ReadonlySet<string>;
 }
 
 interface Page {
   readonly board: View<BoardView>;
-  /** The cards whose action waits for its answer, the failure message of each card, the cards whose revision form is open. */
+  /** The cards whose action waits for its answer, the failure message of each card, the item of the open discussion panel. */
   readonly busy: ReadonlySet<string>;
   /** The action whose start request waits for its answer, per card. */
   readonly launching: ReadonlyMap<string, BoardAction>;
   readonly messages: ReadonlyMap<string, string>;
-  readonly revising: ReadonlySet<string>;
+  readonly discussion: string | null;
   /** The repositories of the forge, unloaded until read: the choices of « Attribuer un projet » and the names shown on the cards. */
   readonly repositories: RepositoryDirectory;
   /** The filters, the lanes and the search, as the URL holds them. */
@@ -104,7 +104,17 @@ const NO_LANE_LABEL: Record<Exclude<Lanes, 'none'>, string> = {
 };
 const SUGGESTIONS = 3;
 
-let formIds = 0;
+/** The item named by `?discussion=` of the address, or null. */
+const discussionOfAddress = (): string | null => new URLSearchParams(window.location.search).get('discussion');
+
+/** The address of the page with `?discussion=<id>`, or without it for null; the other parameters stay. */
+function discussionAddress(id: string | null): string {
+  const query = new URLSearchParams(window.location.search);
+  if (id === null) query.delete('discussion');
+  else query.set('discussion', id);
+  const q = query.toString();
+  return `${window.location.pathname}${q === '' ? '' : `?${q}`}`;
+}
 
 /** How often the « depuis N min » of the active runs is written again, without reading the board. */
 const SINCE_REFRESH_MS = 60_000;
@@ -142,14 +152,26 @@ export class BoardPageElement extends ReactiveElement<Page> {
   /** The « Préparer le dépôt » of each card and lane, kept across renders so that an open panel stays open. */
   private readonly preparations = new Map<string, HTMLElement>();
   private readonly messages$ = new BehaviorSubject<ReadonlyMap<string, string>>(new Map());
-  private readonly revising$ = new BehaviorSubject<ReadonlySet<string>>(new Set());
+  private readonly discussion$ = new BehaviorSubject<string | null>(null);
+  /** The open panel, kept across renders so that its text stays. */
+  private panel: { readonly id: string; readonly view: DiscussionPanel; readonly following: Subscription | null } | null = null;
+  /** Whether the open panel pushed its address, so that closing it goes back. */
+  private pushed = false;
+  /** The item whose opening button takes the focus after the next render. */
+  private refocus: string | null = null;
+  private readonly onPopState = (): void => {
+    const id = discussionOfAddress();
+    if (id !== this.discussion$.value) {
+      this.refocus = id === null ? this.discussion$.value : null;
+      this.pushed = id !== null;
+      this.discussion$.next(id);
+    }
+  };
   private readonly repositories$ = new BehaviorSubject<RepositoryDirectory>(UNLOADED_REPOSITORIES);
   private readonly selection$ = new BehaviorSubject<Selection>(DEFAULT_SELECTION);
   private readonly views$ = new BehaviorSubject<readonly SavedView[]>([]);
   private readonly viewForm$ = new BehaviorSubject<ViewForm>({ open: false, error: false, notice: null });
   private readonly repositoryList = repositoryList();
-  /** The revision form of each card, kept across renders so that its text stays. */
-  private readonly forms = new Map<string, HTMLFormElement>();
   /** Every milestone met on a card since the page opened: the choices of « Milestone » stay when one is selected. */
   private readonly milestones = new Map<number, Milestone>();
   private following: Subscription | null = null;
@@ -196,10 +218,10 @@ export class BoardPageElement extends ReactiveElement<Page> {
 
   protected state$(): Observable<Page> {
     return combineLatest([
-      this.board.state$(), this.busy$, this.launching$, this.messages$, this.revising$, this.repositories$, this.selection$, this.views$, this.viewForm$,
+      this.board.state$(), this.busy$, this.launching$, this.messages$, this.discussion$, this.repositories$, this.selection$, this.views$, this.viewForm$,
     ]).pipe(
-      map(([board, busy, launching, messages, revising, repositories, selection, views, viewForm]) => ({
-        board, busy, launching, messages, revising, repositories, selection, views, viewForm,
+      map(([board, busy, launching, messages, discussion, repositories, selection, views, viewForm]) => ({
+        board, busy, launching, messages, discussion, repositories, selection, views, viewForm,
       })),
     );
   }
@@ -210,7 +232,10 @@ export class BoardPageElement extends ReactiveElement<Page> {
     const selection = this.client === null ? parseSelection(query) : clientSelection(query, this.client);
     this.selection$.next(selection);
     this.views$.next(savedViews().load());
+    this.pushed = false;
+    this.discussion$.next(discussionOfAddress());
     super.connectedCallback();
+    window.addEventListener('popstate', this.onPopState);
     this.following?.unsubscribe();
     this.following = this.board.follow(boardFeed(), pageVisibility());
     if (this.sinceTicker !== null) clearInterval(this.sinceTicker);
@@ -221,6 +246,7 @@ export class BoardPageElement extends ReactiveElement<Page> {
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
+    window.removeEventListener('popstate', this.onPopState);
     this.following?.unsubscribe();
     this.following = null;
     if (this.sinceTicker !== null) clearInterval(this.sinceTicker);
@@ -370,7 +396,7 @@ export class BoardPageElement extends ReactiveElement<Page> {
     }
   }
 
-  protected render({ board, busy, launching, messages, revising, repositories, selection, views, viewForm }: Page): void {
+  protected render({ board, busy, launching, messages, discussion, repositories, selection, views, viewForm }: Page): void {
     fillRepositoryList(this.repositoryList, repositories);
     this.edits.repositories = repositories;
     if (localWrites() === (this.localNotice.firstChild !== null)) {
@@ -394,7 +420,7 @@ export class BoardPageElement extends ReactiveElement<Page> {
     const clients = selection.clients.length > 0 ? selection.clients.length : board.value.clients.length;
     this.summary.textContent = boardSummary(cards, clients);
 
-    const page = { busy, launching, messages, revising };
+    const page = { busy, launching, messages };
     if (selection.lanes === 'none') {
       for (const [c, nodes] of this.columns) {
         this.fillColumn(nodes, c, shown.get(c)!, countOf(c), page, 'h4');
@@ -405,12 +431,81 @@ export class BoardPageElement extends ReactiveElement<Page> {
       if (this.stateSlot.firstChild !== this.boardEl) {
         this.stateSlot.replaceChildren(this.boardEl);
       }
+    } else {
+      this.renderLanes(selection.lanes, shown, page);
+      if (this.stateSlot.firstChild !== this.lanesEl) {
+        this.stateSlot.replaceChildren(this.lanesEl);
+      }
+    }
+    this.renderPanel(board.value, discussion);
+    if (this.refocus !== null) {
+      const id = this.refocus;
+      this.refocus = null;
+      [...this.root.querySelectorAll<HTMLElement>('[data-opens-discussion]')].find((b) => b.dataset['opensDiscussion'] === id)?.focus();
+    }
+  }
+
+  /**
+   * Opens, keeps or removes the panel of `id`. The mode is read when the panel opens: answer for a card that offers « Répondre »,
+   * revision for one that offers « Traiter les remarques »; an item with no card or no mode closes it and removes the parameter.
+   */
+  private renderPanel(board: BoardView, id: string | null): void {
+    const card = id === null ? undefined : [...board.columns.values()].flat().find((c) => c.item.id === id);
+    if (this.panel !== null && (card === undefined || this.panel.id !== id)) {
+      this.panel.view.dispose();
+      this.panel.following?.unsubscribe();
+      this.panel.view.element.remove();
+      this.panel = null;
+    }
+    if (card === undefined || this.panel !== null) {
+      if (id !== null && card === undefined) this.leavePanel();
       return;
     }
-    this.renderLanes(selection.lanes, shown, page);
-    if (this.stateSlot.firstChild !== this.lanesEl) {
-      this.stateSlot.replaceChildren(this.lanesEl);
+    const offers = cardOffers(card.item, card.lastRun, { localWrites: localWrites(), repositories: this.edits.repositories }).map((o) => o.action);
+    const { item, lastRun } = card;
+    const handlers = {
+      close: () => this.closeDiscussion(),
+      revise: (request: string) => {
+        this.closeDiscussion();
+        void this.revise(item, request);
+      },
+    };
+    if (offers.includes('revise')) {
+      this.panel = { id: item.id, view: new DiscussionPanel(item, handlers), following: null };
+    } else if (offers.includes('answer') && lastRun.kind !== 'none') {
+      const { follow, following } = followConversation(lastRun.id);
+      this.panel = { id: item.id, view: new DiscussionPanel(item, handlers, follow), following };
+    } else {
+      this.leavePanel();
+      return;
     }
+    this.root.append(this.panel.view.element);
+    this.panel.view.focus();
+  }
+
+  /** No panel for the address: the parameter leaves it. */
+  private leavePanel(): void {
+    window.history.replaceState(window.history.state, '', discussionAddress(null));
+    this.pushed = false;
+    this.discussion$.next(null);
+  }
+
+  private openDiscussion(id: string): void {
+    window.history.pushState(window.history.state, '', discussionAddress(id));
+    this.pushed = true;
+    this.discussion$.next(id);
+  }
+
+  /** Closes the panel: back after its own push, the parameter removed from the address after a load with it. */
+  private closeDiscussion(): void {
+    if (this.pushed) {
+      window.history.back();
+    } else {
+      window.history.replaceState(window.history.state, '', discussionAddress(null));
+    }
+    this.pushed = false;
+    this.refocus = this.discussion$.value;
+    this.discussion$.next(null);
   }
 
   private renderFilters(view: BoardView | null, selection: Selection, views: readonly SavedView[], form: ViewForm): void {
@@ -610,7 +705,7 @@ export class BoardPageElement extends ReactiveElement<Page> {
         const active = this.root.activeElement;
         const key = active instanceof HTMLElement && node.contains(active) ? focusKey(active) : null;
         node.replaceChildren(
-          ...this.card(card, c, title, page.busy.has(card.item.id), page.launching.get(card.item.id), page.messages.get(card.item.id), page.revising.has(card.item.id)),
+          ...this.card(card, c, title, page.busy.has(card.item.id), page.launching.get(card.item.id), page.messages.get(card.item.id)),
         );
         if (active instanceof HTMLElement && active !== this.root.activeElement) {
           // a kept node gets its focus back; a rebuilt link or button gets it on its new node
@@ -628,7 +723,6 @@ export class BoardPageElement extends ReactiveElement<Page> {
     busy: boolean,
     launching: BoardAction | undefined,
     message: string | undefined,
-    revising: boolean,
   ): Node[] {
     const page = { localWrites: localWrites(), repositories: this.edits.repositories };
     const opened = this.opened.get(item.id);
@@ -681,14 +775,8 @@ export class BoardPageElement extends ReactiveElement<Page> {
     if (pr !== null) {
       nodes.push(h('p', { class: 'message' }, h('a', { href: pr, target: '_blank', rel: 'noopener' }, 'Voir la pull request')));
     }
-    if (column === 'awaiting-answer') {
-      nodes.push(h('p', { class: 'message' }, h('a', { href: 'requests' }, 'Répondre')));
-    }
     if (offers.length > 0) {
       nodes.push(h('div', { class: 'actions' }, ...offers.flatMap((o) => this.offer(item, o, busy, launching === o.action))));
-    }
-    if (revising) {
-      nodes.push(this.reviseForm(item));
     }
     nodes.push(h('div', { class: 'plan-edit' }, ...this.plans.of(item)), ...this.edits.of(item, busy));
     if (message !== undefined) {
@@ -767,14 +855,21 @@ export class BoardPageElement extends ReactiveElement<Page> {
    * and the first run of the repository of the card prepares its cluster project, the button says so.
    */
   private offer(item: BacklogItem, offer: ActionOffer, busy: boolean, launching: boolean): Node[] {
+    const { action } = offer;
+    if (action === 'answer') {
+      const el = h('button', { type: 'button', class: 'pos-button primary', 'data-opens-discussion': item.id }, ...iconLabel(ACTION_ICON.answer, ANSWER));
+      el.addEventListener('click', () => this.openDiscussion(item.id));
+      return [el];
+    }
     const preparing = launching && offer.action !== 'pull-request' && needsProjectPreparation(item.project, this.edits.repositories);
-    const el = h('button', { type: 'button', class: offer.primary ? 'pos-button primary' : 'pos-chip' }, ...iconLabel(ACTION_ICON[offer.action], preparing ? PREPARING_PROJECT : ACTION[offer.action]));
+    const el = h('button', { type: 'button', class: offer.primary ? 'pos-button primary' : 'pos-chip' }, ...iconLabel(ACTION_ICON[action], preparing ? PREPARING_PROJECT : ACTION[action]));
     if (preparing || (launching && offer.action === 'pull-request')) {
       el.setAttribute('aria-busy', 'true');
     }
+    if (action === 'revise') el.dataset['opensDiscussion'] = item.id;
     el.disabled = busy || !offer.enabled;
-    el.addEventListener('click', () => void this.act(item, offer.action));
-    const row = offer.action === 'confirm' || offer.action === 'pull-request' ? el : h('div', { class: 'offer' }, el, this.estimate(item, offer.action));
+    el.addEventListener('click', () => void this.act(item, action));
+    const row = action === 'confirm' || action === 'pull-request' ? el : h('div', { class: 'offer' }, el, this.estimate(item, action));
     return offer.reason === null ? [row] : [row, h('p', { class: 'message' }, disabledReason(offer.reason, offer, item))];
   }
 
@@ -787,9 +882,9 @@ export class BoardPageElement extends ReactiveElement<Page> {
     return el;
   }
 
-  private async act(item: BacklogItem, action: BoardAction): Promise<void> {
+  private async act(item: BacklogItem, action: Exclude<BoardAction, 'answer'>): Promise<void> {
     if (action === 'revise') {
-      this.setRevising(item.id, true);
+      this.openDiscussion(item.id);
       return;
     }
     this.setBusy(item.id, true);
@@ -815,45 +910,6 @@ export class BoardPageElement extends ReactiveElement<Page> {
       this.setLaunching(item.id, null);
     }
     this.setBusy(item.id, false);
-  }
-
-  /** The form « Traiter les remarques » of a card, built at its first opening. */
-  private reviseForm(item: BacklogItem): HTMLFormElement {
-    const existing = this.forms.get(item.id);
-    if (existing !== undefined) {
-      return existing;
-    }
-    const id = `revise-${++formIds}`;
-    const input = h('textarea', { id, rows: '3' });
-    const error = h('p', { class: 'error', id: `${id}-error`, hidden: '' });
-    const cancel = h('button', { type: 'button', class: 'pos-chip' }, 'Annuler');
-    const form = h(
-      'form',
-      { novalidate: '' },
-      h('div', {}, h('label', { for: id }, 'Corrections à apporter'), input, error),
-      h('div', { class: 'offer' }, h('button', { type: 'submit', class: 'pos-button primary' }, 'Lancer la révision'), cancel),
-    );
-    const close = (): void => {
-      this.forms.delete(item.id);
-      this.setRevising(item.id, false);
-    };
-    cancel.addEventListener('click', close);
-    form.addEventListener('submit', (e) => {
-      e.preventDefault();
-      const request = input.value.trim();
-      if (request === '') {
-        error.textContent = CORRECTIONS_REQUIRED;
-        error.hidden = false;
-        input.setAttribute('aria-invalid', 'true');
-        input.setAttribute('aria-describedby', error.id);
-        input.focus();
-        return;
-      }
-      close();
-      void this.revise(item, request);
-    });
-    this.forms.set(item.id, form);
-    return form;
   }
 
   private async assign(item: BacklogItem, project: string): Promise<void> {
@@ -899,10 +955,6 @@ export class BoardPageElement extends ReactiveElement<Page> {
     if (action === null) next.delete(id);
     else next.set(id, action);
     this.launching$.next(next);
-  }
-
-  private setRevising(id: string, open: boolean): void {
-    this.revising$.next(toggled(this.revising$.value, id, open));
   }
 
   private setMessage(id: string, message: string | null): void {

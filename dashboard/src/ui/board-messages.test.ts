@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { BacklogItem } from '../domain/backlog';
 import { COLUMNS, type ActionOffer, type DisabledReason } from '../domain/board';
 import {
+  answerNotRecorded,
+  answerRequired,
   boardReadFailure,
   CORRECTIONS_REQUIRED,
   disabledReason,
@@ -211,5 +213,23 @@ describe('The cause of a failed run on a card', () => {
   it('keeps the status alone for an unknown reason without step, and the step alone without summary', () => {
     expect(failureLine('failed', { step: null, reason: 'Other', summary: 'disk full' })).toBe('En échec : disk full');
     expect(failureLine('failed', { step: 'test', reason: null, summary: null })).toBe("En échec à l'étape test");
+  });
+});
+
+describe('Answer from the discussion panel', () => {
+  it('names the question in the text of an empty answer (Empty answer)', () => {
+    expect(answerRequired('Pour quel public ?')).toBe("Répondez à « Pour quel public ? » avant d'envoyer.");
+  });
+
+  it('names the question and says the server does not answer for an unreachable server (Answer fails)', () => {
+    expect(answerNotRecorded('Pour quel public ?', 'unreachable')).toBe(
+      "Votre réponse à « Pour quel public ? » n'est pas enregistrée : le serveur du tableau de bord ne répond pas. Votre réponse reste dans le formulaire ; vérifiez que le serveur tourne, puis envoyez de nouveau.",
+    );
+  });
+
+  it('names the question and says the server refused the answer for a rejected answer (Answer fails)', () => {
+    expect(answerNotRecorded('Pour quel public ?', 'rejected')).toBe(
+      "Votre réponse à « Pour quel public ? » n'est pas enregistrée : le serveur a refusé la réponse. Rechargez la page, la question a peut-être changé ; votre réponse reste dans le formulaire.",
+    );
   });
 });

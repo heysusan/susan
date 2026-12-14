@@ -29,7 +29,7 @@ Copiez ces états dans votre workflow, puis faites arriver votre étape de dépa
 | `check` | Étape de décision : elle lit l'entrée `reponse_1`. Sans réponse, elle échoue et mène à `ask` ; avec une réponse, elle mène à `use`. |
 | `ask` | Dépose la demande par l'opération `nexus.ask` du plugin. |
 | `pause` | Sort en code 75 pour arrêter le run. |
-| `use` | Votre suite : elle lit `{{.inputs.reponse_1}}`. |
+| `use` | Votre suite : elle lit la réponse dans `{{.inputs.reponse_1}}` (voir [Lire la réponse dans une commande](#lire-la-réponse-dans-une-commande)). |
 | `waiting` | État terminal en échec : le run attend une réponse. |
 | `err` | État terminal en échec : une erreur, la demande n'est pas partie. |
 
@@ -58,7 +58,17 @@ Si le dépôt échoue (aucun accusé dans les 10 secondes, aucun destinataire r�
 
 ## Répondre
 
-Ouvrez la vue « À traiter par vous » (`/requests` du tableau de bord) ou le lien de la notification. Choisissez une option ou écrivez votre réponse, puis envoyez. La première réponse est retenue ; une seconde est refusée. Les décisions et les triages d'échec qui restent sans réponse à l'échéance prennent l'option recommandée ; une validation n'est jamais décidée à votre place, elle reste ouverte et une alerte part.
+Répondez depuis l'une de ces trois entrées :
+
+- la vue « À traiter par vous » (`/requests` du tableau de bord) ;
+- le lien de la notification ;
+- l'onglet « Conversation » de la page du run, ou « Répondre » sur la carte du tableau, qui ouvre la même conversation dans un panneau.
+
+L'onglet « Conversation » montre les questions et les réponses de toute la chaîne de runs, dans l'ordre : le run d'origine et chacune de ses reprises affichent la même conversation. Une question encore ouverte y porte ses options et un champ de réponse libre. Une question déposée avant cette version s'affiche sans heure.
+
+Choisissez une option ou écrivez votre réponse, puis envoyez. La règle est la même dans les trois entrées : la première réponse est retenue, et une seconde est refusée, d'où qu'elle vienne. Les décisions et les triages d'échec qui restent sans réponse à l'échéance prennent l'option recommandée ; une validation n'est jamais décidée à votre place, elle reste ouverte et une alerte part.
+
+Une réponse envoyée depuis une page d'un autre site reçoit `403 cross_site_request` et n'est pas enregistrée ; la lecture de la conversation est gardée de la même façon. Le tableau de bord reconnaît une telle requête à son en-tête `Sec-Fetch-Site: cross-site` ou à un `Origin` dont l'hôte diffère du sien. Un client hors navigateur, sans ces en-têtes, est servi comme avant : `curl`, un script ou un agent.
 
 ## Reprendre le run
 
@@ -71,6 +81,20 @@ awf resume <run> --from check --input reponse_1=<réponse>
 `<run>` est l'identifiant du run, `<réponse>` votre réponse. Les étapes déjà terminées ne sont pas rejouées. La reprise repart de `check`, qui lit la réponse et mène à `use`.
 
 Reprenez toujours sur une étape déjà exécutée. `--from use` échoue avec `step not found in execution history`, parce que `use` n'a jamais tourné.
+
+## Lire la réponse dans une commande
+
+La réponse est un texte libre : une apostrophe, un `;` ou un `$(...)` y sont possibles. Écrite en clair dans une commande, `{{.inputs.reponse_1}}` casse la commande ou y exécute du texte. Faites-la passer par une variable du shell de l'étape, remplie par la fonction `escape` d'AWF :
+
+```yaml
+use:
+  type: step
+  command: REPONSE={{escape .inputs.reponse_1}}; printf 'ANSWER=%s\n' "$REPONSE"
+```
+
+Lisez ensuite `"$REPONSE"`, entre guillemets doubles, partout dans la commande. Avec la réponse `l'option B; echo $(id -u)`, la variable contient ce texte tel quel et rien ne s'exécute.
+
+Une clé `env:` sur l'étape ne fonctionne pas : awf l'ignore sans message, et la variable arrive vide (constaté avec awf 0.13.1).
 
 ## Poser plusieurs questions
 
@@ -88,4 +112,5 @@ Ajoutez une entrée et une étape de décision par question : `reponse_2` pour l
 | Le run finit sur `err` au lieu de `waiting` | Le dépôt de la demande n'a pas été acquitté. Le journal d'awf donne la cause : aucun destinataire réglé, ou aucun accusé dans les 10 secondes. | Vérifiez que `NEXUS_AGENT_SOCKET` ou `NEXUS_AGENT_ENDPOINT` est posée dans l'environnement d'awf et que `nexus-collector` tourne dans le pod, puis relancez le run. |
 | `operation "nexus.ask" not found` | Le plugin nexus n'est pas chargé, ou awf est antérieur à 0.11.8. | Lancez `awf plugin list` : le plugin `nexus` doit être `loaded`. Sinon, utilisez l'awf de l'image du run. |
 | `awf resume` répond `step not found in execution history` | `--from` désigne une étape qui n'a pas encore tourné. | Reprenez sur l'étape de décision, `check` dans le workflow type. |
+| La réponse renvoie `403 cross_site_request` | Elle part d'une page d'un autre site que le tableau de bord. | Répondez depuis le tableau de bord lui-même, ou par un client hors navigateur. |
 | La réponse est enregistrée mais le run ne reprend pas | La reprise a échoué (cluster injoignable, fichier d'état manquant). | Dans la vue « À traiter par vous », cliquez sur « Relancer la reprise ». Votre réponse est conservée. |

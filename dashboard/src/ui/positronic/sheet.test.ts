@@ -26,12 +26,12 @@ describe('POSITRONIC_SHEET', () => {
     expect(heights).toContain('36px');
   });
 
-  it('scales a pos-button pressed with the pointer to 0.97 in 160 ms on --pos-ease-out', async () => {
+  it('scales a pos-button pressed with the pointer to 0.97 in --pos-dur-press (160 ms) on --pos-ease-out', async () => {
     const pressed = await rulesFor('.pos-button:active:not(:focus-visible)');
     const transitions = (await rulesFor('.pos-button')).map((rule) => rule.style.getPropertyValue('transition'));
 
     expect(pressed.map((rule) => rule.style.getPropertyValue('transform'))).toContain('scale(0.97)');
-    expect(transitions.some((value) => /transform\s+160ms\s+var\(--pos-ease-out\)/.test(value))).toBe(true);
+    expect(transitions.some((value) => /transform\s+var\(--pos-dur-press\)\s+var\(--pos-ease-out\)/.test(value))).toBe(true);
   });
 
   // Requirement "Cartes de chiffres de l'accueil": each card has an icon box of 45 px.
@@ -81,12 +81,12 @@ describe('POSITRONIC_SHEET', () => {
   });
 
   // Scenario "Appui au pointeur": a chip pressed with the pointer gets the same feedback as a button.
-  it('scales a pos-chip pressed with the pointer to 0.97 in 160 ms on --pos-ease-out', async () => {
+  it('scales a pos-chip pressed with the pointer to 0.97 in --pos-dur-press (160 ms) on --pos-ease-out', async () => {
     const pressed = await rulesFor('.pos-chip:active:not(:focus-visible)');
     const transitions = (await rulesFor('.pos-chip')).map((rule) => rule.style.getPropertyValue('transition'));
 
     expect(pressed.map((rule) => rule.style.getPropertyValue('transform'))).toContain('scale(0.97)');
-    expect(transitions.some((value) => /transform\s+160ms\s+var\(--pos-ease-out\)/.test(value))).toBe(true);
+    expect(transitions.some((value) => /transform\s+var\(--pos-dur-press\)\s+var\(--pos-ease-out\)/.test(value))).toBe(true);
   });
 
   // Requirement "Mouvement réduit": the scale of a pressed chip does not animate.

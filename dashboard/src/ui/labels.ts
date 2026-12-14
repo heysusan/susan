@@ -3,7 +3,7 @@ import type { BoardAction, Column } from '../domain/board';
 import type { Run, RunRequest, RunStatus, SourceEntry, StepStatus } from '../domain/run';
 import type { ConnectionState } from '../application/ports';
 import type { LoadFailure } from '../application/usecases';
-import { ACCEPT_ICON, ARCHIVE_ICON, DRAFT_ICON, LAUNCH_ICON, PULL_REQUEST_ICON, READY_ICON, REVIEW_ICON, REVISE_ICON, SYNC_ICON } from './positronic/icons';
+import { ACCEPT_ICON, ARCHIVE_ICON, CONVERSATION_ICON, DRAFT_ICON, LAUNCH_ICON, PULL_REQUEST_ICON, READY_ICON, REVIEW_ICON, REVISE_ICON, SYNC_ICON } from './positronic/icons';
 
 /** Le glyphe double la couleur : un statut ne repose jamais sur la couleur seule. */
 export const STATUS: Record<RunStatus | StepStatus, { glyph: string; label: string }> = {
@@ -46,8 +46,8 @@ export const COLUMN: Record<Column, { glyph: string; label: string }> = {
   done: { glyph: '✓', label: 'Fait' },
 };
 
-/** Le libellé des actions d'une carte. */
-export const ACTION: Record<BoardAction, string> = {
+/** Le libellé des actions d'une carte qui lancent un workflow, et de « Prêt ». */
+export const ACTION: Record<Exclude<BoardAction, 'answer'>, string> = {
   draft: 'Rédiger le change',
   review: 'Faire relire',
   accept: 'Accepter',
@@ -70,7 +70,13 @@ export const ACTION_ICON: Record<BoardAction, string> = {
   archive: ARCHIVE_ICON,
   confirm: READY_ICON,
   'pull-request': PULL_REQUEST_ICON,
+  answer: CONVERSATION_ICON,
 };
+
+/** « Répondre » ouvre la discussion de la carte : il ne lance aucun workflow. */
+export const ANSWER = 'Répondre';
+
+export const actionLabel = (action: BoardAction): string => (action === 'answer' ? ANSWER : ACTION[action]);
 
 /** Le stade d'une carte du tableau, lu en texte. */
 export const STAGE = {

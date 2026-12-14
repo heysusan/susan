@@ -8,7 +8,11 @@ import (
 	"github.com/gplanchat/susan/internal/projects/domain"
 )
 
-var deadline = time.Date(2026, 11, 2, 9, 0, 0, 0, time.UTC)
+var (
+	deadline   = time.Date(2026, 11, 2, 9, 0, 0, 0, time.UTC)
+	askedAt    = time.Date(2026, 11, 1, 9, 0, 0, 123456789, time.UTC)
+	answeredAt = time.Date(2026, 11, 1, 9, 5, 0, 987654321, time.UTC)
+)
 
 func requestSpec() domain.RequestSpec {
 	return domain.RequestSpec{
@@ -84,11 +88,11 @@ func TestOnlyThreeKindsOfRequestExist(t *testing.T) {
 
 func TestTheFirstAnswerIsKeptAndTheSecondIsRefused(t *testing.T) {
 	r, _ := domain.NewRequest(requestSpec())
-	if err := r.Answer("sqlite"); err != nil {
+	if err := r.Answer("sqlite", answeredAt); err != nil {
 		t.Fatal(err)
 	}
 
-	err := r.Answer("postgres")
+	err := r.Answer("postgres", answeredAt)
 
 	var target *domain.AlreadyAnsweredError
 	if !errors.As(err, &target) || target.RequestID != "req-1" {
@@ -102,7 +106,7 @@ func TestTheFirstAnswerIsKeptAndTheSecondIsRefused(t *testing.T) {
 func TestAnEmptyAnswerIsRefusedAndTheRequestStaysOpen(t *testing.T) {
 	r, _ := domain.NewRequest(requestSpec())
 
-	err := r.Answer("  ")
+	err := r.Answer("  ", answeredAt)
 
 	var target *domain.InvalidRequestError
 	if !errors.As(err, &target) || target.Field != "answer" || r.State() != domain.RequestOpen {
@@ -116,7 +120,7 @@ func TestARequestIsDueOnceItsDeadlineIsReachedWhileOpen(t *testing.T) {
 	if r.Due(deadline.Add(-time.Second)) || !r.Due(deadline) {
 		t.Fatal("échéance mal calculée")
 	}
-	_ = r.Answer("sqlite")
+	_ = r.Answer("sqlite", answeredAt)
 	if r.Due(deadline.Add(time.Hour)) {
 		t.Fatal("une demande répondue n'échoit pas")
 	}
@@ -140,4 +144,45 @@ func TestOnlyADecisionOrATriageHasARecommendedOptionApplied(t *testing.T) {
 			t.Errorf("%s : %v", kind, !want)
 		}
 	}
+}
+
+func TestRequestKeepsItsAskedAndAnsweredTimes(t *testing.T) {
+	t.Run("an open request has the time of its question and no time of answer", func(t *testing.T) {
+		s := requestSpec()
+		s.AskedAt = askedAt
+		r, _ := domain.NewRequest(s)
+
+		if !r.AskedAt().Equal(askedAt) || !r.AnsweredAt().IsZero() {
+			t.Fatalf("asked at %v, answered at %v", r.AskedAt(), r.AnsweredAt())
+		}
+	})
+	t.Run("the answer records its time", func(t *testing.T) {
+		s := requestSpec()
+		s.AskedAt = askedAt
+		r, _ := domain.NewRequest(s)
+		if err := r.Answer("sqlite", answeredAt); err != nil {
+			t.Fatal(err)
+		}
+
+		if !r.AnsweredAt().Equal(answeredAt) || !r.AskedAt().Equal(askedAt) {
+			t.Fatalf("asked at %v, answered at %v", r.AskedAt(), r.AnsweredAt())
+		}
+	})
+	t.Run("a refused second answer keeps the time of the first", func(t *testing.T) {
+		r, _ := domain.NewRequest(requestSpec())
+		_ = r.Answer("sqlite", answeredAt)
+		_ = r.Answer("postgres", answeredAt.Add(time.Hour))
+
+		if !r.AnsweredAt().Equal(answeredAt) {
+			t.Fatalf("answered at %v", r.AnsweredAt())
+		}
+	})
+	t.Run("a request recorded without a time has zero times", func(t *testing.T) {
+		r, _ := domain.NewRequest(requestSpec())
+		_ = r.Answer("sqlite", time.Time{})
+
+		if !r.AskedAt().IsZero() || !r.AnsweredAt().IsZero() {
+			t.Fatalf("asked at %v, answered at %v", r.AskedAt(), r.AnsweredAt())
+		}
+	})
 }

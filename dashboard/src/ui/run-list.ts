@@ -16,7 +16,7 @@ tr[aria-selected="true"] td { background: var(--pos-accent-tint); }
 @media (hover: hover) and (pointer: fine) { tbody tr[aria-selected="true"]:hover td { background: var(--pos-accent-tint); } }
 tbody[data-live] > tr { transition: opacity 200ms var(--pos-ease-out), transform 200ms var(--pos-ease-out); }
 @starting-style { tbody[data-live] > tr { opacity: 0; transform: translateY(4px); } }
-tbody[data-live] > tr.flash { animation: pos-row-flash 600ms ease; }
+tbody[data-live] > tr.flash { animation: pos-row-flash var(--pos-dur-flash) ease; }
 @keyframes pos-row-flash { from { background-color: var(--pos-accent-tint); } }
 @media (prefers-reduced-motion: reduce) {
   tbody[data-live] > tr { transition: none; }

@@ -652,3 +652,22 @@ func TestTheStackCheckRouteAnswers401WithoutTheClientToken(t *testing.T) {
 		t.Errorf("l'opérateur est appelé %d fois", calls)
 	}
 }
+
+// Scenario "Question and answer": the conversation route belongs to the projects API, not to the relay.
+func TestConversationRouteIsNotRelayedToTheOperator(t *testing.T) {
+	op := newFakeOperator(t, jsonAnswer(http.StatusOK, `{}`))
+	a, _ := buildRelayDashboard(t, op.srv.URL)
+	srv := httptest.NewServer(a.handler)
+	t.Cleanup(srv.Close)
+
+	resp, body := relayCall(t, "GET", srv.URL+"/api/runs/r1/conversation", "", nil)
+	var c struct {
+		Entries *[]json.RawMessage `json:"entries"`
+	}
+	if resp.StatusCode != http.StatusOK || json.Unmarshal(body, &c) != nil || c.Entries == nil || len(*c.Entries) != 0 {
+		t.Errorf("statut %d, corps %q, attendu 200 et une conversation sans entrée", resp.StatusCode, body)
+	}
+	if calls, _ := op.received(); calls != 0 {
+		t.Errorf("l'opérateur est appelé %d fois", calls)
+	}
+}
