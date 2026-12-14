@@ -3,7 +3,7 @@ title: "Tools"
 description: "Every command and component of the Susan suite."
 ---
 
-All commands are written in Go and live in `cmd/` of the repository. `make install` at the root builds, tests and installs `nexusctl`, `nexusadm`, `nexushelm` and `harnessctl`, with their Claude Code hooks. `proxyctl` is a separate Go module in `proxyctl/` and installs on its own with `make -C proxyctl install`.
+All commands are written in Go and live in `cmd/` of the repository. `make -C nexus/infra install` installs `nexusctl`, `nexusadm` and `nexushelm`, with the nexus guard for Claude Code. `proxyctl` is a separate Go module in `proxyctl/` and installs on its own with `make -C proxyctl install`. `harnessctl` is a separate Go module in `harnessctl/`, published in the `heysusan/harnessctl` repository; it installs with `make -C harnessctl install`, or with the nexus commands through `make -C nexus/infra install`, run from a clean `main` branch of the main checkout.
 
 ## Commands for people
 
@@ -14,7 +14,7 @@ All commands are written in Go and live in `cmd/` of the repository. `make insta
 | [`nexusadm`](../commands/nexusadm/) | Homelab | Cluster administration: `node add` and `node remove`, `grant` for time-limited accesses, `secret` for the keyring, `audit` of the API server, `doctor` to check the nodes, `log` of the actions taken. |
 | [`nexusctl`](../commands/nexusctl/) | Homelab | `kubectl` with a chosen access, every call logged. |
 | [`nexushelm`](../commands/nexushelm/) | Homelab | `helm` with a chosen access, every call logged, Helm releases stored in Secrets. |
-| [`harnessctl`](../commands/harnessctl/) | All | Guard for Claude Code on your workstation: edits to agent rules after confirmation, and folders outside the project opened to an agent for 30 days at most. |
+| [`harnessctl`](../commands/harnessctl/) | All | Guard for Claude Code on your workstation, published in `heysusan/harnessctl`: confinement of the agent to the project folder, edits to the agent harness after confirmation, and folders outside the project opened to an agent for 30 days at most. |
 
 Actions that need cluster administration rights open a confirmation window on your desktop session.
 
