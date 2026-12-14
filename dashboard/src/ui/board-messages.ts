@@ -204,6 +204,7 @@ const RUN_OF_ACTION: Record<RunAction, string> = {
   apply: 'Réalisation des tâches',
   sync: 'Mise à jour des spécifications',
   archive: 'Archivage du change',
+  merge: 'Fusion du change',
 };
 
 const RUN_WORKFLOW: ReadonlyMap<string, string> = new Map(

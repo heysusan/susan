@@ -38,7 +38,7 @@ import { DiscussionPanel } from './discussion-panel';
 import { h, keyed, type Child } from './dom';
 import { ItemEdits } from './item-edits';
 import { milestoneTitle, PlanEdits } from './plan-edits';
-import { ACTION, ACTION_ICON, ANSWER, BLOCKED, COLUMN, REQUEST_STATUS, runHref, STAGE, STATUS, STOPPED_FOR_BUDGET } from './labels';
+import { ACTION, ACTION_ICON, actionLabel, ANSWER, BLOCKED, COLUMN, REQUEST_STATUS, runHref, STAGE, STATUS, STOPPED_FOR_BUDGET } from './labels';
 import { iconLabel } from './positronic/icons';
 import { POSITRONIC_SHEET } from './positronic/sheet';
 import { fillRepositoryList, repositoryList } from './project-field';
@@ -97,6 +97,17 @@ interface LaneNodes {
 const localWrites = (): boolean => document.documentElement.dataset['localWrites'] === 'true';
 /** The public address of the forge that the server writes on <html>; empty without forge. */
 const forgeUrl = (): string => document.documentElement.dataset['forgeUrl'] ?? '';
+
+/**
+ * The offers the card shows. ponytail: until « Fusionner » is wired on the card (task 6.1.2), `merge` shows as « Ouvrir la
+ * pull request » at « Pull request à ouvrir » and is hidden at the other stages.
+ */
+function shownOffers(item: BacklogItem, lastRun: BoardCard['lastRun'], page: Parameters<typeof cardOffers>[2]): ActionOffer[] {
+  return cardOffers(item, lastRun, page).flatMap((o) => {
+    if (o.action !== 'merge') return [o];
+    return pullRequestToOpen(item, lastRun) ? [{ ...o, action: 'pull-request' as const }] : [];
+  });
+}
 
 const PRIORITIES: readonly Priority[] = ['P0', 'P1', 'P2', 'P3'];
 const LANE_LABEL: Record<Lanes, string> = { none: 'Aucun', client: 'Par client', repository: 'Par dépôt', milestone: 'Par milestone', priority: 'Par priorité' };
@@ -736,7 +747,7 @@ export class BoardPageElement extends ReactiveElement<Page> {
   ): Node[] {
     const page = { localWrites: localWrites(), repositories: this.edits.repositories };
     const opened = this.opened.get(item.id);
-    const offers = cardOffers(item, lastRun, page).filter((o) => o.action !== 'pull-request' || opened === undefined);
+    const offers = shownOffers(item, lastRun, page).filter((o) => o.action !== 'pull-request' || opened === undefined);
     const p = item.progress;
     const repository = item.repository ?? projectLabel(item.project, this.edits.repositories) ?? 'Sans projet';
     const m = item.milestone;
@@ -875,7 +886,7 @@ export class BoardPageElement extends ReactiveElement<Page> {
       return [el];
     }
     const preparing = launching && offer.action !== 'pull-request' && needsProjectPreparation(item.project, this.edits.repositories);
-    const el = h('button', { type: 'button', class: offer.primary ? 'pos-button primary' : 'pos-chip' }, ...iconLabel(ACTION_ICON[action], preparing ? PREPARING_PROJECT : ACTION[action]));
+    const el = h('button', { type: 'button', class: offer.primary ? 'pos-button primary' : 'pos-chip' }, ...iconLabel(ACTION_ICON[action], preparing ? PREPARING_PROJECT : actionLabel(action)));
     if (preparing || (launching && offer.action === 'pull-request')) {
       el.setAttribute('aria-busy', 'true');
     }

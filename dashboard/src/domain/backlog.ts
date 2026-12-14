@@ -21,6 +21,17 @@ export interface BacklogItem {
   readonly progress: ChangeProgress | null;
   /** The last run of the item was cancelled for budget. */
   readonly stoppedForBudget?: boolean;
+  /** The last merge run of the item; absent or null without a merge link. */
+  readonly lastMerge?: LastMerge | null;
+}
+
+export interface LastMerge {
+  readonly run: string;
+  readonly branch: string;
+  /** Null while the merge run has no recorded end. */
+  readonly outcome: 'merged' | 'conflict' | 'tests_failed' | 'branch_moved' | 'main_moved' | 'forge_refused' | 'run_failed' | null;
+  /** HTTP status of the forge for `forge_refused`; null otherwise. */
+  readonly forgeStatus: number | null;
 }
 
 export type LastRun =

@@ -191,8 +191,8 @@ describe('cardOffers', () => {
       ]);
     });
 
-    it('offers nothing while the acceptance waits for its merge', () => {
-      expect(cardOffers(item({ progress: known({ draftingBranch: true, accepted: 'branch' }) }), none, local)).toEqual([]);
+    it('offers merge, primary, while the acceptance waits for its merge (Accepted in a run)', () => {
+      expect(cardOffers(item({ progress: known({ draftingBranch: true, accepted: 'branch' }) }), none, local)).toEqual([offer({ action: 'merge' })]);
     });
 
     it('offers confirm once accepted (Accepted on main)', () => {
@@ -233,15 +233,15 @@ describe('cardOffers', () => {
       expect(cardOffers(ready, none, local)).toEqual([offer({ action: 'apply', enabled: false, reason: 'no-project' })]);
     });
 
-    it('offers to open the pull request in in-progress once every task is applied on the build branch (All tasks applied in a run)', () => {
+    it('offers merge alone, primary, in in-progress once every task is applied on the build branch (All tasks applied in a run)', () => {
       const applied = item({ status: 'in-progress', runs: ['r1'], progress: accepted({ tasks: { done: 12, total: 12 }, changeBranch: 'feat/export-csv' }) });
-      expect(cardOffers(applied, completed, local)).toEqual([offer({ action: 'pull-request' })]);
+      expect(cardOffers(applied, completed, local)).toEqual([offer({ action: 'merge' })]);
       expect(pullRequestToOpen(applied, completed)).toBe(true);
     });
 
-    it('disables the opening of the pull request with no-build-branch while the forge shows no build branch', () => {
+    it('disables merge with no-build-branch while the forge shows no build branch (Build branch not yet on the forge)', () => {
       const applied = item({ status: 'in-progress', runs: ['r1'], progress: accepted({ tasks: { done: 12, total: 12 } }) });
-      expect(cardOffers(applied, completed, local)).toEqual([offer({ action: 'pull-request', enabled: false, reason: 'no-build-branch' })]);
+      expect(cardOffers(applied, completed, local)).toEqual([offer({ action: 'merge', enabled: false, reason: 'no-build-branch' })]);
     });
 
     it('offers apply in in-progress while tasks are open (Tasks still open)', () => {
@@ -272,12 +272,48 @@ describe('cardOffers', () => {
     });
 
     it('offers nothing in awaiting-answer without local writes (Ingress without the sign-in)', () => {
-      const page = { localWrites: false, repoProject: 'susan' };
+      const page = { localWrites: false };
       expect(cardOffers(item({ status: 'awaiting-answer', runs: ['r1'], progress: accepted() }), completed, page)).toEqual([]);
     });
 
     it('offers no launching action in in-review (Offers after the acceptance)', () => {
       expect(cardOffers(item({ status: 'in-review', progress: accepted() }), completed, local)).toEqual([]);
+    });
+
+    const reviewed = (tasks: { done: number; total: number }, lastMerge: BacklogItem['lastMerge']) =>
+      item({ status: 'in-review', runs: ['r1'], lastMerge, progress: accepted({ tasks, changeBranch: 'change/export-csv' }) });
+    const lastMerge = (outcome: NonNullable<BacklogItem['lastMerge']>['outcome']) => ({
+      run: 'm1',
+      branch: 'change/export-csv',
+      outcome,
+      forgeStatus: outcome === 'forge_refused' ? 405 : null,
+    });
+
+    it('offers merge, primary, in in-review with every task done and no last merge (Pull request opened by hand)', () => {
+      expect(cardOffers(reviewed({ done: 12, total: 12 }, null), completed, local)).toEqual([offer({ action: 'merge' })]);
+    });
+
+    it('offers merge, primary, in in-review with every task done after a refused merge (Merge refused with the pull request open)', () => {
+      expect(cardOffers(reviewed({ done: 12, total: 12 }, lastMerge('main_moved')), completed, local)).toEqual([offer({ action: 'merge' })]);
+    });
+
+    it.each(['branch_moved', 'forge_refused'] as const)('offers merge, primary, in in-review with every task done after the outcome %s', (outcome) => {
+      expect(cardOffers(reviewed({ done: 12, total: 12 }, lastMerge(outcome)), completed, local)).toEqual([offer({ action: 'merge' })]);
+    });
+
+    it.each(['conflict', 'tests_failed', 'run_failed'] as const)(
+      'offers merge, primary, in in-review with every task done after a retry ended %s (Retry ended on a conflict)',
+      (outcome) => {
+        expect(cardOffers(reviewed({ done: 12, total: 12 }, lastMerge(outcome)), completed, local)).toEqual([offer({ action: 'merge' })]);
+      },
+    );
+
+    it('offers nothing in in-review while a task is open (Refused merge with open tasks)', () => {
+      expect(cardOffers(reviewed({ done: 11, total: 12 }, lastMerge('main_moved')), completed, local)).toEqual([]);
+    });
+
+    it('offers nothing in in-review with an unknown progress', () => {
+      expect(cardOffers(item({ status: 'in-review', runs: ['r1'], lastMerge: lastMerge('main_moved'), progress: unknown }), completed, local)).toEqual([]);
     });
   });
 
@@ -330,8 +366,12 @@ describe('cardOffers', () => {
       ]);
     });
 
-    it.each(['branch', 'main'] as const)('offers nothing once the archive is on %s (Archived in a run)', (archived) => {
-      expect(cardOffers(delivered({ tasks: { done: 12, total: 12 }, archived }), completed, local)).toEqual([]);
+    it('offers merge, primary, while the archive waits for its merge (Archived in a run)', () => {
+      expect(cardOffers(delivered({ tasks: { done: 12, total: 12 }, archived: 'branch' }), completed, local)).toEqual([offer({ action: 'merge' })]);
+    });
+
+    it('offers nothing once the archive is on main', () => {
+      expect(cardOffers(delivered({ tasks: { done: 12, total: 12 }, archived: 'main' }), completed, local)).toEqual([]);
     });
   });
 
@@ -345,6 +385,10 @@ describe('cardOffers', () => {
     item({ status: 'in-progress', progress: known({ accepted: 'main', tasks: { done: 5, total: 12 } }) }),
     item({ status: 'done', progress: known({ accepted: 'main', tasks: { done: 12, total: 12 } }) }),
     item({ status: 'done', progress: known({ accepted: 'main', tasks: { done: 11, total: 12 } }) }),
+    item({ progress: known({ draftingBranch: true, accepted: 'branch' }) }),
+    item({ status: 'in-progress', progress: known({ accepted: 'main', tasks: { done: 12, total: 12 }, changeBranch: 'change/export-csv' }) }),
+    item({ status: 'in-review', lastMerge: null, progress: known({ accepted: 'main', tasks: { done: 12, total: 12 }, changeBranch: 'change/export-csv' }) }),
+    item({ status: 'done', progress: known({ accepted: 'main', tasks: { done: 12, total: 12 }, archived: 'branch' }) }),
   ];
 
   it.each([launched, running, pending])('offers nothing while the run is active (Active run)', (run) => {

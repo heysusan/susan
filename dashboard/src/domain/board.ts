@@ -64,7 +64,7 @@ export function pullRequestToOpen(item: BacklogItem, lastRun: LastRun): boolean 
   return item.status === 'in-progress' && !isActive(lastRun) && p?.known === true && p.tasks !== null && p.tasks.total > 0 && allTasksDone(p);
 }
 
-export type BoardAction = 'draft' | 'review' | 'accept' | 'revise' | 'apply' | 'sync' | 'archive' | 'confirm' | 'pull-request' | 'answer';
+export type BoardAction = 'draft' | 'review' | 'accept' | 'revise' | 'apply' | 'sync' | 'archive' | 'confirm' | 'pull-request' | 'merge' | 'answer';
 
 /** The actions that start a run of a workflow. */
 export type RunAction = Exclude<BoardAction, 'confirm' | 'pull-request' | 'answer'>;
@@ -77,6 +77,7 @@ export const WORKFLOW_OF = {
   apply: 'openspec-tdd/flow-apply',
   sync: 'openspec-tdd/flow-sync',
   archive: 'openspec-tdd/flow-archive',
+  merge: 'merge-change',
 } as const;
 
 export type DisabledReason =
@@ -142,6 +143,8 @@ export function cardOffers(
           // ponytail: flow-review of pack 0.11.0 runs on docs/propose-<change> in a run, but it puts its Blockers to a person,
           // and the board cannot show them yet. Pass null instead of 'review-not-in-runs' with change dashboard-review.
           return [offer('review', 'review-not-in-runs', 0, false), offer('accept'), offer('revise', null, 0, false)];
+        case 'accepted-on-branch':
+          return [offer('merge')];
         case 'accepted':
           return [offer('confirm')];
         default:
@@ -150,14 +153,24 @@ export function cardOffers(
     case 'ready':
     case 'in-progress':
       if (pullRequestToOpen(item, lastRun)) {
-        // pullRequestToOpen holds only on a known progress; its build branch is the head of the pull request.
-        return [offer('pull-request', p?.known === true && p.changeBranch !== null ? null : 'no-build-branch')];
+        // pullRequestToOpen holds only on a known progress; merge checks its build branch.
+        return [offer('merge', p?.known === true && p.changeBranch !== null ? null : 'no-build-branch')];
       }
       return [offer('apply', noProject ?? (allTasksDone(p) ? 'all-tasks-done' : null))];
     case 'awaiting-answer':
       return [offer('answer')];
+    case 'in-review':
+      // Whatever item.lastMerge holds (design D6): a failed merge leaves the item in review.
+      return p?.known === true && p.tasks !== null && p.tasks.total > 0 && allTasksDone(p) ? [offer('merge')] : [];
     case 'done':
-      return archiveStageOf(p) === 'none' ? [deliveredOffer('sync', p), deliveredOffer('archive', p)] : [];
+      switch (archiveStageOf(p)) {
+        case 'none':
+          return [deliveredOffer('sync', p), deliveredOffer('archive', p)];
+        case 'to-merge':
+          return [offer('merge')];
+        default:
+          return [];
+      }
     default:
       return [];
   }
