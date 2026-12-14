@@ -622,7 +622,7 @@ func mergeFacts(t *testing.T, op *fakeOp, state, branch string, outcome projdoma
 }
 
 // Spec project-items, requirements "Merge run kind" and "Recorded merge ends the item" (design D5): a merge link never starts
-// the item; only a merged outcome of change/<change> gives a merged pull request.
+// the item; only a merged outcome of a build branch of the change (design D6) gives a merged pull request.
 func TestFactsMerge(t *testing.T) {
 	t.Run("a running merge link does not start the item and the operator is not called", func(t *testing.T) {
 		op := newOp()
@@ -644,6 +644,7 @@ func TestFactsMerge(t *testing.T) {
 		prMerged bool
 	}{
 		{"forge webhook unreachable: a merged outcome of change/export-csv gives a merged pull request", "change/export-csv", projdomain.MergeMerged, true},
+		{"forge webhook unreachable: a merged outcome of the build branch feat/export-csv gives a merged pull request", "feat/export-csv", projdomain.MergeMerged, true},
 		{"merge of the archive: a merged outcome of docs/propose-export-csv gives no merged pull request", "docs/propose-export-csv", projdomain.MergeMerged, false},
 		{"main moved: a main_moved outcome of change/export-csv gives neither a merged pull request nor a start", "change/export-csv", projdomain.MergeMainMoved, false},
 	}

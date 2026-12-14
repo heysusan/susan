@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 
 	projapp "github.com/gplanchat/susan/internal/projects/application"
 	projdomain "github.com/gplanchat/susan/internal/projects/domain"
@@ -98,8 +99,8 @@ func (a RunActivity) Active(ctx context.Context, run projdomain.RunID) (bool, er
 // operator. A link stored before the kind existed gets the kind of the workflow of its run the first time the operator lists
 // that run; a run the operator does not list counts as a work run that left the queue and its link keeps no kind. When the last
 // work run the operator lists was cancelled for budget, the evidence carries StoppedForBudget and that run does not count as
-// started. A merge link never starts the item and is read without the operator: only a merged outcome of change/<change>
-// gives a merged pull request (design D5).
+// started. A merge link never starts the item and is read without the operator: only a merged outcome of a build branch of
+// the change (projdomain.ChangeBranches) gives a merged pull request (design D5, D6).
 type Facts struct {
 	Links interface {
 		projapp.RunLinks
@@ -130,7 +131,7 @@ func (f Facts) Facts(ctx context.Context, item *projdomain.Item) (projdomain.Evi
 			if err != nil {
 				return projdomain.Evidence{}, err
 			}
-			out.PRMerged = out.PRMerged || found && merge.Outcome == projdomain.MergeMerged && merge.Branch == "change/"+item.Change()
+			out.PRMerged = out.PRMerged || found && merge.Outcome == projdomain.MergeMerged && slices.Contains(projdomain.ChangeBranches(item.Change()), merge.Branch)
 			continue
 		}
 		if out.Started && last {
