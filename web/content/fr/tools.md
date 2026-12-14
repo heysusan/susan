@@ -3,7 +3,7 @@ title: "Outils"
 description: "Chaque commande et chaque composant de la suite Susan."
 ---
 
-Toutes les commandes sont écrites en Go et rangées dans `cmd/` du dépôt. `make install` à la racine compile, teste et installe `nexusctl`, `nexusadm`, `nexushelm` et `harnessctl`, avec leurs hooks pour Claude Code. `proxyctl` est un module Go à part, dans `proxyctl/`, et s'installe à part avec `make -C proxyctl install`.
+Toutes les commandes sont écrites en Go et rangées dans `cmd/` du dépôt. `make -C nexus/infra install` installe `nexusctl`, `nexusadm` et `nexushelm`, avec la garde nexus pour Claude Code. `proxyctl` est un module Go à part, dans `proxyctl/`, et s'installe à part avec `make -C proxyctl install`. `harnessctl` est un module Go à part, dans `harnessctl/`, publié dans le dépôt `heysusan/harnessctl` ; il s'installe avec `make -C harnessctl install`, ou avec les commandes de nexus par `make -C nexus/infra install`, lancé depuis la branche `main` sans modification du checkout principal.
 
 ## Commandes
 
@@ -14,7 +14,7 @@ Toutes les commandes sont écrites en Go et rangées dans `cmd/` du dépôt. `ma
 | [`nexusadm`](../commands/nexusadm/) | Homelab | Administration du cluster : `node add` et `node remove`, `grant` pour les accès à durée limitée, `secret` pour le trousseau, `audit` du serveur d'API, `doctor` pour contrôler les nœuds, `log` des actions faites. |
 | [`nexusctl`](../commands/nexusctl/) | Homelab | `kubectl` avec un accès désigné, chaque appel journalisé. |
 | [`nexushelm`](../commands/nexushelm/) | Homelab | `helm` avec un accès désigné, chaque appel journalisé, releases Helm rangées dans des Secrets. |
-| [`harnessctl`](../commands/harnessctl/) | Toutes | Garde de Claude Code sur votre poste : modifications des règles de l'agent après confirmation, et dossiers hors projet ouverts à un agent pour 30 jours au plus. |
+| [`harnessctl`](../commands/harnessctl/) | Toutes | Garde de Claude Code sur votre poste, publiée dans `heysusan/harnessctl`, qui confine l'agent au dossier du projet : modifications des règles de l'agent après confirmation, et dossiers hors projet ouverts à un agent pour 30 jours au plus. |
 
 Les actions qui demandent les droits d'administration du cluster ouvrent une fenêtre de confirmation sur votre session graphique.
 
