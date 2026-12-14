@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	costprices "github.com/gplanchat/susan/internal/costs/infrastructure/prices"
 	"log/slog"
 	"net"
 	"net/http"
@@ -193,6 +194,12 @@ func runDocker(ctx context.Context, cfg DockerConfig, log *slog.Logger) error {
 		Runs: db.Runs(), Projects: docker.Projects(cfg.Projects), Executor: executor, Workloads: executor, Vault: db.Vault(), Usage: db.Usage(),
 		Channel: plane, Requests: to.Requests, States: to.States, Reports: to.Reports, IDs: randomIDs{}, Clock: clockNow,
 	}
+	table, err := costprices.Load()
+	if err != nil {
+		return err
+	}
+	// A workstation prices no cluster time: the spend of a project is its tokens and their price.
+	deps.Budgets, deps.Spending = db.Budgets(), newSpending(db.Usage(), db.Runs(), table, nil)
 	withStacks(&deps, cfg, db, executor)
 	if deps.Stacks == nil {
 		log.Info("no folder of credentials: the runs with a stack are refused", "variable", "NEXUS_OPERATOR_CREDENTIALS_DIR")

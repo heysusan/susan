@@ -140,6 +140,10 @@ func TestTheDockerEngineStartsOnAWorkstationWithoutACluster(t *testing.T) {
 	if status, _ := call(http.MethodGet, "/v1/runs", ""); status != http.StatusOK {
 		t.Errorf("the API no longer answers after a failed run : %d", status)
 	}
+	// The budgets were never wired: GET /v1/budgets dereferenced a nil store and the connection closed.
+	if status, _ := call(http.MethodGet, "/v1/budgets", ""); status != http.StatusOK {
+		t.Errorf("GET /v1/budgets = %d, want 200", status)
+	}
 	if !strings.Contains(logs.String(), "local development") || !strings.Contains(logs.String(), "no collector") {
 		t.Errorf("the log does not say the configuration is for local development : %s", logs.String())
 	}

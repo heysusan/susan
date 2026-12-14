@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	costprices "github.com/gplanchat/susan/internal/costs/infrastructure/prices"
 	"log/slog"
 	"net"
 	"net/http"
@@ -152,12 +153,21 @@ func run(cfg Config, rest ctrlConfig, log *slog.Logger) error {
 	}
 	holder := &receiver{}
 	plane := controlplane.NewServer(holder, controlplane.NewTokenAuth(tokens), log)
+	table, err := costprices.Load()
+	if err != nil {
+		return err
+	}
+	usage := kube.NewUsageConfigMaps(reader, writer, log)
 	parts := kube.Parts{
 		Config: application.Config{
 			Limits: domain.Limits{Global: cfg.GlobalLimit, DefaultPerProject: cfg.ProjectLimit, PerProject: perProject(cfg.ProjectLimits)}, HeartbeatInterval: cfg.Heartbeat, Logger: log,
 		},
-		Executor: executor, Reserver: executor, Access: executor, Converter: compose.NewStackConverter(), Channel: plane, Usage: kube.NewUsageConfigMaps(reader, writer, log), Requests: to.Requests, States: to.States, Reports: to.Reports, IDs: randomIDs{}, Clock: clockNow, Log: log,
+		Executor: executor, Reserver: executor, Access: executor, Converter: compose.NewStackConverter(), Channel: plane, Usage: usage, Requests: to.Requests, States: to.States, Reports: to.Reports, IDs: randomIDs{}, Clock: clockNow, Log: log,
 		ModelNamespace: cfg.Namespace,
+		Budgets:        kube.NewBudgetConfigMaps(reader, writer, log),
+		Spending: func(runs application.RunRepository) application.Spending {
+			return newSpending(usage, runs, table, cfg.Rates)
+		},
 	}
 	if cfg.RegistryURL != "" {
 		parts.Images = registry.New(cfg.Registry, cfg.RegistryURL, nil)
