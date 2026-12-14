@@ -1,4 +1,4 @@
-import { from, map, type Observable } from 'rxjs';
+import { catchError, from, map, type Observable, of } from 'rxjs';
 import type { BudgetList } from '../application/budget';
 import { type CapGauge, type Gauge, gaugeOf } from '../domain/budget';
 import { budgetBoard } from './budget-services';
@@ -7,6 +7,13 @@ import { BUDGET_STATE } from './labels';
 import { ReactiveElement } from './reactive-element';
 
 const UNIT: Record<CapGauge['unit'], string> = { euros: 'Budget en euros', tokens: 'Budget en jetons' };
+
+const UNAVAILABLE: Gauge = {
+  kind: 'error',
+  code: 'budget_unavailable',
+  title: 'Budget indisponible',
+  hint: "Le tableau de bord ne joint pas l'API du budget : la dépense du projet n'est pas affichée. Rechargez la page dans une minute ; si le message reste, ouvrez la page Budget.",
+};
 
 export const budgetHref = (project: string): string => `/budget?project=${encodeURIComponent(project)}`;
 
@@ -45,7 +52,11 @@ export class BudgetGaugeElement extends ReactiveElement<Gauge> {
 
   protected state$(): Observable<Gauge> {
     const project = this.project;
-    return from(budgetBoard().list()).pipe(map((list) => gaugeOfList(list, project)));
+    // A budget API that does not answer leaves the board usable: the gauge says so instead of staying empty.
+    return from(budgetBoard().list()).pipe(
+      map((list) => gaugeOfList(list, project)),
+      catchError(() => of<Gauge>(UNAVAILABLE)),
+    );
   }
 
   protected render(gauge: Gauge): void {

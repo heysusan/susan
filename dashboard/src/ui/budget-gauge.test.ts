@@ -106,3 +106,22 @@ describe('<nexus-budget-gauge>', () => {
     expect(text).not.toMatch(/€|%/);
   });
 });
+
+class UnreachableBudgetGateway extends InMemoryBudgetGateway {
+  constructor() {
+    super([]);
+  }
+  override list = (): Observable<readonly BudgetEntry[]> => throwError(() => new GatewayUnreachableError());
+}
+
+describe('Budget gauge when the budget API does not answer', () => {
+  it('says the budget is unavailable and keeps the link to the Budget page', async () => {
+    configureBudget(new UnreachableBudgetGateway());
+    document.body.innerHTML = '<nexus-budget-gauge project="acme"></nexus-budget-gauge>';
+    await settle();
+    const root = document.body.firstElementChild!.shadowRoot!;
+
+    expect(plain(root.querySelector('[role="status"]')?.textContent)).toContain('Budget indisponible');
+    expect(root.querySelector('a')?.getAttribute('href')).toBe('/budget?project=acme');
+  });
+});
