@@ -648,9 +648,13 @@ func TestAClosedItemOfTheChangeIsNotRetained(t *testing.T) {
 		return []*domain.Item{closed, newProjectItem(t, "i2", "p1", "c")}, nil
 	}
 
-	got, err := r.svc.StartRunFor(context.Background(), runOrder("p1", "c", ""))
+	ctx := context.Background()
+	got, err := r.svc.StartRunFor(ctx, runOrder("p1", "c", ""))
 
 	if err != nil || got.Item != "i2" || got.ItemCreated {
 		t.Fatalf("started %+v, error %v", got, err)
+	}
+	if runs, _ := r.store.Links().LinksOf(ctx, "i2"); len(runs) != 1 || r.items.saves != 0 {
+		t.Errorf("runs of i2: %v, item saves %d", runs, r.items.saves)
 	}
 }

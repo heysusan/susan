@@ -20,6 +20,9 @@ func TestAnItemWithoutProjectGetsOneThroughPatch(t *testing.T) {
 
 	status, body, _ = r.do(t, "PATCH", "/items/item-1", map[string]any{"project": "other"})
 	problemOf(t, status, body, 409, "project_already_set")
+	if _, detail, _ := r.do(t, "GET", "/items/item-1", nil); objectOf(t, detail)["project"] != "susan" {
+		t.Errorf("the item lost its project after a 409: %s", detail)
+	}
 	status, body, _ = r.do(t, "PATCH", "/items/nope", map[string]any{"project": "susan"})
 	problemOf(t, status, body, 404, "item_not_found")
 	status, body, _ = r.doRaw(t, "PATCH", "/items/item-1", []byte("{"))
@@ -45,7 +48,9 @@ func TestAClosedItemLeavesTheListButStaysReadable(t *testing.T) {
 		t.Errorf("the list holds %d items, want 1 (the closed one left)", n)
 	}
 	_, body, _ = r.do(t, "GET", "/items?includeClosed=true", nil)
-	listedItem(t, body, "item-1")
+	if listed := listedItem(t, body, "item-1"); listed["closeReason"] != "test item" {
+		t.Errorf("includeClosed lists the item without its reason: %v", listed)
+	}
 	status, body, _ = r.do(t, "GET", "/items/item-1", nil)
 	if status != 200 || objectOf(t, body)["closeReason"] != "test item" {
 		t.Errorf("detail: %d %s", status, body)
@@ -53,6 +58,9 @@ func TestAClosedItemLeavesTheListButStaysReadable(t *testing.T) {
 
 	status, body, _ = r.do(t, "POST", "/items/item-1/closure", map[string]any{})
 	problemOf(t, status, body, 409, "item_closed")
+	if _, detail, _ := r.do(t, "GET", "/items/item-1", nil); objectOf(t, detail)["closeReason"] != "test item" || objectOf(t, detail)["closedAt"] != closed["closedAt"] {
+		t.Errorf("the closure changed after a 409: %s", detail)
+	}
 	status, body, _ = r.do(t, "POST", "/items/item-2/closure", map[string]any{})
 	if status != 200 {
 		t.Errorf("closure without reason: %d %s, want 200", status, body)

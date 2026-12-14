@@ -29,6 +29,8 @@ func templateLabels(t *testing.T, objects []unstructured.Unstructured, name stri
 // On nexus, the dashboard pod accepts TCP 8090 from the ingress controller (Traefik, namespace ingress) and from the
 // operator only. A pod of the cluster that calls the Service directly would otherwise skip the forwardAuth of the Ingress
 // and write with NEXUS_DASHBOARD_SSO on. The kubelet (probes, port-forward) is not subject to the policy.
+// Scenario « Policy on nexus » (spec service-sign-on, « NetworkPolicy of the dashboard pod »); the operator peer keeps the
+// Service path open to the operator (« Callers that are not browsers »).
 func TestTheDashboardPolicyAdmitsOnlyTheIngressControllerAndTheOperator(t *testing.T) {
 	objects := render(t, nexusValues...)
 	policy := find(objects, "NetworkPolicy", "nexus-dashboard")
@@ -68,6 +70,7 @@ func TestTheDashboardPolicyAdmitsOnlyTheIngressControllerAndTheOperator(t *testi
 	}
 }
 
+// Scenario « Default values » (spec service-sign-on, « NetworkPolicy of the dashboard pod »).
 func TestTheDefaultValuesRenderNoDashboardPolicy(t *testing.T) {
 	if policy := find(render(t), "NetworkPolicy", "nexus-dashboard"); policy != nil {
 		t.Errorf("NetworkPolicy nexus-dashboard rendered with the default values: %v", policy.Object)
@@ -75,6 +78,7 @@ func TestTheDefaultValuesRenderNoDashboardPolicy(t *testing.T) {
 }
 
 // An enabled policy without the namespace of the ingress controller would cut the Ingress off: the render fails.
+// Scenario « Policy without ingress namespace » (spec service-sign-on, « NetworkPolicy of the dashboard pod »).
 func TestTheDashboardPolicyWithoutIngressNamespaceFailsTheRender(t *testing.T) {
 	values := filepath.Join(t.TempDir(), "values-netpol.yaml")
 	if err := os.WriteFile(values, []byte("dashboard:\n  networkPolicy:\n    enabled: true\n    ingressNamespace: \"\"\n"), 0o600); err != nil {
