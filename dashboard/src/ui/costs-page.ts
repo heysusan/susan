@@ -23,10 +23,10 @@ function clusterCell(c: Cost): string {
   return c.cluster.status === 'priced' ? formatEuros(c.cluster.amountMicros) : clusterLine(c);
 }
 
-function table(caption: string, columns: readonly string[], rows: readonly (readonly Child[])[]): HTMLElement {
+function table(caption: string, columns: readonly string[], rows: readonly (readonly Child[])[], className = ''): HTMLElement {
   return h(
     'table',
-    {},
+    className === '' ? {} : { class: className },
     h('caption', { class: 'sr-only' }, caption),
     h('thead', {}, h('tr', {}, ...columns.map((c) => h('th', { scope: 'col' }, c)))),
     h('tbody', {}, ...rows.map(([first = '', ...rest]) => h('tr', {}, h('th', { scope: 'row' }, first), ...rest.map((v) => h('td', {}, v))))),
@@ -79,7 +79,15 @@ export class CostsPageElement extends ReactiveElement<View<MonthCosts>> {
         { class: 'tables' },
         section(
           'Par projet',
-          table('Coûts par projet', ['Projet', 'Modèle', 'Cluster', 'Total', 'Jetons'], m.projects.map((p) => [h('span', {}, p.project, ' ', h('nexus-budget-gauge' as 'div', { project: p.project })), formatEuros(p.cost.modelMicros), clusterCell(p.cost), formatEuros(p.cost.totalMicros), formatTokens(p.cost.tokens)])),
+          // The gauges of a project have their own column, wide enough for their figures: in the column of the name they
+          // broke into one word per line.
+          table(
+            'Coûts par projet',
+            ['Projet', 'Modèle', 'Cluster', 'Total', 'Jetons', 'Budget'],
+            m.projects.map((p) => [p.project, formatEuros(p.cost.modelMicros), clusterCell(p.cost), formatEuros(p.cost.totalMicros), formatTokens(p.cost.tokens), h('nexus-budget-gauge' as 'div', { project: p.project })]),
+            'projects',
+          ),
+          true,
         ),
         section(
           'Par modèle',
@@ -89,8 +97,8 @@ export class CostsPageElement extends ReactiveElement<View<MonthCosts>> {
           'Changes les plus coûteux',
           table(
             'Les dix changes les plus coûteux du mois',
-            ['Change', 'Modèle', 'Cluster', 'Total', 'Runs'],
-            m.changes.slice(0, TOP_CHANGES).map((ch) => [ch.change, formatEuros(ch.cost.modelMicros), clusterCell(ch.cost), formatEuros(ch.cost.totalMicros), String(ch.cost.runs)]),
+            ['Change', 'Modèle', 'Cluster', 'Total', 'Jetons', 'Runs'],
+            m.changes.slice(0, TOP_CHANGES).map((ch) => [ch.change, formatEuros(ch.cost.modelMicros), clusterCell(ch.cost), formatEuros(ch.cost.totalMicros), formatTokens(ch.cost.tokens), String(ch.cost.runs)]),
           ),
           true,
         ),

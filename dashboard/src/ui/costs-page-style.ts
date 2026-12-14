@@ -27,6 +27,8 @@ export const STYLE = `
   tbody th { font-size: var(--pos-fs-body); font-weight: 600; color: var(--pos-ink); }
   tbody tr:last-child td, tbody tr:last-child th { border-bottom: 0; }
   .muted { color: var(--pos-muted); }
+  /* la colonne Budget porte deux jauges et leurs chiffres : elle prend la place que les montants n'occupent pas */
+  .projects th:last-child { width: 42%; }
 
   .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
   .empty { padding: var(--pos-s6) 0; color: var(--pos-muted); }

@@ -116,9 +116,9 @@ const tableWith = (columns: string[]): HTMLTableElement => {
 const cells = (row: Element): string[] => [...row.querySelectorAll('th, td')].map((c) => norm(c.textContent));
 const bodyRows = (table: HTMLTableElement): Element[] => [...table.querySelectorAll('tbody tr')];
 
-const PROJECT_COLUMNS = ['Projet', 'Modèle', 'Cluster', 'Total', 'Jetons'];
+const PROJECT_COLUMNS = ['Projet', 'Modèle', 'Cluster', 'Total', 'Jetons', 'Budget'];
 const MODEL_COLUMNS = ['Modèle', 'Coût', 'Jetons'];
-const CHANGE_COLUMNS = ['Change', 'Modèle', 'Cluster', 'Total', 'Runs'];
+const CHANGE_COLUMNS = ['Change', 'Modèle', 'Cluster', 'Total', 'Jetons', 'Runs'];
 
 describe('<nexus-costs-page>', () => {
   it('reads the current UTC month of the clock and names it in French in its heading', async () => {
@@ -138,10 +138,10 @@ describe('<nexus-costs-page>', () => {
   it('shows the costs by project in a table with a header for each column and separate model, cluster and total cells', async () => {
     await mount();
     const table = tableWith(PROJECT_COLUMNS);
-    expect(table.querySelectorAll('thead th')).toHaveLength(5);
+    expect(table.querySelectorAll('thead th')).toHaveLength(6);
     const [susan, park] = bodyRows(table).map(cells);
-    expect(susan).toEqual(['susan', '1,20 €', '0,04 €', '1,24 €', '182 k jetons']);
-    expect(park).toEqual(['park', '1,20 €', 'tarif non configuré', '1,20 €', '182 k jetons']);
+    expect(susan).toEqual(['susan', '1,20 €', '0,04 €', '1,24 €', '182 k jetons', '']);
+    expect(park).toEqual(['park', '1,20 €', 'tarif non configuré', '1,20 €', '182 k jetons', '']);
   });
 
   it('shows the costs by model in a table with a header for each column and no cluster column', async () => {
@@ -161,10 +161,10 @@ describe('<nexus-costs-page>', () => {
   it('shows the changes in a table with a header for each column and separate model, cluster and total cells', async () => {
     await mount();
     const table = tableWith(CHANGE_COLUMNS);
-    expect(table.querySelectorAll('thead th')).toHaveLength(5);
+    expect(table.querySelectorAll('thead th')).toHaveLength(6);
     const [costing, csv] = bodyRows(table).map(cells);
-    expect(costing).toEqual(['usage-costing', '1,20 €', '0,04 €', '1,24 €', '2']);
-    expect(csv).toEqual(['export-csv', '1,20 €', 'aucune ressource réservée', '1,20 €', '1']);
+    expect(costing).toEqual(['usage-costing', '1,20 €', '0,04 €', '1,24 €', '182 k jetons', '2']);
+    expect(csv).toEqual(['export-csv', '1,20 €', 'aucune ressource réservée', '1,20 €', '182 k jetons', '1']);
   });
 
   it('shows the first ten of twelve changes, in the order of the month', async () => {
@@ -189,10 +189,13 @@ describe('<nexus-costs-page>', () => {
     expect(root.querySelector('table')).toBeNull();
   });
 
-  it('holds the gauge of its project in each row of the table by project, with its figures', async () => {
+  it('holds the gauge of its project in the column « Budget » of each row, in a table as wide as the page', async () => {
     await mount();
-    const rows = bodyRows(tableWith(PROJECT_COLUMNS));
-    const gauges = rows.map((r) => r.querySelector('nexus-budget-gauge'));
+    const projects = tableWith(PROJECT_COLUMNS);
+    const rows = bodyRows(projects);
+    expect(rows.map((r) => r.querySelector('th')?.querySelector('nexus-budget-gauge'))).toEqual([null, null]);
+    expect(projects.closest('section')?.classList.contains('wide')).toBe(true);
+    const gauges = rows.map((r) => r.lastElementChild?.querySelector('nexus-budget-gauge'));
     expect(gauges.map((g) => g?.getAttribute('project'))).toEqual(['susan', 'park']);
     expect(plain(gauges[0]!.shadowRoot?.textContent)).toContain("10,00 € sur 50,00 € · 20 % · jusqu'au 31 déc.");
     expect(plain(gauges[1]!.shadowRoot?.textContent)).toContain('Aucun plafond');
