@@ -142,7 +142,7 @@ func build(cfg Config, forge application.Forge, log *slog.Logger) (*app, error) 
 		Runs: wiring.CostRuns{Repo: runs.repo}, Items: wiring.CostItems{Items: db.Items(), Links: links},
 		Prices: table, Rates: cfg.Rates, Now: time.Now,
 	}
-	svc.RunFacts = wiring.RunFacts{Repo: runs.repo, Workflows: runs.workflows}
+	svc.RunFacts = wiring.RunFacts{Repo: runs.repo, Workflows: runs.workflows, Read: runs.bootstrapped.Load}
 	svc.Costs = wiring.EstimateCosts{Repo: runs.repo, Prices: table, Rates: cfg.Rates, Now: time.Now}
 
 	mux := http.NewServeMux()

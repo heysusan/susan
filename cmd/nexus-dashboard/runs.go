@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"sync/atomic"
 	"time"
 
 	runsapp "github.com/gplanchat/susan/internal/runs/application"
@@ -32,7 +33,7 @@ type runsAPI struct {
 	publisher    runsapp.EventPublisher // what the sync of the runs publishes to
 	workflows    runsapp.WorkflowSource // the definitions of the workflows of the runs of the operator
 	handler      http.Handler
-	bootstrapped bool
+	bootstrapped atomic.Bool           // set once the operator was read: before, an unlisted run is unknown, not missing
 	after        func(context.Context) // when set, called by poll after each read of the operator that succeeded
 }
 
@@ -71,9 +72,9 @@ func (r *runsAPI) routes(mux *http.ServeMux) {
 
 // once reads the operator: the first time as a bootstrap, afterwards as an update.
 func (r *runsAPI) once(ctx context.Context) error {
-	if !r.bootstrapped {
+	if !r.bootstrapped.Load() {
 		err := r.sync.Bootstrap(ctx)
-		r.bootstrapped = r.sync.Status().Available
+		r.bootstrapped.Store(r.sync.Status().Available)
 		return err
 	}
 	return r.sync.Execute(ctx)

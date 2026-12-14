@@ -54,6 +54,10 @@ const archiveFolder = "openspec/changes/archive"
 func (r *ChangeReader) Progress(ctx context.Context, project, change string) (projapp.ChangeProgress, error) {
 	repository, ok := r.repository(project)
 	if !ok {
+		if d, loads := r.Directory.(interface{ Loaded() bool }); loads && !d.Loaded() {
+			// Before the first read of the projects (a restart), no project is listed yet: not untracked, unknown for now.
+			return projapp.ChangeProgress{Known: false, Reason: projapp.ForgeUnavailable}, nil
+		}
 		return projapp.ChangeProgress{Known: false, Reason: projapp.UntrackedProject}, nil
 	}
 	key := repository + "\x00" + change

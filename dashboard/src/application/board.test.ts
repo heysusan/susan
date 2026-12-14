@@ -377,6 +377,20 @@ describe('ChangeBoard.launch', () => {
     expect(cardOf(board.current, 'Export')?.lastRun).toEqual({ kind: 'none' });
   });
 
+  it.each([
+    [503, 'budget_unreadable'],
+    [409, 'budget_exhausted'],
+  ])('gives not-started with the refusal of the operator on a %i %s', async (status, code) => {
+    const { gateway, board } = setup();
+    const idea = item('Export');
+    gateway.items = [idea];
+    await board.refresh();
+    const refusal = { title: 'La dépense du projet « susan-dev » ne peut pas être lue', hint: 'Retirez ce plafond sur la page Budget du projet.' };
+    gateway.startError = new GatewayRejectedError(status, code, refusal);
+
+    expect(await board.launch(idea, 'draft')).toEqual({ kind: 'not-started', refusal });
+  });
+
   it('gives run-active on a 409 run_active, keeps the card in its column and reads the items again', async () => {
     const { gateway, board } = setup();
     const ready = item('Export', { status: 'ready' });
@@ -424,6 +438,42 @@ describe('ChangeBoard.launch', () => {
     const idea = item('Export');
     gateway.startError = new GatewayRejectedError(403, 'cross_site_request');
     expect(await board.launch(idea, 'draft')).toEqual({ kind: 'failed', reason: 'cross-site' });
+  });
+});
+
+describe('ChangeBoard.refresh after an incomplete read', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('reads again while a run is not found or a progress is unavailable, then stops once the board is complete', async () => {
+    const { gateway, runs, board } = setup();
+    gateway.items = [item('Audit', { status: 'in-progress', runs: ['run-1'], progress: { known: false, reason: 'forge-unavailable' } })];
+
+    await board.refresh();
+    expect(gateway.reads).toBe(1);
+    await vi.advanceTimersByTimeAsync(M.BOARD_RETRY_MS);
+    expect(gateway.reads).toBe(2);
+
+    runs.statuses.set('run-1', 'completed');
+    gateway.items = [item('Audit', { status: 'in-progress', runs: ['run-1'] })];
+    await vi.advanceTimersByTimeAsync(M.BOARD_RETRY_MS);
+    expect(gateway.reads).toBe(3);
+    await vi.advanceTimersByTimeAsync(10 * M.BOARD_RETRY_MS);
+    expect(gateway.reads).toBe(3);
+  });
+
+  it('stops after BOARD_RETRIES reads when the board stays incomplete', async () => {
+    const { gateway, board } = setup();
+    gateway.items = [item('Audit', { status: 'in-progress', runs: ['run-gone'] })];
+
+    await board.refresh();
+    await vi.advanceTimersByTimeAsync(20 * M.BOARD_RETRY_MS);
+
+    expect(gateway.reads).toBe(1 + M.BOARD_RETRIES);
   });
 });
 

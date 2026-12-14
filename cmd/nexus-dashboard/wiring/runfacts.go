@@ -16,12 +16,29 @@ import (
 type RunFacts struct {
 	Repo      runsapp.RunRepository
 	Workflows runsapp.WorkflowSource
+	// Read says whether the runs of the operator were read once; nil counts as read. Before that read, an unlisted run is
+	// unknown, not missing.
+	Read func() bool
+}
+
+// RunsNotReadError means the runs of the operator have not been read once since the dashboard started: a run cannot be
+// told missing yet.
+type RunsNotReadError struct{}
+
+func (*RunsNotReadError) Error() string {
+	return "The runs of the operator have not been read yet since the dashboard started."
 }
 
 func (r RunFacts) Run(ctx context.Context, id projdomain.RunID) (projapp.RunFact, bool, error) {
 	run, found, err := r.Repo.Find(ctx, rundomain.RunID(id))
-	if err != nil || !found {
+	if err != nil {
 		return projapp.RunFact{}, false, err
+	}
+	if !found {
+		if r.Read != nil && !r.Read() {
+			return projapp.RunFact{}, false, &RunsNotReadError{}
+		}
+		return projapp.RunFact{}, false, nil
 	}
 	fact := projapp.RunFact{Status: string(run.Status()), StartedAt: run.StartedAt(), FinishedAt: run.FinishedAt(), Workflow: run.Workflow()}
 	if step, failed := run.FailedStep(); failed {

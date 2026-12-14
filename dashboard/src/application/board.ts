@@ -87,6 +87,20 @@ function stepped(card: BoardCard, e: StepEvent): BoardCard {
 /** How often a visible page reads the items, so that a merge made by hand on the forge shows without an event. */
 export const BOARD_POLL_MS = 60_000;
 
+/**
+ * Right after a restart of the dashboard, a board read can lack the runs or the progress it has not read yet. The page reads
+ * again after `BOARD_RETRY_MS`, `BOARD_RETRIES` times at most, until a read is complete.
+ */
+export const BOARD_RETRY_MS = 5_000;
+export const BOARD_RETRIES = 3;
+
+/** Whether a read lacks a run the server lists or a progress the forge gives. */
+function incomplete(board: KanbanBoard): boolean {
+  return board.columns.some((c) =>
+    c.cards.some((card) => card.lastRun?.status === null || (card.item.progress?.known === false && card.item.progress.reason === 'forge-unavailable')),
+  );
+}
+
 /** Whether the page is visible: emits the current visibility at subscription, then each change. */
 export interface PageVisibility {
   readonly visible$: Observable<boolean>;
@@ -147,6 +161,9 @@ export class ChangeBoard {
   private limits = new Map<Column, number>();
   /** The number of the last read: a read that answers after a later one is dropped. */
   private reads = 0;
+  /** The reads again left after an incomplete read, and the one waiting. */
+  private retriesLeft = BOARD_RETRIES;
+  private retry: ReturnType<typeof setTimeout> | null = null;
   /** One read of the milestones per repository for the life of the board; a failed read is forgotten. */
   private readonly milestoneLists = new Map<string, Promise<MilestoneList | null>>();
 
@@ -233,13 +250,31 @@ export class ChangeBoard {
       const board = await firstValueFrom(this.kanban.board(this.filter, Math.max(CARDS_PER_STEP, ...this.limits.values())));
       if (read === this.reads) {
         this.subject.next({ kind: 'ready', value: this.viewOf(board) });
+        this.retryIf(incomplete(board));
       }
     } catch (error) {
       const reason = backlogFailureOf(error);
       if (read === this.reads && this.current.kind !== 'ready') {
         this.subject.next({ kind: 'failed', reason: reason === 'unreachable' ? 'unreachable' : 'rejected' });
+        this.retryIf(true);
       }
     }
+  }
+
+  /** Reads again in `BOARD_RETRY_MS` after an incomplete read, while retries are left; a complete read resets them. */
+  private retryIf(needed: boolean): void {
+    if (!needed) {
+      this.retriesLeft = BOARD_RETRIES;
+      return;
+    }
+    if (this.retry !== null || this.retriesLeft === 0) {
+      return;
+    }
+    this.retriesLeft--;
+    this.retry = setTimeout(() => {
+      this.retry = null;
+      void this.refresh();
+    }, BOARD_RETRY_MS);
   }
 
   private limitOf(column: Column): number {
@@ -400,6 +435,10 @@ export class ChangeBoard {
       return { kind: 'started', runId };
     } catch (error) {
       if (error instanceof GatewayRejectedError && error.code === 'run_not_started') {
+        return { kind: 'not-started', refusal: error.refusal };
+      }
+      if (error instanceof GatewayRejectedError && (error.code === 'budget_unreadable' || error.code === 'budget_exhausted') && error.refusal !== null) {
+        // The operator refused the run for the budget of the project: its title and hint say what to change.
         return { kind: 'not-started', refusal: error.refusal };
       }
       if (error instanceof GatewayRejectedError && error.code === 'run_active') {

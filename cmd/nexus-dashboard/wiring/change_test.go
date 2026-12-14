@@ -738,3 +738,26 @@ func TestChangeReaderReadsTheForgeConcurrently(t *testing.T) {
 		t.Errorf("progress = %+v", progress)
 	}
 }
+
+// unloadedDirectory is the directory of the projects before its first read from the operator: it lists no project yet.
+type unloadedDirectory struct{}
+
+func (unloadedDirectory) Repository(string) (string, bool) { return "", false }
+func (unloadedDirectory) Loaded() bool                      { return false }
+
+// Right after a restart, before the list of the projects is read from the operator, a project is not untracked: its
+// progress is unknown for the moment, and the card says to reload instead of telling to declare the project.
+func TestChangeReaderBeforeTheDirectoryIsRead(t *testing.T) {
+	forge := newChangeForge()
+	forge.branch("main")
+	r := &ChangeReader{Files: forge, Directory: unloadedDirectory{}, TTL: 30 * time.Second, Now: startClock().Now}
+
+	got, err := r.Progress(context.Background(), "susan-dev", "export-csv")
+
+	if err != nil {
+		t.Fatalf("err = %v, want nil", err)
+	}
+	if got.Known || got.Reason != projapp.ForgeUnavailable {
+		t.Errorf("progress = %+v, want unknown with reason %q", got, projapp.ForgeUnavailable)
+	}
+}

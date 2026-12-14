@@ -2,6 +2,7 @@ package wiring_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -127,5 +128,24 @@ func TestRunFactsGiveTheStepOfAnActiveRunAndItsTotalFromTheDefinition(t *testing
 	}
 	if got.CurrentStep != "test" || got.StepsDone != 2 || got.StepsTotal != 0 {
 		t.Errorf("fact %+v, want step test, 2 done, total unknown (0)", got)
+	}
+}
+
+// Right after a restart, before the runs of the operator are read once, an unlisted run is not « introuvable »: the read
+// fails with RunsNotReadError, and the card shows the failure instead of a run that does not exist.
+func TestRunFactsBeforeTheRunsAreReadOnce(t *testing.T) {
+	ctx := context.Background()
+	read := false
+	facts := wiring.RunFacts{Repo: runmemory.NewRepository(), Read: func() bool { return read }}
+
+	_, found, err := facts.Run(ctx, "run-1")
+	var notRead *wiring.RunsNotReadError
+	if found || !errors.As(err, &notRead) {
+		t.Errorf("before the first read: found %v, error %v, want a RunsNotReadError", found, err)
+	}
+
+	read = true
+	if _, found, err := facts.Run(ctx, "run-1"); found || err != nil {
+		t.Errorf("after the first read: found %v, error %v, want not found", found, err)
 	}
 }
