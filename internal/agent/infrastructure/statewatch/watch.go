@@ -32,6 +32,7 @@ type stepFile struct {
 	Status                                string
 	StartedAt, CompletedAt                time.Time
 	TokensUsed, TokensInput, TokensOutput uint64
+	Model                                 string
 	Output, Stderr                        string
 	OutputPath, StderrPath                string // AWF y écrit une sortie trop longue pour le fichier d'état
 }
@@ -119,7 +120,7 @@ func translate(f file) domain.Snapshot {
 		}
 		step := domain.Step{
 			Name: name, Status: domain.StepStatus(s.Status), StartedAt: s.StartedAt, CompletedAt: s.CompletedAt,
-			TokensUsed: s.TokensUsed, TokensInput: s.TokensInput, TokensOutput: s.TokensOutput, Output: s.Output,
+			TokensUsed: s.TokensUsed, TokensInput: s.TokensInput, TokensOutput: s.TokensOutput, Model: s.Model, Output: s.Output,
 		}
 		if step.Status == domain.StepFailed {
 			step.Stderr = s.Stderr

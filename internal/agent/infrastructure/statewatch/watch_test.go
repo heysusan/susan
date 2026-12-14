@@ -177,3 +177,21 @@ func TestTheEventOfAFailedStepCarriesItsOutput(t *testing.T) {
 		t.Fatalf("event = %+v", e)
 	}
 }
+
+// The Model of a step in the state file of awf (v0.13.2-susan.1) reaches the usage of its completed event.
+func TestTheModelOfAStepComesOutOfTheStateFile(t *testing.T) {
+	dir := t.TempDir()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	events := statewatch.Watch(ctx, dir, 10*time.Millisecond)
+
+	write(t, dir, "r1.json", running)
+	next(t, events)
+	write(t, dir, "r1.json", `{"WorkflowID":"r1","WorkflowName":"demo","Status":"running","CurrentStep":"green","StartedAt":"2026-10-14T09:00:00Z",
+"States":{"red":{"Name":"red","Status":"completed","StartedAt":"2026-10-14T09:00:01Z","CompletedAt":"2026-10-14T09:00:05Z","TokensUsed":4200,"CostUSD":0.12,"Model":"claude-opus-4-5"}}}`)
+	completed := next(t, events)
+
+	if completed.Usage == nil || completed.Usage.Model != "claude-opus-4-5" {
+		t.Fatalf("usage = %+v, want the model claude-opus-4-5", completed.Usage)
+	}
+}

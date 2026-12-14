@@ -10,7 +10,11 @@
 # Version affichée : celle de l'étiquette, pour que awf_version du plugin (>=0.11.2) se vérifie.
 # v0.11.9 exécute les sous-workflows d'un pack (`call_workflow`, awf-project/cli#427) : avant, un workflow d'un pack qui en
 # appelait un autre du même pack échouait (`workflow not found`).
-ARG AWF_REF=v0.11.9
+# Depuis le 2026-12-15, awf vient du fork gplanchat/cli : l'étiquette v0.13.2-susan.1 est le main amont (47d6f17, coût des
+# étapes d'agent #449 et #515) plus l'enregistrement du modèle d'une étape (StepState.Model, branche feat/step-model, proposée
+# en amont). Revenir à awf-project/cli quand une version amont porte le modèle.
+ARG AWF_REPO=https://github.com/gplanchat/cli.git
+ARG AWF_REF=v0.13.2-susan.1
 # Pack openspec-tdd, version épinglée : sa somme SHA-256 est celle du checksums.txt de la release, recopiée ici, si bien
 # qu'une archive republiée sous la même étiquette fait échouer la construction.
 ARG OPENSPEC_TDD_VERSION=0.13.0
@@ -21,9 +25,10 @@ ARG OPENSPEC_TDD_SHA256=8d8ad17f11020fd02df808bbfc9c48f8010b3cacc2f60a6f6d3e3ad3
 ARG EGM_REF=v0.1.1
 
 FROM golang:1.27 AS awf
+ARG AWF_REPO
 ARG AWF_REF
 WORKDIR /src
-RUN git clone --depth 1 --branch "${AWF_REF}" https://github.com/awf-project/cli.git .
+RUN git clone --depth 1 --branch "${AWF_REF}" "${AWF_REPO}" .
 RUN CGO_ENABLED=0 go build -trimpath \
       -ldflags="-s -w -X github.com/awf-project/cli/internal/interfaces/cli.Version=${AWF_REF#v}" \
       -o /out/awf ./cmd/awf

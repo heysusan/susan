@@ -120,11 +120,15 @@ func TestTheEmbeddedTablePricesTheUnknownModelOfTheSubscriptionAtZero(t *testing
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
-	p, ok := table.Lookup("unknown", time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC))
-	if !ok {
-		t.Fatal(`Lookup("unknown") found no entry: every run of the month is unpriced`)
-	}
-	if p.Input != 0 || p.Output != 0 || p.Cache != 0 {
-		t.Errorf("price of unknown = %+v, want 0 for each kind of token", p)
+	// awf v0.13.2-susan.1 gives the model of a step: the models of the subscription are priced at 0 € too.
+	for _, model := range []string{"unknown", "claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"} {
+		p, ok := table.Lookup(model, time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC))
+		if !ok {
+			t.Errorf("Lookup(%q) found no entry: its runs are unpriced and a cap in euros stops every run", model)
+			continue
+		}
+		if p.Input != 0 || p.Output != 0 || p.Cache != 0 {
+			t.Errorf("price of %s = %+v, want 0 for each kind of token", model, p)
+		}
 	}
 }

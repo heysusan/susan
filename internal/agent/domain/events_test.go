@@ -83,3 +83,21 @@ func TestUsageComesFromAnAgentStepAndKeepsTheBreakdownUnknownForATotalOnly(t *te
 		t.Fatalf("une étape sans jetons n'a pas d'usage, reçu %+v", events[2].Usage)
 	}
 }
+
+// awf records the model of an agent step (StepState.Model, from v0.13.2-susan.1): the usage carries it, and a model of
+// Claude names the provider anthropic. Without a model, both stay empty and the operator records "unknown".
+func TestUsageCarriesTheModelOfTheStep(t *testing.T) {
+	cur := domain.Snapshot{Key: "a", Steps: []domain.Step{
+		{Name: "red", Status: domain.StepCompleted, StartedAt: at(1), CompletedAt: at(2), TokensUsed: 100, Model: "claude-opus-4-5"},
+		{Name: "old", Status: domain.StepCompleted, StartedAt: at(2), CompletedAt: at(3), TokensUsed: 100},
+	}}
+
+	events := domain.Diff(domain.NewMemory(), cur)
+
+	if u := events[0].Usage; u == nil || u.Model != "claude-opus-4-5" || u.Provider != "anthropic" {
+		t.Fatalf("usage = %+v, want model claude-opus-4-5 of provider anthropic", events[0].Usage)
+	}
+	if u := events[1].Usage; u == nil || u.Model != "" || u.Provider != "" {
+		t.Fatalf("usage = %+v, want no model and no provider", events[1].Usage)
+	}
+}

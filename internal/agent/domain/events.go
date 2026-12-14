@@ -1,6 +1,9 @@
 package domain
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 // StepStatus est l'état d'une étape tel que l'agent le rapporte.
 type StepStatus string
@@ -25,6 +28,7 @@ type Step struct {
 	Status                                StepStatus
 	StartedAt, CompletedAt                time.Time
 	TokensUsed, TokensInput, TokensOutput uint64
+	Model                                 string // modèle de l'étape d'agent, vide quand awf ne le donne pas (avant v0.13.2-susan.1)
 	Output                                string // lue pour y chercher une demande (ParseRequest)
 	Stderr                                string // avec Output, la sortie d'une étape en échec ; vide pour une autre étape
 }
@@ -102,7 +106,10 @@ func usageOf(s Step) *Usage {
 		return nil
 	}
 	known := s.TokensInput > 0 && s.TokensOutput > 0
-	u := &Usage{TotalTokens: s.TokensUsed, BreakdownKnown: known}
+	u := &Usage{TotalTokens: s.TokensUsed, BreakdownKnown: known, Model: s.Model}
+	if strings.HasPrefix(s.Model, "claude-") {
+		u.Provider = "anthropic"
+	}
 	if known {
 		u.InputTokens, u.OutputTokens = s.TokensInput, s.TokensOutput
 	}
