@@ -57,9 +57,11 @@ function contrast(a: string, b: string): number {
   return (hi! + 0.05) / (lo! + 0.05);
 }
 
-// The normative list of "Contrastes mesurés (WCAG 2.1)" in design.md.
+// The normative list of "Contrastes mesurés (WCAG 2.1)" in design.md, and the field border couple of design D7
+// of the change positronic-token-extensions.
 const TEXT = 4.5;
 const FOCUS = 3;
+const NON_TEXT = 3;
 const COUPLES: Array<[string, string, number]> = [
   ['--pos-ink', '--pos-paper', TEXT],
   ['--pos-ink', '--pos-page', TEXT],
@@ -91,6 +93,7 @@ const COUPLES: Array<[string, string, number]> = [
   ['--pos-warn', '--pos-page', TEXT],
   ['--pos-warn', '--pos-surface', TEXT],
   ['--pos-warn', '--pos-accent-tint', TEXT],
+  ['--pos-field-border', '--pos-paper', NON_TEXT],
 ];
 
 const CASES = (['solo', 'nexus'] as const).flatMap((edition) =>
@@ -117,6 +120,76 @@ describe('Positronic tokens in positronic.css', () => {
       expect(contrast(ink!, ground!)).toBeGreaterThanOrEqual(min);
     },
   );
+
+  it('reads the field border as its light-dark pair', () => {
+    expect(tokens('solo').get('--pos-field-border')).toBe('light-dark(#868F9F, #66738E)');
+  });
+
+  it('measures the field border on the paper at the ratios of the mockup', () => {
+    const ratio = (theme: Theme) =>
+      contrast(color('solo', theme, '--pos-field-border') ?? '', color('solo', theme, '--pos-paper') ?? '').toFixed(2);
+    expect(ratio('light')).toBe('3.26');
+    expect(ratio('dark')).toBe('3.58');
+  });
+
+  it('declares the motion and layer tokens', () => {
+    const base = tokens('solo');
+    const names = [
+      '--pos-dur-press', '--pos-dur-drawer-in', '--pos-dur-drawer-out', '--pos-dur-flash',
+      '--pos-z-topbar', '--pos-z-tooltip', '--pos-z-nav-scrim', '--pos-z-nav-drawer', '--pos-z-skip-link',
+    ];
+    expect(Object.fromEntries(names.map((name) => [name, base.get(name)]))).toEqual({
+      '--pos-dur-press': '160ms',
+      '--pos-dur-drawer-in': '250ms',
+      '--pos-dur-drawer-out': '200ms',
+      '--pos-dur-flash': '600ms',
+      '--pos-z-topbar': '1',
+      '--pos-z-tooltip': '2',
+      '--pos-z-nav-scrim': '5',
+      '--pos-z-nav-drawer': '6',
+      '--pos-z-skip-link': '10',
+    });
+  });
+
+  // The values of these tokens at db71a112, before the change positronic-token-extensions.
+  const KEPT: Record<string, string> = {
+    '--pos-s1': '4px',
+    '--pos-s2': '8px',
+    '--pos-s3': '12px',
+    '--pos-s4': '16px',
+    '--pos-s6': '24px',
+    '--pos-s8': '32px',
+    '--pos-fs-sm': '12px',
+    '--pos-fs-body': '14px',
+    '--pos-fs-lg': '16px',
+    '--pos-fs-xl': '20px',
+    '--pos-radius-control': '16px',
+    '--pos-radius-card': '20px',
+    '--pos-radius-icon': '12px',
+    '--pos-card-padding': '22px',
+  };
+  const ACCENTS: Record<Edition, Record<string, string>> = {
+    solo: {
+      '--pos-accent': 'light-dark(#2563EB, #7EA6FF)',
+      '--pos-accent-strong': 'light-dark(#1D4ED8, #A3BFFF)',
+      '--pos-accent-tint': 'light-dark(#EEF3FE, #1C2840)',
+    },
+    nexus: {
+      '--pos-accent': 'light-dark(#6D28D9, #B69CFF)',
+      '--pos-accent-strong': 'light-dark(#5B21B6, #CDBBFF)',
+      '--pos-accent-tint': 'light-dark(#F3EFFD, #261E3D)',
+    },
+  };
+
+  it('keeps the declared values of the existing tokens', () => {
+    const pick = (edition: Edition, expected: Record<string, string>) => {
+      const declared = tokens(edition);
+      return Object.fromEntries(Object.keys(expected).map((name) => [name, declared.get(name)]));
+    };
+    expect(pick('solo', KEPT)).toEqual(KEPT);
+    expect(pick('solo', ACCENTS.solo)).toEqual(ACCENTS.solo);
+    expect(pick('nexus', ACCENTS.nexus)).toEqual(ACCENTS.nexus);
+  });
 
   it('removes the card shadow and draws a 1 px white edge at 6 % in the dark theme', () => {
     expect(color('solo', 'dark', '--pos-shadow-color')).toBe('transparent');
@@ -147,6 +220,15 @@ function source(file: string): string {
   return readFileSync(new URL(`./${file}`, import.meta.url), 'utf8');
 }
 
+// Bodies of the rules whose selector names a form field. In a module the regex also matches TypeScript blocks:
+// they hold no --pos-line-strong, so they pass. `.name-input` matches on purpose: its hover rule borders a field.
+function fieldRules(file: string): string[] {
+  const text = source(file).replace(/\/\*[\s\S]*?\*\//g, '');
+  return [...text.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+    .filter((rule) => /\b(input|select|textarea)\b/.test(rule[1]!))
+    .map((rule) => rule[2]!);
+}
+
 describe('Stylesheets of the components and pages', () => {
   it.each(SHEETS)('reads no token of before Positronic in %s', (file) => {
     expect(source(file).match(OLD_TOKEN) ?? []).toEqual([]);
@@ -154,6 +236,40 @@ describe('Stylesheets of the components and pages', () => {
 
   it.each(SHEETS)('declares no hexadecimal colour in %s', (file) => {
     expect(source(file).match(HEX) ?? []).toEqual([]);
+  });
+
+  it.each([...SHEETS, '../../positronic.css'])('borders no form field with --pos-line-strong in %s', (file) => {
+    expect(fieldRules(file).filter((body) => body.includes('--pos-line-strong'))).toEqual([]);
+  });
+
+  // Scenario "Durations read from the tokens": the --pos-dur-* declarations of positronic.css hold the literals.
+  it.each([...SHEETS, '../../positronic.css'])('writes no literal 160, 250 or 600 ms duration in %s', (file) => {
+    const text = source(file).replace(/\/\*[\s\S]*?\*\//g, '').replace(/--pos-dur-[\w-]+\s*:[^;]*;/g, '');
+    expect(text.match(/\b(160|250|600)ms\b/g) ?? []).toEqual([]);
+  });
+
+  // Scenario "Layers read from the tokens": every z-index reads a --pos-z-* token.
+  it.each([...SHEETS, '../../positronic.css'])('writes no number as z-index in %s', (file) => {
+    const text = source(file).replace(/\/\*[\s\S]*?\*\//g, '');
+    expect(text.match(/z-index\s*:\s*\d[^;]*/g) ?? []).toEqual([]);
+  });
+
+  it('stacks the skip link on --pos-z-skip-link', () => {
+    const bodies = [...stylesheet().matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+      .filter((rule) => rule[1]!.trim() === '.skip-link')
+      .map((rule) => rule[2]!);
+    expect(bodies.join('\n')).toMatch(/z-index\s*:\s*var\(--pos-z-skip-link\)/);
+  });
+
+  it('borders the fields of the Servers, editor, Backlog, board and requests sheets with --pos-field-border', () => {
+    const files = [
+      'servers-page-style.ts', 'workflow-editor-style.ts', 'backlog-page-style.ts',
+      'board-page-style.ts', 'requests-page-style.ts',
+    ];
+    const bordered = (file: string) => fieldRules(file).some((body) => body.includes('var(--pos-field-border)'));
+    expect(Object.fromEntries(files.map((file) => [file, bordered(file)]))).toEqual(
+      Object.fromEntries(files.map((file) => [file, true])),
+    );
   });
 
   it('reads every module of the directory, the run summary and the workflow graph included', () => {

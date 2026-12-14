@@ -44,7 +44,7 @@ export const STYLE = `
   /* champs : bordure fine, contour accent au focus */
   label { display: block; margin-top: var(--pos-s3); font-size: var(--pos-fs-sm); color: var(--pos-muted); }
   input:not([type=checkbox]), select, textarea { display: block; width: 100%; margin-top: var(--pos-s1); min-height: 36px; padding: var(--pos-s2) var(--pos-s3);
-        background: var(--pos-paper); color: var(--pos-ink); border: 1px solid var(--pos-line-strong); border-radius: var(--pos-radius-control); font: inherit; transition: border-color 150ms ease; }
+        background: var(--pos-paper); color: var(--pos-ink); border: 1px solid var(--pos-field-border); border-radius: var(--pos-radius-control); font: inherit; transition: border-color 150ms ease; }
   input:not([type=checkbox]):focus, select:focus, textarea:focus { outline: 2px solid var(--pos-accent); outline-offset: -1px; border-color: var(--pos-accent); }
   input[type=checkbox] { accent-color: var(--pos-accent); margin-right: var(--pos-s2); }
   textarea { resize: vertical; font-family: var(--pos-mono); font-size: 13px; }
@@ -64,7 +64,7 @@ export const STYLE = `
     .primary:hover { background: var(--pos-accent-strong); border-color: var(--pos-accent-strong); }
     button[data-act^="del"]:hover { background: var(--pos-err-tint); }
     button:disabled:hover { background: var(--pos-paper); }
-    .step-name .name-input:hover:not(:focus) { border-color: var(--pos-line-strong); }
+    .step-name .name-input:hover:not(:focus) { border-color: var(--pos-field-border); }
     .graph-view g.node:hover > :is(polygon, ellipse, path, polyline) { stroke: var(--pos-accent); }
     .graph-view g.edge:hover path { stroke-width: 2; }
   }

@@ -60,7 +60,7 @@ SHEET.replaceSync(`${BASE_STYLE}
 .topics { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--pos-line); color: var(--pos-ink); }
 .topics li { padding: 0; border-bottom: 1px solid var(--pos-line); }
 .topic { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 var(--pos-s4); width: 100%; min-height: 52px; padding: var(--pos-s3); border: 0; background: none; text-align: left; color: inherit;
-         transition: background-color 120ms ease, transform 160ms var(--pos-ease-out); }
+         transition: background-color 120ms ease, transform var(--pos-dur-press) var(--pos-ease-out); }
 .topic:active { transform: scale(0.99); }
 .topic[aria-current="true"] { background: var(--pos-accent-tint); }
 .topic .what { font-weight: 600; }

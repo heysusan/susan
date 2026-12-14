@@ -21,7 +21,7 @@ export const STYLE = `
   /* en-tête de la carte : filtres et recherche */
   .pos-card-header { flex-wrap: wrap; }
   .filters { display: flex; flex-wrap: wrap; gap: var(--pos-s2); }
-  .search input { min-height: 36px; width: 220px; padding: 0 var(--pos-s3); border: 1px solid var(--pos-line-strong); border-radius: var(--pos-radius-control);
+  .search input { min-height: 36px; width: 220px; padding: 0 var(--pos-s3); border: 1px solid var(--pos-field-border); border-radius: var(--pos-radius-control);
                   background: var(--pos-paper); color: var(--pos-ink); font: inherit; }
   .search input:focus-visible, .pos-chip:focus-visible, .pos-button:focus-visible, .star:focus-visible, a:focus-visible { outline: 2px solid var(--pos-accent); outline-offset: 2px; }
 

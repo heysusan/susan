@@ -9,12 +9,12 @@ POSITRONIC_SHEET.replaceSync(`
 .pos-card-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--pos-s2); }
 .pos-button { display: inline-flex; align-items: center; justify-content: center; gap: var(--pos-s2); min-height: 36px;
               padding: 0 var(--pos-s4); border-radius: var(--pos-radius-control); font: inherit; font-weight: 500;
-              text-decoration: none; cursor: pointer; transition: transform 160ms var(--pos-ease-out); }
+              text-decoration: none; cursor: pointer; transition: transform var(--pos-dur-press) var(--pos-ease-out); }
 .pos-button:active:not(:focus-visible) { transform: scale(0.97); }
 .pos-chip { display: inline-flex; align-items: center; gap: var(--pos-s2); min-height: 36px; padding: 0 var(--pos-s3);
             border: 1px solid var(--pos-line-strong); border-radius: var(--pos-radius-control); background: var(--pos-paper);
             color: var(--pos-ink); font: inherit; font-weight: 500; cursor: pointer;
-            transition: transform 160ms var(--pos-ease-out); }
+            transition: transform var(--pos-dur-press) var(--pos-ease-out); }
 .pos-chip:active:not(:focus-visible) { transform: scale(0.97); }
 .pos-chip[aria-pressed="true"] { background: var(--pos-accent-tint); color: var(--pos-accent-strong); border-color: transparent; }
 .pos-status { font-weight: 500; white-space: nowrap; }
