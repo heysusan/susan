@@ -258,7 +258,7 @@ ${r}`,o=this.estimates.get(n);return o===void 0&&(o=_(this.estimateGateway.estim
   .error { font-size: var(--pos-fs-sm); font-weight: 500; color: var(--pos-err); }
 
   /* the discussion panel: full width below 960 px, a side panel above */
-  .discussion { position: fixed; top: 0; bottom: 0; right: 0; z-index: 10; width: 100%; overflow-y: auto; display: grid; align-content: start; gap: var(--pos-s3);
+  .discussion { position: fixed; top: 0; bottom: 0; right: 0; z-index: var(--pos-z-nav-drawer); width: 100%; overflow-y: auto; display: grid; align-content: start; gap: var(--pos-s3);
                 padding: var(--pos-s4); background: var(--pos-paper); border-left: 1px solid var(--pos-line-strong); }
   @media (min-width: 960px) { .discussion { width: 480px; } }
   .discussion-head { display: flex; align-items: center; justify-content: space-between; gap: var(--pos-s3); }
