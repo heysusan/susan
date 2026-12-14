@@ -46,7 +46,7 @@ describe('Board labels', () => {
     expect(COLUMN['awaiting-answer'].glyph.endsWith('\uFE0E')).toBe(true);
   });
 
-  it('names the nine actions of a card', () => {
+  it('names the eight actions of a card', () => {
     expect(ACTION).toEqual({
       draft: 'Rédiger le change',
       review: 'Faire relire',
@@ -56,7 +56,6 @@ describe('Board labels', () => {
       sync: 'Mettre à jour les spécifications',
       archive: 'Archiver',
       confirm: 'Prêt',
-      'pull-request': 'Ouvrir la pull request',
     });
   });
 });

@@ -171,7 +171,6 @@ let root: ShadowRoot;
 async function mount(items: KanbanItem[], address = '/board', setup: () => void = () => undefined): Promise<void> {
   history.replaceState(null, '', address);
   document.documentElement.dataset['localWrites'] = 'true';
-  document.documentElement.dataset['repoProject'] = 'susan';
   const shellRuns: RunsGateway = { list: () => of({ runs: [], total: 0 }), get: () => NEVER, source: () => of({ state: 'available', lastSyncAt: null, sources: [] }) };
   const connection = new MercureConnection('/hub', (url) => new FakeEventSource(url), () => 0);
   const runFeed = new MercureFeed(connection);
@@ -206,7 +205,6 @@ async function mount(items: KanbanItem[], address = '/board', setup: () => void 
 afterEach(() => {
   document.body.innerHTML = '';
   delete document.documentElement.dataset['localWrites'];
-  delete document.documentElement.dataset['repoProject'];
   history.replaceState(null, '', '/');
 });
 

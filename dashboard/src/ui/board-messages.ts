@@ -44,7 +44,7 @@ export function disabledReason(reason: DisabledReason, offer: ActionOffer, item:
     case 'all-tasks-done': {
       const tasks = item.progress?.known === true ? item.progress.tasks : null;
       const count = tasks === null ? '' : ` (${tasks.done} / ${tasks.total})`;
-      return `Toutes les tâches de tasks.md sont cochées${count} : un nouveau run n'aurait rien à réaliser. Ouvrez la pull request du change sur la forge.`;
+      return `Toutes les tâches de tasks.md sont cochées${count} : « ${actionLabel('apply')} » n'aurait rien à réaliser. Cliquez sur « ${actionLabel('merge')} » pour fusionner la branche de build sur main.`;
     }
   }
 }

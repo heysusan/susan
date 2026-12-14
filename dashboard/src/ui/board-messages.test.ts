@@ -80,7 +80,7 @@ describe('Disabled actions say why', () => {
     expect(disabledReason('review-not-in-runs', review, item())).toContain('/flow:review export-csv');
   });
 
-  it('reads « 12 / 12 » when every task is done before the apply', () => {
+  it('reads « 12 / 12 », names « Tout réaliser » and no pull request when every task is done before the apply', () => {
     const progress = {
       known: true,
       draftingBranch: false,
@@ -92,7 +92,10 @@ describe('Disabled actions say why', () => {
       changeBranchUrl: null,
     } as const;
     const apply: ActionOffer = { action: 'apply', primary: true, enabled: false, reason: 'all-tasks-done', openTasks: 0 };
-    expect(disabledReason('all-tasks-done', apply, item({ status: 'ready', progress }))).toContain('12 / 12');
+    const message = disabledReason('all-tasks-done', apply, item({ status: 'ready', progress }));
+    expect(message).toContain('12 / 12');
+    expect(message).toContain('« Tout réaliser »');
+    expect(message).not.toContain('pull request');
   });
 });
 

@@ -129,18 +129,6 @@ describe('HttpKanbanGateway', () => {
     ]);
   });
 
-  it('opens the pull request of an item and gives its number and address, the refusal of the operator when refused', async () => {
-    const { calls, fetcher } = recorder(() => json({ number: 7, url: 'https://forge.example/acme/site/pulls/7', created: true }, 201));
-    expect(await firstValueFrom(new HttpKanbanGateway('/api', fetcher).openPullRequest('i 1'))).toEqual({ number: 7, url: 'https://forge.example/acme/site/pulls/7' });
-    expect([calls[0]!.url, calls[0]!.init?.method]).toEqual(['/api/items/i%201/pull-request', 'POST']);
-
-    const refusal = { code: 'nothing_to_merge', title: 'Rien à fusionner', hint: 'Rechargez la page.' };
-    const refused = recorder(() => json({ type: 'x', title: 'x', status: 502, code: 'pull_request_refused', refusal }, 502));
-    await expect(firstValueFrom(new HttpKanbanGateway('/api', refused.fetcher).openPullRequest('i1'))).rejects.toSatisfy(
-      (e: unknown) => e instanceof GatewayRejectedError && e.code === 'pull_request_refused' && e.refusal?.code === 'nothing_to_merge',
-    );
-  });
-
   it('maps a refusal to a rejected error with the code of the Problem', async () => {
     const { fetcher } = recorder(() => json({ type: 'x', title: 'x', status: 422, code: 'milestone_unknown' }, 422));
     await expect(firstValueFrom(new HttpKanbanGateway('/api', fetcher).setMilestone('i1', 9))).rejects.toSatisfy(
