@@ -106,10 +106,11 @@ func (f Facts) Facts(ctx context.Context, item *projdomain.Item) (projdomain.Evi
 	if err != nil {
 		return projdomain.Evidence{}, err
 	}
-	// pending: the last counted run was cancelled for budget and left the queue; it counts as started only once a later
-	// counted run follows it.
-	var started, stopped, pending bool
-	for _, link := range links {
+	// The links are read from the last: the last counted run the operator lists decides StoppedForBudget, and an earlier run
+	// that left the queue starts the item. Once both are known, no other run is read: each read is a call to the operator.
+	var started, stopped, last bool
+	for i := len(links) - 1; i >= 0; i-- {
+		link := links[i]
 		if link.Kind == projdomain.DraftingRun {
 			continue
 		}
@@ -120,6 +121,9 @@ func (f Facts) Facts(ctx context.Context, item *projdomain.Item) (projdomain.Evi
 		if link.Kind == "" {
 			if !found {
 				started = true
+				if last {
+					break
+				}
 				continue
 			}
 			kind := projdomain.KindOfWorkflow(info.Workflow)
@@ -133,11 +137,22 @@ func (f Facts) Facts(ctx context.Context, item *projdomain.Item) (projdomain.Evi
 		if !found {
 			continue
 		}
-		started = started || pending
+		left := info.State != "queued"
+		if last {
+			// A run before the last counted one: leaving the queue starts the item, even when it was cancelled for budget.
+			if left {
+				started = true
+				break
+			}
+			continue
+		}
+		last = true
 		stopped = info.CancelCause == "budget"
-		pending = stopped && info.State != "queued"
-		if !stopped && info.State != "queued" {
+		if left && !stopped {
 			started = true
+		}
+		if started {
+			break
 		}
 	}
 	return projdomain.Evidence{Started: started, StoppedForBudget: stopped}, nil

@@ -436,3 +436,12 @@ func TestOverrunNotifierFallsBackToTheLog(t *testing.T) {
 		}
 	})
 }
+
+// GET /budgets answered 500 « The service lacks a port » on nexus: the client of the operator implements the port Budgets,
+// and build must give it to the service.
+func TestBuildWiresTheBudgetsOfTheOperator(t *testing.T) {
+	d := newDashboard(t)
+	if d.app.svc.Budgets == nil {
+		t.Fatal("svc.Budgets is nil: GET /budgets answers 500")
+	}
+}

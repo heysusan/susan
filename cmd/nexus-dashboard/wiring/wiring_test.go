@@ -573,3 +573,23 @@ func TestRunActivity(t *testing.T) {
 		}
 	})
 }
+
+// The status of each card read every run of the item at the operator, one call after the other (3.85 s for an item of 8 runs
+// on nexus). The last work run that the operator lists decides: when it left the queue and was not cancelled for budget, no
+// other run is read.
+func TestFactsReadsOnlyTheLastRunWhenItStarted(t *testing.T) {
+	op := newOp()
+	runs := []factsRun{}
+	for _, id := range []string{"r1", "r2", "r3", "r4", "r5"} {
+		runs = append(runs, factsRun{id: id, kind: projdomain.WorkRun, workflow: "openspec-tdd/flow-apply", state: "completed"})
+	}
+
+	got, err := factsOf(t, op, runs)
+
+	if err != nil || !got.Started || got.StoppedForBudget {
+		t.Fatalf("Started = %v, StoppedForBudget = %v, want true, false (err %v)", got.Started, got.StoppedForBudget, err)
+	}
+	if len(op.reads) != 1 || op.reads[0] != "r5" {
+		t.Errorf("operator reads = %v, want only r5", op.reads)
+	}
+}
