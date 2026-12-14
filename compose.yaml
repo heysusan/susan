@@ -12,7 +12,9 @@
 #
 # The forge is optional and is not started here. Without FORGEJO_URL, the dashboard follows no pull request; with it, the
 # dashboard reads an existing Forgejo or Gitea forge, whose token and webhook secret come from the environment
-# (FORGEJO_URL, FORGEJO_TOKEN, FORGEJO_WEBHOOK_SECRET). NEXUS_FORGE_CA_FILE, optional, names the certificate of the
+# (FORGEJO_URL, FORGEJO_TOKEN, FORGEJO_WEBHOOK_SECRET). FORGEJO_URL also moves the validation of « Prêt » to the forge:
+# the dashboard reads the change in the repository of the item, at the head of NEXUS_DASHBOARD_STACK_BRANCH (main when
+# empty), with FORGEJO_TOKEN; without FORGEJO_URL, it reads the working copy NEXUS_DASHBOARD_REPO_DIR. NEXUS_FORGE_CA_FILE, optional, names the certificate of the
 # authority of this forge on the computer.
 #
 # The runs of a project that declares a stack (runtime of .awf/factory.json) clone its repository from the forge and push
@@ -102,6 +104,9 @@ services:
       FORGEJO_URL: ${FORGEJO_URL:-}
       FORGEJO_TOKEN: ${FORGEJO_TOKEN:-}
       FORGEJO_WEBHOOK_SECRET: ${FORGEJO_WEBHOOK_SECRET:-local}
+      # forge with FORGEJO_URL: « Prêt » validates the change on the forge; empty without it, and the dashboard falls
+      # back to repo-dir.
+      NEXUS_DASHBOARD_CHANGE_SOURCE: ${FORGEJO_URL:+forge}
       SSL_CERT_FILE: ${NEXUS_FORGE_CA_FILE:+/etc/nexus/forge-ca.crt}
     volumes:
       # The dashboard reads the folder susan/ of this workstation, read-only, not the whole repository.
