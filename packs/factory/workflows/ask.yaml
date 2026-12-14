@@ -57,7 +57,8 @@ states:
 
   use:
     type: step
-    command: echo "ANSWER={{.inputs.reponse_1}}"
+    # The answer is free text: escape puts it in a shell variable as it is, quotes and $(...) included.
+    command: REPONSE={{escape .inputs.reponse_1}}; printf 'ANSWER=%s\n' "$REPONSE"
     on_success: done
     on_failure: err
 
