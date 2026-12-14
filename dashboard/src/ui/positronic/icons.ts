@@ -21,8 +21,6 @@ export const CLIENTS_ICON = stroked('<path d="M3 21h18M5 21V4h10v17M15 9h4v12M8 
 export const COSTS_ICON = stroked('<path d="M16 8a5 5 0 1 0 0 8M6 10.5h7M6 13.5h7"/>');
 /** Servers: two stacked server units. */
 export const SERVERS_ICON = stroked('<rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/><path d="M7 7.5h.01M7 16.5h.01"/>');
-/** Sources: a database cylinder. */
-export const SOURCES_ICON = stroked('<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>');
 
 /** The icon then the label of a button or a tab: the icon is decorative, the label names the control and can change alone. */
 export function iconLabel(svg: string, label: string): [HTMLElement, HTMLElement] {

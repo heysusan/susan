@@ -1,7 +1,5 @@
-import { firstValueFrom, of } from 'rxjs';
+import { firstValueFrom } from 'rxjs';
 import { GatewayRejectedError, GatewayUnreachableError, RunNotFoundError } from '../application/errors';
-import type { RunsGateway } from '../application/ports';
-import { WatchSource } from '../application/usecases';
 import { HttpRunsGateway } from './http-gateway';
 import { MercureConnection } from './mercure-connection';
 import { type EventSourceLike, MercureFeed, parseMessage } from './mercure-feed';
@@ -153,11 +151,10 @@ describe('MercureFeed', () => {
     expect(seen).toEqual(['r1']);
   });
 
-  it('lets WatchSource read the connected state of the shared connection', () => {
+  it('gives the connected state of the shared connection', () => {
     const { feed } = shared();
-    const gateway = { source: () => of({ state: 'available' as const, lastSyncAt: null, sources: [] }) } as unknown as RunsGateway;
     const states: string[] = [];
-    new WatchSource(gateway, feed).execute().subscribe((v) => states.push(v.connection));
+    feed.connection().subscribe((c) => states.push(c));
     const sub = feed.all().subscribe();
     FakeEventSource.all[0]?.onopen?.(new Event('open'));
     expect(states.at(-1)).toBe('connected');

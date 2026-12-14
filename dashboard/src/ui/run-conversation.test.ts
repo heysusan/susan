@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { GatewayRejectedError } from '../application/errors';
 import type { RunsGateway } from '../application/ports';
 import { RequestsBoard, type RequestsGateway } from '../application/requests';
-import { FollowRun, ShowRuns, WatchSource } from '../application/usecases';
+import { FollowRun, ShowRuns } from '../application/usecases';
 import type { AgentRequest } from '../domain/agent-request';
 import type { ConversationEntry } from '../domain/conversation';
 import { MercureConnection } from '../infrastructure/mercure-connection';
@@ -83,7 +83,7 @@ async function mount(setup: (c: FakeConversations) => void = () => undefined): P
   const runFeed = new MercureFeed(connection);
   const runRequests = { listAll: () => of([]) };
   configure({
-    showRuns: new ShowRuns(runs, runFeed, runRequests), followRun: new FollowRun(runs, runFeed, runRequests), watchSource: new WatchSource(runs, runFeed),
+    showRuns: new ShowRuns(runs, runFeed, runRequests), followRun: new FollowRun(runs, runFeed, runRequests),
     clock: { now: () => new Date('2026-11-26T11:00:00Z') }, realtime: connection,
   });
   conversations = new FakeConversations();

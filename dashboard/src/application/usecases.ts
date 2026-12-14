@@ -1,6 +1,6 @@
 import { catchError, concat, concatMap, defer, filter, forkJoin, map, merge, type Observable, of, pairwise, scan, startWith, switchMap, tap } from 'rxjs';
 import type { AgentRequest } from '../domain/agent-request';
-import { applyToRun, applyToRuns, type Run, type RunEvent, type Source, withRequests } from '../domain/run';
+import { applyToRun, applyToRuns, type Run, type RunEvent, withRequests } from '../domain/run';
 import { GatewayRejectedError, GatewayUnreachableError, RunNotFoundError } from './errors';
 import type { ConnectionState, RunFeed, RunList, RunRequestsGateway, RunsGateway } from './ports';
 
@@ -169,29 +169,5 @@ export class FollowRun {
       const apply = (run: Run, { fresh, event }: { fresh: Run | null; event: RunEvent }) => applyToRun(fresh ?? run, event);
       return synced(read, events$, this.feed.connection(), apply).pipe(map(({ value: run }): FollowedRun => ({ run, requests })));
     }));
-  }
-}
-
-export interface SourceView {
-  readonly source: Source | null;
-  readonly connection: ConnectionState;
-}
-
-export class WatchSource {
-  constructor(private readonly gateway: RunsGateway, private readonly feed: RunFeed) {}
-
-  /** État de la source, relu à chaque changement de connexion ; `null` quand l'API ne répond pas. */
-  execute(): Observable<SourceView> {
-    return this.feed.connection().pipe(
-      switchMap((connection) =>
-        this.gateway.source().pipe(
-          map((source): SourceView => ({ source, connection })),
-          catchError((error: unknown) => {
-            failure(error);
-            return of<SourceView>({ source: null, connection });
-          }),
-        ),
-      ),
-    );
   }
 }

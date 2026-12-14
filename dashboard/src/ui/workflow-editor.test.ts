@@ -9,7 +9,7 @@ import type { GraphRenderer } from '../application/workflow-ports';
 import { JsYamlCodec } from '../infrastructure/workflow-yaml';
 import type { RunsGateway } from '../application/ports';
 import { RequestsBoard } from '../application/requests';
-import { FollowRun, ShowRuns, WatchSource } from '../application/usecases';
+import { FollowRun, ShowRuns } from '../application/usecases';
 import type { AgentRequest } from '../domain/agent-request';
 import { MercureConnection } from '../infrastructure/mercure-connection';
 import { type EventSourceLike, MercureFeed } from '../infrastructure/mercure-feed';
@@ -711,14 +711,14 @@ describe('the editor bundle with its shell', () => {
     expect(customElements.get('pos-tabs')).toBeDefined();
   });
 
-  it('registers the sources card, and shows the counter of the shell over the single realtime connection of the page (Une connexion par page)', async () => {
+  it('shows the counter of the shell over the single realtime connection of the page (Une connexion par page)', async () => {
     FakeEventSource.created = [];
     const runs: RunsGateway = { list: () => of({ runs: [], total: 0 }), get: () => NEVER, source: () => of({ state: 'available', lastSyncAt: null, sources: [] }) };
     const connection = new MercureConnection('/hub', (url) => new FakeEventSource(url), () => 0);
     const feed = new MercureFeed(connection);
     const runRequests = { listAll: () => of([]) };
     configure({
-      showRuns: new ShowRuns(runs, feed, runRequests), followRun: new FollowRun(runs, feed, runRequests), watchSource: new WatchSource(runs, feed),
+      showRuns: new ShowRuns(runs, feed, runRequests), followRun: new FollowRun(runs, feed, runRequests),
       clock: { now: () => deadline }, realtime: connection,
     });
     configureRequests(new RequestsBoard({ listOpen: () => of([openRequest]), answer: () => NEVER, resume: () => NEVER }));
@@ -727,9 +727,8 @@ describe('the editor bundle with its shell', () => {
       '<nexus-shell current="editor" fill><main id="contenu" tabindex="-1"><nexus-workflow-editor></nexus-workflow-editor></main></nexus-shell>';
     await settle();
 
-    expect(customElements.get('nexus-source-status')).toBeDefined();
+    expect(customElements.get('nexus-source-status')).toBeUndefined();
     const shell = document.body.querySelector('nexus-shell')!.shadowRoot!;
-    expect(shell.querySelector('aside nexus-source-status')?.shadowRoot).not.toBeNull();
     expect(FakeEventSource.created.map((es) => es.url)).toEqual(['/hub?match=%2Fruns&match=%2Frequests&match=%2Fitems']);
     FakeEventSource.created[0]!.onopen!(new Event('open'));
     await settle();

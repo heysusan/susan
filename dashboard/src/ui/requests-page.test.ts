@@ -4,7 +4,7 @@ import { afterEach, beforeEach } from 'vitest';
 import { GatewayRejectedError, GatewayUnreachableError } from '../application/errors';
 import type { RunsGateway } from '../application/ports';
 import { RequestsBoard, type RequestsGateway } from '../application/requests';
-import { FollowRun, ShowRuns, WatchSource } from '../application/usecases';
+import { FollowRun, ShowRuns } from '../application/usecases';
 import type { AgentRequest } from '../domain/agent-request';
 import { MercureConnection } from '../infrastructure/mercure-connection';
 import { type EventSourceLike, MercureFeed } from '../infrastructure/mercure-feed';
@@ -77,7 +77,7 @@ function configureDoubles(setup: (g: FakeGateway) => void): void {
   const runFeed = new MercureFeed(connection);
   const runRequests = { listAll: () => of([]) };
   configure({
-    showRuns: new ShowRuns(runs, runFeed, runRequests), followRun: new FollowRun(runs, runFeed, runRequests), watchSource: new WatchSource(runs, runFeed),
+    showRuns: new ShowRuns(runs, runFeed, runRequests), followRun: new FollowRun(runs, runFeed, runRequests),
     clock: { now: () => deadline }, realtime: connection,
   });
   gateway = new FakeGateway();

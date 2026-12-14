@@ -7,7 +7,7 @@ import type { CostsGateway } from '../application/costs';
 import { GatewayRejectedError, GatewayUnreachableError, RunNotFoundError } from '../application/errors';
 import type { RunList, RunsGateway } from '../application/ports';
 import { RequestsBoard, type RequestsGateway } from '../application/requests';
-import { FollowRun, ShowRuns, WatchSource } from '../application/usecases';
+import { FollowRun, ShowRuns } from '../application/usecases';
 import type { AgentRequest } from '../domain/agent-request';
 import type { BacklogItem } from '../domain/backlog';
 import type { KanbanItem } from '../domain/kanban';
@@ -178,7 +178,7 @@ async function mount(items: KanbanItem[], address = '/board', setup: () => void 
   const runRequests = { listAll: () => of([]) };
   const clock = { now: () => new Date('2026-11-25T10:00:00Z') };
   configure({
-    showRuns: new ShowRuns(shellRuns, runFeed, runRequests), followRun: new FollowRun(shellRuns, runFeed, runRequests), watchSource: new WatchSource(shellRuns, runFeed),
+    showRuns: new ShowRuns(shellRuns, runFeed, runRequests), followRun: new FollowRun(shellRuns, runFeed, runRequests),
     clock, realtime: connection,
   });
   conversations = new FakeConversations();

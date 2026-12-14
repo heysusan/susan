@@ -9,7 +9,7 @@ import { InMemoryKanban } from '../application/in-memory-kanban';
 import type { MilestoneList } from '../application/kanban';
 import type { RunsGateway } from '../application/ports';
 import { RepositoryCatalog } from '../application/repositories';
-import { ShowRuns, FollowRun, WatchSource } from '../application/usecases';
+import { ShowRuns, FollowRun } from '../application/usecases';
 import type { BacklogItem } from '../domain/backlog';
 import type { ClientPage, ClientSummary } from '../domain/clients';
 import type { KanbanBoard, KanbanFilter, KanbanItem, Milestone } from '../domain/kanban';
@@ -85,7 +85,7 @@ async function mount(search: string, setup: (f: Fakes) => void = () => undefined
   const feed = new MercureFeed(connection);
   const requests = { listAll: () => of([]) };
   const clock = { now: () => new Date('2026-12-01T10:00:00Z') };
-  configure({ showRuns: new ShowRuns(runs, feed, requests), followRun: new FollowRun(runs, feed, requests), watchSource: new WatchSource(runs, feed), clock, realtime: connection });
+  configure({ showRuns: new ShowRuns(runs, feed, requests), followRun: new FollowRun(runs, feed, requests), clock, realtime: connection });
   const backlog = { list: (): Observable<readonly BacklogItem[]> => of(f.items) } as unknown as BacklogGateway;
   const kanban = new InMemoryKanban(backlog.list, () => null);
   configureBoard(new ChangeBoard(backlog, kanban, { estimate: () => NEVER }, clock), { changes: () => NEVER }, { visible$: of(false) }, { load: () => [], save: () => true });

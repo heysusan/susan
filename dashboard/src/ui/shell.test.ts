@@ -3,14 +3,13 @@ import { NEVER, of, throwError, type Observable } from 'rxjs';
 import { GatewayUnreachableError } from '../application/errors';
 import type { RunsGateway } from '../application/ports';
 import { RequestsBoard, type RequestsGateway } from '../application/requests';
-import { FollowRun, ShowRuns, WatchSource } from '../application/usecases';
+import { FollowRun, ShowRuns } from '../application/usecases';
 import type { AgentRequest } from '../domain/agent-request';
 import { MercureConnection } from '../infrastructure/mercure-connection';
 import { type EventSourceLike, MercureFeed } from '../infrastructure/mercure-feed';
 import { configureRequests } from './requests-services';
 import { configure } from './services';
 import { AppShellElement, defineShell, DRAWER_MAX_WIDTH, PAGES } from './shell';
-import { SourceStatusElement } from './source-status';
 
 /** EventSource double: each one built by the counted factory, with its message listener to emit on. */
 class FakeEventSource implements EventSourceLike {
@@ -64,7 +63,7 @@ beforeEach(() => {
   const feed = new MercureFeed(connection);
   const runRequests = { listAll: () => of([]) };
   configure({
-    showRuns: new ShowRuns(runs, feed, runRequests), followRun: new FollowRun(runs, feed, runRequests), watchSource: new WatchSource(runs, feed),
+    showRuns: new ShowRuns(runs, feed, runRequests), followRun: new FollowRun(runs, feed, runRequests),
     clock: { now: () => deadline }, realtime: connection,
   });
   requests = new FakeRequestsGateway();
@@ -143,7 +142,6 @@ const resizeTo = (width: number): void => {
 };
 
 defineShell();
-if (customElements.get('nexus-source-status') === undefined) customElements.define('nexus-source-status', SourceStatusElement);
 
 const frame = () => new Promise((r) => requestAnimationFrame(() => r(undefined)));
 

@@ -10,7 +10,7 @@ import type { CostsGateway } from '../application/costs';
 import { GatewayRejectedError, GatewayUnreachableError, RunNotFoundError } from '../application/errors';
 import type { Clock, RunList, RunsGateway } from '../application/ports';
 import { RequestsBoard } from '../application/requests';
-import { FollowRun, ShowRuns, WatchSource } from '../application/usecases';
+import { FollowRun, ShowRuns } from '../application/usecases';
 import type { BacklogItem } from '../domain/backlog';
 import type { KanbanItem, Milestone, RunCause, RunProgress, SavedView } from '../domain/kanban';
 import { InMemoryKanban } from '../application/in-memory-kanban';
@@ -246,7 +246,7 @@ function configureDoubles(setup: () => void): void {
   const runRequests = { listAll: () => of([]) };
   clock = new FakeClock();
   configure({
-    showRuns: new ShowRuns(shellRuns, runFeed, runRequests), followRun: new FollowRun(shellRuns, runFeed, runRequests), watchSource: new WatchSource(shellRuns, runFeed),
+    showRuns: new ShowRuns(shellRuns, runFeed, runRequests), followRun: new FollowRun(shellRuns, runFeed, runRequests),
     clock: { now: () => clock.now() }, realtime: connection,
   });
   configureRequests(new RequestsBoard({ listOpen: () => of([]), answer: () => NEVER, resume: () => NEVER }), { changes: () => NEVER });

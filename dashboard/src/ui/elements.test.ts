@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
-import { BehaviorSubject, NEVER, Observable, of, Subject, throwError } from 'rxjs';
+import { NEVER, Observable, of, Subject, throwError } from 'rxjs';
 import { TestScheduler } from 'rxjs/testing';
 import { GatewayUnreachableError } from '../application/errors';
 import type { RunsGateway } from '../application/ports';
 import { RequestsBoard } from '../application/requests';
-import { type FollowedRun, FollowRun, type ShownRuns, ShowRuns, type View, WatchSource } from '../application/usecases';
+import { type FollowedRun, FollowRun, type ShownRuns, ShowRuns, type View } from '../application/usecases';
 import type { AgentRequest } from '../domain/agent-request';
-import type { Run, Source } from '../domain/run';
+import type { Run } from '../domain/run';
 import { MercureConnection } from '../infrastructure/mercure-connection';
 import { type EventSourceLike, MercureFeed } from '../infrastructure/mercure-feed';
 import { flameGraph } from './flame-graph';
@@ -16,7 +16,6 @@ import { configureRequests, requestsBoard, requestsFeed } from './requests-servi
 import { RunListElement } from './run-list';
 import { RunOverviewElement } from './run-overview';
 import { configure, realtime, services } from './services';
-import { SourceStatusElement } from './source-status';
 import './index';
 
 const at = new Date('2026-10-13T09:00:00Z');
@@ -48,7 +47,7 @@ function setup(gateway: Partial<RunsGateway> = {}, requests: readonly AgentReque
   };
   const connection = new MercureConnection('/hub', (u) => new FakeEventSource(u));
   const feed = new MercureFeed(connection);
-  configure({ showRuns: new ShowRuns(full, feed, { listAll: () => of(requests) }), followRun: new FollowRun(full, feed, { listAll: () => of(requests) }), watchSource: new WatchSource(full, feed), clock, realtime: connection });
+  configure({ showRuns: new ShowRuns(full, feed, { listAll: () => of(requests) }), followRun: new FollowRun(full, feed, { listAll: () => of(requests) }), clock, realtime: connection });
   return connection;
 }
 
@@ -238,7 +237,7 @@ describe('the flamegraph and its depth', () => {
 describe('subscriptions', () => {
   it('closes every connection when the elements leave the document', async () => {
     setup();
-    const summaryEl = await summary('<nexus-run-list></nexus-run-list><nexus-run-summary run-id="r1"></nexus-run-summary><nexus-source-status></nexus-source-status>');
+    const summaryEl = await summary('<nexus-run-list></nexus-run-list><nexus-run-summary run-id="r1"></nexus-run-summary>');
     expect(FakeEventSource.live.size).toBe(1);
     summaryEl.remove();
     expect(FakeEventSource.live.size).toBe(1);
@@ -652,7 +651,7 @@ describe('a run suspended on a question', () => {
     const full: RunsGateway = { list: () => of({ runs: [ask], total: 1 }), get: () => of(ask), source: () => of({ state: 'available', lastSyncAt: at, sources: [] }) };
     const connection = new MercureConnection('/hub', (u) => new FakeEventSource(u));
     const feed = new MercureFeed(connection);
-    configure({ showRuns: new ShowRuns(full, feed, { listAll: () => throwError(() => new GatewayUnreachableError()) }), followRun: new FollowRun(full, feed, { listAll: () => throwError(() => new GatewayUnreachableError()) }), watchSource: new WatchSource(full, feed), clock, realtime: connection });
+    configure({ showRuns: new ShowRuns(full, feed, { listAll: () => throwError(() => new GatewayUnreachableError()) }), followRun: new FollowRun(full, feed, { listAll: () => throwError(() => new GatewayUnreachableError()) }), clock, realtime: connection });
     const el = await mount('<nexus-run-list></nexus-run-list>');
     expect(el.shadowRoot!.querySelector('tbody td:nth-child(3)')!.textContent).toBe('✕ En échec');
   });
@@ -809,146 +808,6 @@ describe('the stat cards of <nexus-overview>', () => {
     const el = await mount('<nexus-overview></nexus-overview>');
     expect(cards(el)).toHaveLength(4);
     expect(el.shadowRoot!.textContent).not.toContain('derniers runs');
-  });
-});
-
-describe('<nexus-source-status> card', () => {
-  /** 09:00:00 in the local time of the test run, whatever its time zone. */
-  const nine = new Date(2026, 9, 13, 9, 0, 0);
-  const card = (el: Element) => el.shadowRoot!.querySelector<HTMLElement>('section.pos-card[role=status]')!;
-  const line = (el: Element, key: string) => el.shadowRoot!.querySelector(`ul.sources > li[data-key="${key}"]`)!;
-  const available = (): Source => ({
-    state: 'available', lastSyncAt: nine,
-    sources: [
-      { name: 'states', state: 'available', lastSyncAt: nine },
-      { name: 'serve', state: 'available', lastSyncAt: nine },
-    ],
-  });
-
-  it('turns to alert and reads « ✕ Serveurs awf serve : indisponible » when that source becomes unavailable, without a reload (Source qui devient indisponible)', async () => {
-    const source$ = new BehaviorSubject<Source>(available());
-    setup({ source: () => source$ });
-    const el = await mount('<nexus-source-status></nexus-source-status>');
-    const section = card(el);
-    const states = line(el, 'states');
-    expect(section.dataset.state).toBe('ok');
-    source$.next({ ...available(), sources: [available().sources[0]!, { name: 'serve', state: 'unavailable', lastSyncAt: null }] });
-    await frame();
-    expect(card(el)).toBe(section);
-    expect(section.dataset.state).toBe('alert');
-    expect(line(el, 'serve').textContent).toBe('✕ Serveurs awf serve : indisponible');
-    expect(line(el, 'states')).toBe(states);
-    expect(el.shadowRoot!.querySelector('style')).toBeNull();
-  });
-
-  it('stays ok without a ✕ glyph and shows the last synchronisation at 09:00:00 when every source is available or disabled (Toutes les sources disponibles)', async () => {
-    setup({
-      source: () => of({
-        state: 'available', lastSyncAt: nine,
-        sources: [
-          { name: 'states', state: 'available', lastSyncAt: nine },
-          { name: 'otlp', state: 'disabled', lastSyncAt: null },
-        ],
-      }),
-    });
-    const el = await mount('<nexus-source-status></nexus-source-status>');
-    const section = card(el);
-    expect(section.dataset.state).toBe('ok');
-    expect(section.querySelector('h2')!.textContent).toBe('Sources');
-    expect(line(el, 'states').textContent).toBe("✓ Dossier d'états : disponible");
-    expect(line(el, 'otlp').textContent).toBe('– Traces OpenTelemetry : désactivée');
-    expect(section.textContent).not.toContain('✕');
-    expect(section.querySelector('p.sync')!.textContent).toBe('Dernière synchronisation à 09:00:00');
-  });
-
-  it('says « jamais synchronisée » when the API answers with a null lastSyncAt (Jamais synchronisée)', async () => {
-    setup({ source: () => of({ state: 'available', lastSyncAt: null, sources: [] }) });
-    const el = await mount('<nexus-source-status></nexus-source-status>');
-    expect(card(el).querySelector('p.sync')!.textContent).toBe('jamais synchronisée');
-    expect(el.shadowRoot!.querySelectorAll('ul.sources > li')).toHaveLength(0);
-    expect(card(el).querySelector('p.realtime')).not.toBeNull();
-  });
-
-  it('turns to alert with an empty list and says what to do when the API does not answer', async () => {
-    setup({ source: () => throwError(() => new GatewayUnreachableError()) });
-    const el = await mount('<nexus-source-status></nexus-source-status>');
-    expect(card(el).dataset.state).toBe('alert');
-    expect(el.shadowRoot!.querySelectorAll('ul.sources > li')).toHaveLength(0);
-    expect(card(el).querySelector('p.sync')!.textContent).toBe(
-      "État inconnu : l'API du dashboard ne répond pas. Vérifiez que le serveur du tableau de bord tourne, puis rechargez la page.",
-    );
-  });
-
-  it('reads « Temps réel : reconnexion en cours » when the realtime connection is lost (Coupure du flux)', async () => {
-    const connection = setup();
-    const el = await mount('<nexus-source-status></nexus-source-status>');
-    const messages = connection.messages().subscribe(); // another component of the page opens the connection
-    const es = [...FakeEventSource.live][0]!;
-    es.onopen!(new Event('open'));
-    await frame();
-    expect(card(el).querySelector('p.realtime')!.textContent).toBe('Temps réel : connecté');
-    es.onerror!(new Event('error'));
-    await frame();
-    expect(card(el).querySelector('p.realtime')!.textContent).toBe('Temps réel : reconnexion en cours');
-    messages.unsubscribe();
-  });
-});
-
-describe('<nexus-source-status> in compact form (sidebar rail)', () => {
-  const nine = new Date(2026, 9, 13, 9, 0, 0);
-  const tile = (el: Element) => el.shadowRoot!.querySelector<HTMLElement>('.tile.pos-icon');
-  const compactCard = async (source: () => Observable<Source>): Promise<SourceStatusElement> => {
-    setup({ source });
-    return (await mount('<nexus-source-status compact></nexus-source-status>')) as SourceStatusElement;
-  };
-
-  it('shows a neutral focusable tile with a stroked icon, keeps the full card text in the DOM, and sums it up as « Sources : toutes disponibles · temps réel inactif »', async () => {
-    const el = await compactCard(() => of({ state: 'available', lastSyncAt: nine, sources: [{ name: 'states', state: 'available', lastSyncAt: nine }, { name: 'otlp', state: 'disabled', lastSyncAt: null }] }));
-    expect(tile(el)!.querySelector('svg')?.getAttribute('stroke')).toBe('currentColor');
-    expect(tile(el)!.hasAttribute('data-tone')).toBe(false);
-    expect(tile(el)!.getAttribute('tabindex')).toBe('0');
-    expect(el.shadowRoot!.querySelectorAll('ul.sources > li')).toHaveLength(2);
-    expect(el.shadowRoot!.querySelector('p.sync')!.textContent).toBe('Dernière synchronisation à 09:00:00');
-    expect(el.shadowRoot!.querySelector('p.realtime')!.textContent).toBe('Temps réel : inactif');
-    expect(el.summary).toBe('Sources : toutes disponibles · temps réel inactif');
-    expect(tile(el)!.getAttribute('aria-label')).toBe(el.summary);
-  });
-
-  it('turns the tile to alert and names the unavailable source, « Sources : Serveurs awf serve indisponible », when a source is unavailable', async () => {
-    const el = await compactCard(() => of({ state: 'available', lastSyncAt: nine, sources: [{ name: 'states', state: 'available', lastSyncAt: nine }, { name: 'serve', state: 'unavailable', lastSyncAt: null }] }));
-    expect(tile(el)!.dataset.tone).toBe('alert');
-    expect(el.summary).toBe('Sources : Serveurs awf serve indisponible · temps réel inactif');
-  });
-
-  it('turns the tile to alert and sums up « Sources : AWF indisponible » when AWF is unavailable', async () => {
-    const el = await compactCard(() => of({ state: 'unavailable', lastSyncAt: null, sources: [] }));
-    expect(tile(el)!.dataset.tone).toBe('alert');
-    expect(el.summary).toBe('Sources : AWF indisponible · temps réel inactif');
-  });
-
-  it('turns the tile to alert and sums up « Sources : état inconnu » when the API does not answer', async () => {
-    const el = await compactCard(() => throwError(() => new GatewayUnreachableError()));
-    expect(tile(el)!.dataset.tone).toBe('alert');
-    expect(el.summary).toBe('Sources : état inconnu · temps réel inactif');
-  });
-
-  it('leaves the tile out of the tab order once the card is no longer compact, and puts it back when it is again', async () => {
-    const el = await compactCard(() => of({ state: 'available', lastSyncAt: nine, sources: [] }));
-    el.removeAttribute('compact');
-    expect(tile(el)!.hasAttribute('tabindex')).toBe(false);
-    el.setAttribute('compact', '');
-    expect(tile(el)!.getAttribute('tabindex')).toBe('0');
-  });
-});
-
-describe('<nexus-source-status> on the rendering base', () => {
-  it('adopts the sheets of its module, by identity, and renders no <style>', async () => {
-    setup();
-    const el = await mount('<nexus-source-status></nexus-source-status>');
-    expect(SourceStatusElement.sheets.length).toBeGreaterThan(0);
-    expect(el.shadowRoot!.adoptedStyleSheets).toHaveLength(SourceStatusElement.sheets.length);
-    SourceStatusElement.sheets.forEach((sheet, i) => expect(el.shadowRoot!.adoptedStyleSheets[i]).toBe(sheet));
-    expect(el.shadowRoot!.querySelector('style')).toBeNull();
   });
 });
 

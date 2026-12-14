@@ -15,7 +15,6 @@ import { RunSummaryElement } from './run-summary';
 import { ServersPageElement } from './servers-page';
 import { defineShell } from './shell';
 import { definePositronic } from './positronic/define';
-import { SourceStatusElement } from './source-status';
 import { RepositoryPreparationElement } from './repository-preparation';
 
 export { configure } from './services';
@@ -36,7 +35,6 @@ customElements.define('nexus-run-list', RunListElement);
 customElements.define('nexus-run-summary', RunSummaryElement);
 customElements.define('nexus-run-page', RunPageElement);
 customElements.define('nexus-run-conversation', RunConversationElement);
-customElements.define('nexus-source-status', SourceStatusElement);
 customElements.define('nexus-servers-page', ServersPageElement);
 customElements.define('nexus-requests-page', RequestsPageElement);
 customElements.define('nexus-backlog-page', BacklogPageElement);

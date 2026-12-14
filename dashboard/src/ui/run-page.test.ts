@@ -5,7 +5,7 @@ import type { RunControlGateway } from '../application/run-control';
 import { ShowRunWorkflow } from '../application/run-workflow';
 import type { Workflow } from '../domain/workflow';
 import type { RunsGateway } from '../application/ports';
-import { type FollowedRun, FollowRun, ShowRuns, type View, WatchSource } from '../application/usecases';
+import { type FollowedRun, FollowRun, ShowRuns, type View } from '../application/usecases';
 import type { AgentRequest } from '../domain/agent-request';
 import type { Run } from '../domain/run';
 import { MercureConnection } from '../infrastructure/mercure-connection';
@@ -64,7 +64,7 @@ function setup(get: RunsGateway['get'], requests: readonly AgentRequest[] = [], 
   const connection = new MercureConnection('/hub', (u) => new FakeEventSource(u));
   const feed = new MercureFeed(connection);
   const reqs = { listAll: () => of(requests) };
-  configure({ showRuns: new ShowRuns(gateway, feed, reqs), followRun: new FollowRun(gateway, feed, reqs), watchSource: new WatchSource(gateway, feed), clock: { now: () => t(100) }, realtime: connection,
+  configure({ showRuns: new ShowRuns(gateway, feed, reqs), followRun: new FollowRun(gateway, feed, reqs), clock: { now: () => t(100) }, realtime: connection,
     runWorkflows: new ShowRunWorkflow({ workflowOf: () => (workflow === null
       ? throwError(() => new GatewayRejectedError(404, 'workflow_not_found'))
       : of({ workflow, project: 'local', workflowName: 'apply-change', retrievedAt: t(0), omittedFields: [], stepStates: {} })) }) });

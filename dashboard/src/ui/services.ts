@@ -1,7 +1,7 @@
 import type { Clock, RealtimeConnection } from '../application/ports';
 import type { RunControlGateway } from '../application/run-control';
 import { ShowRunWorkflow } from '../application/run-workflow';
-import { FollowRun, ShowRuns, WatchSource } from '../application/usecases';
+import { FollowRun, ShowRuns } from '../application/usecases';
 import { HttpRunsGateway } from '../infrastructure/http-gateway';
 import { HttpRequestsGateway } from '../infrastructure/http-requests-gateway';
 import { HttpRunControlGateway } from '../infrastructure/http-run-control-gateway';
@@ -13,7 +13,6 @@ import { systemClock } from '../infrastructure/system-clock';
 export interface Services {
   readonly showRuns: ShowRuns;
   readonly followRun: FollowRun;
-  readonly watchSource: WatchSource;
   readonly clock: Clock;
   /** La définition du workflow d'un run, pour les acteurs de son diagramme de séquence ; sans elle, le diagramme montre les étapes seules. */
   readonly runWorkflows?: ShowRunWorkflow;
@@ -47,7 +46,7 @@ export function services(): Services {
     const connection = realtime();
     const feed = new MercureFeed(connection);
     const requests = new HttpRequestsGateway();
-    current = { showRuns: new ShowRuns(gateway, feed, requests), followRun: new FollowRun(gateway, feed, requests), watchSource: new WatchSource(gateway, feed), clock: systemClock, runWorkflows: new ShowRunWorkflow(new HttpRunWorkflowGateway()), realtime: connection };
+    current = { showRuns: new ShowRuns(gateway, feed, requests), followRun: new FollowRun(gateway, feed, requests), clock: systemClock, runWorkflows: new ShowRunWorkflow(new HttpRunWorkflowGateway()), realtime: connection };
   }
   return current;
 }

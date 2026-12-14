@@ -9,7 +9,7 @@ import { BacklogBoard, type BacklogEvent, type BacklogGateway, type DraftSpec, t
 import { GatewayRejectedError, RunNotFoundError } from '../application/errors';
 import type { Clock, RunList, RunsGateway } from '../application/ports';
 import { RequestsBoard } from '../application/requests';
-import { FollowRun, ShowRuns, WatchSource } from '../application/usecases';
+import { FollowRun, ShowRuns } from '../application/usecases';
 import type { BacklogItem } from '../domain/backlog';
 import type { BudgetEntry, BudgetReading, CapReading } from '../domain/budget';
 import type { Cost, MonthCosts } from '../domain/costs';
@@ -237,7 +237,7 @@ function configureDoubles(setup: () => void): void {
   const runFeed = new MercureFeed(connection);
   const runRequests = { listAll: () => of([]) };
   configure({
-    showRuns: new ShowRuns(shellRuns, runFeed, runRequests), followRun: new FollowRun(shellRuns, runFeed, runRequests), watchSource: new WatchSource(shellRuns, runFeed),
+    showRuns: new ShowRuns(shellRuns, runFeed, runRequests), followRun: new FollowRun(shellRuns, runFeed, runRequests),
     clock: { now: () => clock.now() }, realtime: connection,
   });
   configureRequests(new RequestsBoard({ listOpen: () => of([]), answer: () => NEVER, resume: () => NEVER }), { changes: () => NEVER });

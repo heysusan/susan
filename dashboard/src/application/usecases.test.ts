@@ -3,7 +3,7 @@ import type { Run, RunEvent } from '../domain/run';
 import { GatewayUnreachableError, RunNotFoundError } from './errors';
 import type { AgentRequest } from '../domain/agent-request';
 import type { ConnectionState, RunFeed, RunList, RunRequestsGateway, RunsGateway } from './ports';
-import { FollowRun, ShowRuns, type ShownRuns, type View, WatchSource } from './usecases';
+import { FollowRun, ShowRuns, type ShownRuns, type View } from './usecases';
 
 const at = new Date('2026-10-13T09:00:00Z');
 const run: Run = { id: 'r1', workflow: 'wf', project: null, workflowReadable: false, status: 'running', startedAt: at, finishedAt: null, steps: [] };
@@ -282,17 +282,5 @@ describe('FollowRun after a cut of the realtime connection', () => {
     expect(value(views).run.push?.branch).toBe('feature/y');
     expect(value(views).run.steps.map((s) => s.name)).toEqual(['s']);
     expect(feed.opened).toBe(1);
-  });
-});
-
-describe('WatchSource', () => {
-  it('rereads the source on each connection change and tolerates an unreachable API', () => {
-    const feed = new FakeFeed();
-    let down = false;
-    const views = collect(new WatchSource(gateway({ source: () => (down ? throwError(() => new GatewayUnreachableError()) : of({ state: 'available', lastSyncAt: at, sources: [] })) }), feed).execute());
-    feed.states.next('connected');
-    down = true;
-    feed.states.next('reconnecting');
-    expect(views.map((v) => [v.connection, v.source?.state ?? null])).toEqual([['connected', 'available'], ['reconnecting', null]]);
   });
 });

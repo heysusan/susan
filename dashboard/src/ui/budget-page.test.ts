@@ -5,7 +5,7 @@ import type { BudgetGateway, CapsChange } from '../application/budget';
 import { GatewayRejectedError, type OperatorRefusal } from '../application/errors';
 import type { RunsGateway } from '../application/ports';
 import { RequestsBoard } from '../application/requests';
-import { FollowRun, ShowRuns, WatchSource } from '../application/usecases';
+import { FollowRun, ShowRuns } from '../application/usecases';
 import type { BudgetEntry, BudgetReading, CapChange, CapReading } from '../domain/budget';
 import { MercureConnection } from '../infrastructure/mercure-connection';
 import { type EventSourceLike, MercureFeed } from '../infrastructure/mercure-feed';
@@ -138,7 +138,7 @@ function configureShell(): void {
   const runFeed = new MercureFeed(connection);
   const runRequests = { listAll: () => of([]) };
   configure({
-    showRuns: new ShowRuns(shellRuns, runFeed, runRequests), followRun: new FollowRun(shellRuns, runFeed, runRequests), watchSource: new WatchSource(shellRuns, runFeed),
+    showRuns: new ShowRuns(shellRuns, runFeed, runRequests), followRun: new FollowRun(shellRuns, runFeed, runRequests),
     clock: { now: () => new Date('2026-11-26T10:00:00Z') }, realtime: connection,
   });
   configureRequests(new RequestsBoard({ listOpen: () => of([]), answer: () => NEVER, resume: () => NEVER }), { changes: () => NEVER });

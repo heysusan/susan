@@ -1,8 +1,7 @@
 import type { ItemStatus } from '../domain/backlog';
 import type { CapState } from '../domain/budget';
 import type { BoardAction, Column } from '../domain/board';
-import type { Run, RunRequest, RunStatus, SourceEntry, StepStatus } from '../domain/run';
-import type { ConnectionState } from '../application/ports';
+import type { Run, RunRequest, RunStatus, StepStatus } from '../domain/run';
 import type { LoadFailure } from '../application/usecases';
 import { ACCEPT_ICON, ARCHIVE_ICON, CONVERSATION_ICON, DRAFT_ICON, LAUNCH_ICON, PULL_REQUEST_ICON, READY_ICON, REVIEW_ICON, REVISE_ICON, SYNC_ICON } from './positronic/icons';
 
@@ -118,26 +117,6 @@ export const questionHref = (request: RunRequest): string => `requests#${encodeU
 
 /** La page d'un run. Relatif, comme la navigation : il vaut depuis `/` et depuis `/runs/<id>`, qui porte `<base href="../">`. */
 export const runHref = (id: string): string => `runs/${encodeURIComponent(id)}`;
-
-export const SOURCE_NAME: Record<SourceEntry['name'], string> = {
-  states: "Dossier d'états",
-  serve: 'Serveurs awf serve',
-  otlp: 'Traces OpenTelemetry',
-  operator: 'Opérateur',
-};
-
-export const SOURCE_STATE: Record<SourceEntry['state'], string> = {
-  available: 'disponible',
-  unavailable: 'indisponible',
-  disabled: 'désactivée',
-};
-
-export const CONNECTION: Record<ConnectionState, string> = {
-  idle: 'inactif',
-  connecting: 'connexion en cours',
-  connected: 'connecté',
-  reconnecting: 'reconnexion en cours',
-};
 
 /** Ce qui s'est passé, pourquoi, quoi faire. `subject` complète « n'a pas pu être chargé(e) ». */
 export function failureMessage(subject: string, reason: LoadFailure): { what: string; why: string; todo: string } {

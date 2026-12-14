@@ -4,7 +4,7 @@ import { GatewayRejectedError, GatewayUnreachableError } from '../application/er
 import type { RunsGateway } from '../application/ports';
 import { RequestsBoard } from '../application/requests';
 import { ServersBoard, type ServersGateway } from '../application/servers';
-import { FollowRun, ShowRuns, WatchSource } from '../application/usecases';
+import { FollowRun, ShowRuns } from '../application/usecases';
 import type { AgentRequest } from '../domain/agent-request';
 import type { Reachability, Server } from '../domain/server';
 import { MercureConnection } from '../infrastructure/mercure-connection';
@@ -343,7 +343,7 @@ describe('<nexus-servers-page>', () => {
       const feed = new MercureFeed(connection);
       const runRequests = { listAll: () => of([]) };
       configure({
-        showRuns: new ShowRuns(runs, feed, runRequests), followRun: new FollowRun(runs, feed, runRequests), watchSource: new WatchSource(runs, feed),
+        showRuns: new ShowRuns(runs, feed, runRequests), followRun: new FollowRun(runs, feed, runRequests),
         clock: { now: () => at }, realtime: connection,
       });
       configureRequests(
