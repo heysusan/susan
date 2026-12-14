@@ -41,15 +41,18 @@ func (s *Service) StartMerge(ctx context.Context, id domain.ItemID) (RunView, er
 	if err != nil {
 		return RunView{}, err
 	}
-	branch := mergeBranch(v)
+	branch, head := "", ""
+	for _, candidate := range mergeBranches(v) {
+		sha, found, err := s.BranchHeads.Head(ctx, item.Project(), candidate)
+		if err != nil {
+			return RunView{}, &ForgeUnavailableError{Err: err}
+		}
+		if found {
+			branch, head = candidate, sha
+			break
+		}
+	}
 	if branch == "" {
-		return RunView{}, &NothingToMergeError{Item: id}
-	}
-	head, found, err := s.BranchHeads.Head(ctx, item.Project(), branch)
-	if err != nil {
-		return RunView{}, &ForgeUnavailableError{Err: err}
-	}
-	if !found {
 		return RunView{}, &NothingToMergeError{Item: id}
 	}
 	spec := StartSpec{Project: item.Project(), Workflow: "merge-change", Inputs: map[string]string{"branch": branch, "expected_head": head}}
@@ -172,21 +175,22 @@ func (s *Service) mergeOutcome(ctx context.Context, record MergeRecord, end Merg
 	return record, nil
 }
 
-// mergeBranch is the branch of the item that waits for a merge, or "" when none does (design D6).
-func mergeBranch(v ItemView) string {
+// mergeBranches lists the candidate branches of the item that waits for a merge, in order, or nil when none does (design
+// D6): the build branches of its change (domain.ChangeBranches), or its drafting branch.
+func mergeBranches(v ItemView) []string {
 	p := v.Progress
 	if p == nil || !p.Known {
-		return ""
+		return nil
 	}
 	allDone := p.Tasks != nil && p.Tasks.Total > 0 && p.Tasks.Done == p.Tasks.Total
 	change := v.Item.Change()
 	switch {
 	case (v.Status == domain.InProgress || v.Status == domain.InReview) && allDone:
-		return "change/" + change
+		return domain.ChangeBranches(change)
 	case v.Status == domain.Backlog && p.Accepted == PlaceBranch, v.Status == domain.Done && p.Archived == PlaceBranch:
-		return "docs/propose-" + change
+		return []string{"docs/propose-" + change}
 	}
-	return ""
+	return nil
 }
 
 // lastMerge is the record of the last merge link of linked, or nil when there is none or no MergeRecords.

@@ -11,14 +11,19 @@ import (
 	"github.com/gplanchat/susan/internal/projects/domain"
 )
 
-// fakeHeads is a BranchHeadReader that knows the heads of the branches of the project susan. asked records the branches read.
+// fakeHeads is a BranchHeadReader that knows the heads of the branches of the project susan, and fails with errs[branch]
+// for a branch listed there. asked records the branches read.
 type fakeHeads struct {
 	heads map[string]string
+	errs  map[string]error
 	asked []string
 }
 
 func (f *fakeHeads) Head(_ context.Context, project, branch string) (string, bool, error) {
 	f.asked = append(f.asked, project+"/"+branch)
+	if err := f.errs[branch]; err != nil {
+		return "", false, err
+	}
 	if project != "susan" {
 		return "", false, nil
 	}
@@ -26,11 +31,13 @@ func (f *fakeHeads) Head(_ context.Context, project, branch string) (string, boo
 	return sha, found, nil
 }
 
-// mergeRig holds s1, an item of susan/export-csv, with the evidence and the progress that each case sets.
+// mergeRig holds s1, an item of susan/export-csv, with the evidence and the progress that each case sets. item is the
+// item whose merge the case checks, s1 unless withItem sets another one.
 type mergeRig struct {
 	e       *env
 	starter *fakeStarter
 	heads   *fakeHeads
+	item    domain.ItemID
 }
 
 var (
@@ -45,13 +52,30 @@ func newMergeRig(t *testing.T, evidence domain.Evidence, progress application.Ch
 	e, reader := newProgressEnv(t)
 	reader.read = func(context.Context) (application.ChangeProgress, error) { return progress, nil }
 	e.facts["s1"] = evidence
-	r := &mergeRig{e: e, starter: &fakeStarter{}, heads: &fakeHeads{heads: map[string]string{
+	r := &mergeRig{e: e, item: "s1", starter: &fakeStarter{}, heads: &fakeHeads{heads: map[string]string{
 		"change/export-csv":       "c0ffee1",
 		"docs/propose-export-csv": "d0c5000",
 	}}}
 	links := e.store.Links()
 	e.svc.Runs, e.svc.Links, e.svc.RunItems, e.svc.MergeRecords, e.svc.BranchHeads = r.starter, links, links, links, r.heads
 	return r
+}
+
+// withItem saves the item id of susan/change, with evidence, and makes it the item of the case.
+func (r *mergeRig) withItem(t *testing.T, id domain.ItemID, change string, evidence domain.Evidence) {
+	t.Helper()
+	item, err := domain.NewItem(domain.ItemSpec{
+		ID: id, Project: "susan", Change: change, Type: domain.Task, Title: string(id), Priority: domain.P2,
+		Creator: domain.Creator{Kind: domain.Human, Name: "gregory"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.e.store.Items().Save(context.Background(), item); err != nil {
+		t.Fatal(err)
+	}
+	r.e.facts[id] = evidence
+	r.item = id
 }
 
 // pastMerge links a finished merge run r0 to s1 with outcome.
@@ -94,9 +118,9 @@ func (r *mergeRig) wantMerge(t *testing.T, view application.RunView, err error, 
 	if spec.Project != "susan" || spec.Workflow != "merge-change" || spec.Inputs["branch"] != branch || spec.Inputs["expected_head"] != head {
 		t.Errorf("start %+v, want merge-change of susan on %s at %s", spec, branch, head)
 	}
-	linked, lerr := r.e.store.Links().LinksOf(ctx, "s1")
+	linked, lerr := r.e.store.Links().LinksOf(ctx, r.item)
 	if lerr != nil || len(linked) == 0 || linked[len(linked)-1] != (application.RunLink{Run: "run-7", Kind: domain.MergeRun}) {
-		t.Errorf("links of s1: %+v (error %v), want run-7 last with kind merge", linked, lerr)
+		t.Errorf("links of %s: %+v (error %v), want run-7 last with kind merge", r.item, linked, lerr)
 	}
 	record, found, merr := r.e.store.Links().MergeOf(ctx, "run-7")
 	if merr != nil || !found || record.Branch != branch || record.Head != head || record.Outcome != "" {
@@ -199,6 +223,65 @@ func TestStartMerge(t *testing.T) {
 		_, err := r.e.svc.StartMerge(ctx, "s1")
 
 		r.wantNothingToMerge(t, err)
+	})
+
+	t.Run("an in-progress item of export-csv with 12 of 12 tasks done merges feat/export-csv before change/export-csv", func(t *testing.T) {
+		r := newMergeRig(t, evidenceInProgress, progressWith(12, 12, main, none))
+		r.heads.heads["feat/export-csv"] = "fea7001"
+
+		view, err := r.e.svc.StartMerge(ctx, "s1")
+
+		r.wantMerge(t, view, err, "feat/export-csv", "fea7001")
+	})
+
+	t.Run("an in-progress item of export-csv with 12 of 12 tasks done and change/export-csv alone merges change/export-csv", func(t *testing.T) {
+		r := newMergeRig(t, evidenceInProgress, progressWith(12, 12, main, none))
+
+		view, err := r.e.svc.StartMerge(ctx, "s1")
+
+		r.wantMerge(t, view, err, "change/export-csv", "c0ffee1")
+		if !slices.Contains(r.heads.asked, "susan/feat/export-csv") {
+			t.Errorf("heads read: %v, want feat/export-csv read before change/export-csv", r.heads.asked)
+		}
+	})
+
+	t.Run("an in-progress item of fix-login with 12 of 12 tasks done merges fix/login", func(t *testing.T) {
+		r := newMergeRig(t, evidenceInProgress, progressWith(12, 12, main, none))
+		r.withItem(t, "s3", "fix-login", evidenceInProgress)
+		r.heads.heads["fix/login"] = "f1x0001"
+
+		view, err := r.e.svc.StartMerge(ctx, "s3")
+
+		r.wantMerge(t, view, err, "fix/login", "f1x0001")
+	})
+
+	t.Run("a forge error on feat/export-csv gives a ForgeUnavailableError without reading change/export-csv", func(t *testing.T) {
+		r := newMergeRig(t, evidenceInProgress, progressWith(12, 12, main, none))
+		r.heads.errs = map[string]error{"feat/export-csv": errors.New("forge unreachable")}
+
+		_, err := r.e.svc.StartMerge(ctx, "s1")
+
+		if _, ok := errors.AsType[*application.ForgeUnavailableError](err); !ok {
+			t.Errorf("error %v, want a ForgeUnavailableError", err)
+		}
+		if !slices.Contains(r.heads.asked, "susan/feat/export-csv") || slices.Contains(r.heads.asked, "susan/change/export-csv") {
+			t.Errorf("heads read: %v, want feat/export-csv and not change/export-csv", r.heads.asked)
+		}
+		if len(r.starter.started) != 0 {
+			t.Errorf("starts: %+v, want none", r.starter.started)
+		}
+	})
+
+	t.Run("an in-progress item of export-csv with 12 of 12 tasks done and neither build branch on the forge has nothing to merge", func(t *testing.T) {
+		r := newMergeRig(t, evidenceInProgress, progressWith(12, 12, main, none))
+		delete(r.heads.heads, "change/export-csv")
+
+		_, err := r.e.svc.StartMerge(ctx, "s1")
+
+		r.wantNothingToMerge(t, err)
+		if !slices.Contains(r.heads.asked, "susan/feat/export-csv") || !slices.Contains(r.heads.asked, "susan/change/export-csv") {
+			t.Errorf("heads read: %v, want feat/export-csv and change/export-csv", r.heads.asked)
+		}
 	})
 
 	t.Run("an active last run gives a RunActiveError and starts no run", func(t *testing.T) {
