@@ -98,6 +98,8 @@ describe('Disabled actions say why', () => {
     expect(message).toContain('12 / 12');
     expect(message).toContain('« Tout réaliser »');
     expect(message).not.toContain('pull request');
+    // all-tasks-done holds only without a build branch: the card offers no « Fusionner » to point to.
+    expect(message).not.toContain('« Fusionner »');
   });
 });
 

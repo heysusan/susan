@@ -156,6 +156,10 @@ export function cardOffers(
         // pullRequestToOpen holds only on a known progress; merge checks its build branch.
         return [offer('merge', p?.known === true && p.changeBranch !== null ? null : 'no-build-branch')];
       }
+      if (noProject === null && allTasksDone(p) && p?.known === true && p.changeBranch !== null) {
+        // Every task done outside the board (a ready item with a build branch on the forge): the branch waits for its merge.
+        return [offer('merge')];
+      }
       return [offer('apply', noProject ?? (allTasksDone(p) ? 'all-tasks-done' : null))];
     case 'awaiting-answer':
       return [offer('answer')];

@@ -228,6 +228,11 @@ describe('cardOffers', () => {
       ]);
     });
 
+    it('offers merge alone, primary, in ready once every task is done on a build branch of the forge (All tasks done outside the board)', () => {
+      const done = item({ status: 'ready', progress: accepted({ tasks: { done: 17, total: 17 }, changeBranch: 'feat/flow-runs-on-cluster' }) });
+      expect(cardOffers(done, none, local)).toEqual([offer({ action: 'merge' })]);
+    });
+
     it('gives no-project before all-tasks-done in ready', () => {
       const ready = item({ status: 'ready', project: null, progress: accepted({ tasks: { done: 12, total: 12 } }) });
       expect(cardOffers(ready, none, local)).toEqual([offer({ action: 'apply', enabled: false, reason: 'no-project' })]);
