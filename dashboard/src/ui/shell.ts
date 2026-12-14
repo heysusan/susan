@@ -5,7 +5,6 @@ import { BACKLOG_ICON, BOARD_ICON, CLIENTS_ICON, COSTS_ICON, DASHBOARD_ICON, EDI
 import { POSITRONIC_SHEET } from './positronic/sheet';
 import { ReactiveElement } from './reactive-element';
 import { requestsBoard, requestsFeed } from './requests-services';
-import type { SourceStatusElement } from './source-status';
 import { realtime } from './services';
 import type { Edition } from './theme';
 
@@ -204,7 +203,6 @@ export class AppShellElement extends ReactiveElement<ShellState> {
   private sidebar!: HTMLElement;
   private collapse!: HTMLButtonElement;
   private tooltip!: HTMLElement;
-  private sources!: SourceStatusElement;
   private tooltipTimer: ReturnType<typeof setTimeout> | undefined;
   /** A tooltip has shown since the pointer or the focus entered the sidebar: the next one shows without delay. */
   private warm = false;
@@ -253,7 +251,6 @@ export class AppShellElement extends ReactiveElement<ShellState> {
   private reflectRail(): void {
     const rail = this.isRail() && !this.narrow.matches;
     this.toggleAttribute('data-rail', rail);
-    this.sources.toggleAttribute('compact', rail);
     this.collapse.setAttribute('aria-expanded', String(!rail));
     if (!rail) this.hideTooltip();
   }
@@ -364,9 +361,8 @@ export class AppShellElement extends ReactiveElement<ShellState> {
     if (!this.pointerInside && !this.focusInside) this.warm = false;
   }
 
-  /** An entry of the rail that the tooltip names: a link of the navigation, or the compact sources card. */
+  /** An entry of the rail that the tooltip names: a link of the navigation. */
   private railTarget(target: EventTarget | null): RailTarget | null {
-    if (target === this.sources) return { element: this.sources, text: this.sources.summary };
     const link = this.links.find((a) => a === target);
     return link === undefined ? null : { element: link, text: link.querySelector('.label')!.textContent ?? '' };
   }
@@ -426,7 +422,6 @@ export class AppShellElement extends ReactiveElement<ShellState> {
       h('span', { class: 'label', 'aria-hidden': 'true' }, 'Replier ', h('kbd', {}, '[')),
     );
     this.tooltip = h('div', { class: 'tooltip', role: 'tooltip', hidden: '' });
-    this.sources = document.createElement('nexus-source-status') as SourceStatusElement;
     this.themeToggle = h('button', { type: 'button', class: 'theme' });
     this.themeToggle.innerHTML = THEME_ICON;
     this.themeToggle.addEventListener('click', () => this.toggleTheme());
@@ -440,7 +435,6 @@ export class AppShellElement extends ReactiveElement<ShellState> {
           h('span', { class: 'words' }, h('span', { class: 'name' }, 'Hey Susan', h('span', { class: 'dot' }, '.')), h('span', { class: 'product' }, this.product)),
         ),
         h('nav', { 'aria-label': 'Navigation principale' }, h('ul', {}, ...this.links.map((a) => h('li', {}, a)))),
-        this.sources,
         this.collapse,
         this.tooltip,
     );

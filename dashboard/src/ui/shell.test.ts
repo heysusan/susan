@@ -560,34 +560,6 @@ describe('<nexus-shell>', () => {
       }
     });
 
-    it('makes the sources card compact while the sidebar is a rail, both ways, and from a rail restored at load', async () => {
-      html.setAttribute('data-sidebar', 'rail');
-      const { root } = await mountWithPageLink();
-      const status = root.querySelector('nexus-source-status')!;
-      expect(status.hasAttribute('compact')).toBe(true);
-      pointerClick(toggle(root));
-      expect(status.hasAttribute('compact')).toBe(false);
-      expect(status.shadowRoot!.querySelector('.tile')!.hasAttribute('tabindex')).toBe(false);
-      pointerClick(toggle(root));
-      expect(status.hasAttribute('compact')).toBe(true);
-    });
-
-    it('shows the summary of the sources card in the tooltip 400 ms after the focus reaches its tile in the rail', async () => {
-      html.setAttribute('data-sidebar', 'rail');
-      const { root } = await mountWithPageLink();
-      await settle();
-      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-      const status = root.querySelector<SourceStatusElement>('nexus-source-status')!;
-      const tile = status.shadowRoot!.querySelector<HTMLElement>('.tile')!;
-      expect(tile.getAttribute('tabindex')).toBe('0');
-      tile.focus();
-      vi.advanceTimersByTime(399);
-      expect(visibleTooltip(root)).toBeNull();
-      vi.advanceTimersByTime(1);
-      expect(status.summary).toMatch(/^Sources : /);
-      expect(visibleTooltip(root)).toBe(status.summary);
-    });
-
     it('shows the tooltip « Serveurs » 400 ms after the focus comes from the page to the entry of the rail, and not before', async () => {
       html.setAttribute('data-sidebar', 'rail');
       const { root } = await mountWithPageLink();
@@ -818,7 +790,6 @@ describe('<nexus-shell>', () => {
       await settle();
       expect(menuButton(root).hidden).toBe(false);
       expect(host().hasAttribute('data-rail')).toBe(false);
-      expect(root.querySelector('nexus-source-status')!.hasAttribute('compact')).toBe(false);
 
       await openDrawer(root);
       expect(menuButton(root).getAttribute('aria-expanded')).toBe('true');
@@ -828,7 +799,7 @@ describe('<nexus-shell>', () => {
     });
   });
 
-  describe('counter of « À traiter » and sources card', () => {
+  describe('counter of « À traiter » and sidebar', () => {
     /** Lets the debounce of the requests feed (50 ms) pass, then the render. */
     const debounce = async (): Promise<void> => {
       await new Promise((r) => setTimeout(r, 80));
@@ -925,10 +896,9 @@ describe('<nexus-shell>', () => {
       expect(FakeEventSource.created.map((es) => es.url)).toEqual(['/hub?match=%2Fruns&match=%2Frequests&match=%2Fitems']);
     });
 
-    it('holds one sources card in its sidebar', async () => {
+    it('holds no sources card in its sidebar', async () => {
       const root = await mount('<nexus-shell current="servers"></nexus-shell>');
-      expect(root.querySelectorAll('nexus-source-status')).toHaveLength(1);
-      expect(root.querySelector('aside nexus-source-status')).not.toBeNull();
+      expect(root.querySelectorAll('nexus-source-status')).toHaveLength(0);
     });
   });
 
