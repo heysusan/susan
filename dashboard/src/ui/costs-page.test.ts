@@ -167,11 +167,12 @@ describe('<nexus-costs-page>', () => {
     expect(csv).toEqual(['export-csv', '1,20 €', 'aucune ressource réservée', '1,20 €', '182 k jetons', '1']);
   });
 
-  it('shows the first ten of twelve changes, in the order of the month', async () => {
-    const changes = Array.from({ length: 12 }, (_, i) => ({ change: `change-${i + 1}`, cost: cost({ totalMicros: 2_000_000 - i * 10_000 }) }));
+  it('shows the ten of twelve changes that used the most tokens, most first: with the subscription every amount reads 0 €', async () => {
+    const changes = Array.from({ length: 12 }, (_, i) => ({ change: `change-${i + 1}`, cost: cost({ totalMicros: 0, tokens: (i + 1) * 1_000 }) }));
     await mount((g) => (g.current = month({ changes })));
     const names = bodyRows(tableWith(CHANGE_COLUMNS)).map((r) => cells(r)[0]);
-    expect(names).toEqual(changes.slice(0, 10).map((c) => c.change));
+    expect(names).toEqual(['change-12', 'change-11', 'change-10', 'change-9', 'change-8', 'change-7', 'change-6', 'change-5', 'change-4', 'change-3']);
+    expect(text()).toContain('Changes qui consomment le plus de jetons');
   });
 
   it('says that no run started this month when the month is empty (scenario « Month without a run »)', async () => {

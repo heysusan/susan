@@ -94,11 +94,12 @@ export class CostsPageElement extends ReactiveElement<View<MonthCosts>> {
           table('Coûts par modèle', ['Modèle', 'Coût', 'Jetons'], m.models.map((l) => [l.label, l.amountMicros === null ? 'prix inconnu' : formatEuros(l.amountMicros), formatTokens(l.tokens)])),
         ),
         section(
-          'Changes les plus coûteux',
+          'Changes qui consomment le plus de jetons',
           table(
-            'Les dix changes les plus coûteux du mois',
+            'Les dix changes qui consomment le plus de jetons ce mois-ci',
             ['Change', 'Modèle', 'Cluster', 'Total', 'Jetons', 'Runs'],
-            m.changes.slice(0, TOP_CHANGES).map((ch) => [ch.change, formatEuros(ch.cost.modelMicros), clusterCell(ch.cost), formatEuros(ch.cost.totalMicros), formatTokens(ch.cost.tokens), String(ch.cost.runs)]),
+            // Sorted on the tokens: with the subscription every amount reads 0 €, and the amounts no longer tell the changes apart.
+            [...m.changes].sort((a, b) => b.cost.tokens - a.cost.tokens).slice(0, TOP_CHANGES).map((ch) => [ch.change, formatEuros(ch.cost.modelMicros), clusterCell(ch.cost), formatEuros(ch.cost.totalMicros), formatTokens(ch.cost.tokens), String(ch.cost.runs)]),
           ),
           true,
         ),
