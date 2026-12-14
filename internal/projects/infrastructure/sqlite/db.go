@@ -43,6 +43,8 @@ var migrations = []string{
 	ALTER TABLE items ADD COLUMN close_reason TEXT NOT NULL DEFAULT '';`,
 	`ALTER TABLE items ADD COLUMN milestone INTEGER NOT NULL DEFAULT 0;
 	CREATE TABLE favorite_clients (owner TEXT PRIMARY KEY COLLATE NOCASE, at TEXT NOT NULL);`,
+	`ALTER TABLE requests ADD COLUMN asked_at TEXT NOT NULL DEFAULT '';
+	ALTER TABLE requests ADD COLUMN answered_at TEXT NOT NULL DEFAULT '';`,
 	`CREATE TABLE notified_overruns (
 		project TEXT NOT NULL, month TEXT NOT NULL, kind TEXT NOT NULL, exhausted INTEGER NOT NULL,
 		PRIMARY KEY (project, month, kind)

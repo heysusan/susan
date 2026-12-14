@@ -46,7 +46,7 @@ export const STYLE = `
   label { display: block; font-size: var(--pos-fs-sm); font-weight: 500; }
   .help { margin-top: var(--pos-s1); font-size: var(--pos-fs-sm); color: var(--pos-muted); }
   input { display: block; width: 100%; margin-top: var(--pos-s1); min-height: 36px; padding: var(--pos-s2) var(--pos-s3); background: var(--pos-paper); color: var(--pos-ink);
-          border: 1px solid var(--pos-line-strong); border-radius: var(--pos-radius-control); font: inherit; transition: border-color 150ms ease; }
+          border: 1px solid var(--pos-field-border); border-radius: var(--pos-radius-control); font: inherit; transition: border-color 150ms ease; }
   input:focus { outline: 2px solid var(--pos-accent); outline-offset: -1px; border-color: var(--pos-accent); }
   input[aria-invalid="true"] { border-color: var(--pos-err); }
   .error { margin-top: var(--pos-s1); font-size: var(--pos-fs-sm); font-weight: 500; color: var(--pos-err); }

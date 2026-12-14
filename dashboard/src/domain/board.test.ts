@@ -261,8 +261,23 @@ describe('cardOffers', () => {
       expect(pullRequestToOpen(applied, running)).toBe(false);
     });
 
-    it.each<ItemStatus>(['awaiting-answer', 'in-review'])('offers no launching action in %s (Question of a run)', (status) => {
-      expect(cardOffers(item({ status, progress: accepted() }), completed, local)).toEqual([]);
+    it('offers answer, primary and enabled, in awaiting-answer without active run (Question of a run)', () => {
+      expect(cardOffers(item({ status: 'awaiting-answer', runs: ['r1'], progress: accepted() }), completed, local)).toEqual([
+        offer({ action: 'answer' }),
+      ]);
+    });
+
+    it('offers nothing in awaiting-answer while the last run is active (Active run)', () => {
+      expect(cardOffers(item({ status: 'awaiting-answer', runs: ['r1'], progress: accepted() }), running, local)).toEqual([]);
+    });
+
+    it('offers nothing in awaiting-answer without local writes (Ingress without the sign-in)', () => {
+      const page = { localWrites: false, repoProject: 'susan' };
+      expect(cardOffers(item({ status: 'awaiting-answer', runs: ['r1'], progress: accepted() }), completed, page)).toEqual([]);
+    });
+
+    it('offers no launching action in in-review (Offers after the acceptance)', () => {
+      expect(cardOffers(item({ status: 'in-review', progress: accepted() }), completed, local)).toEqual([]);
     });
   });
 

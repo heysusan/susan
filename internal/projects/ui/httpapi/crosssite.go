@@ -6,17 +6,19 @@ import (
 	"strings"
 )
 
-// sameSite answers 403 cross_site_request to a browser that writes items, marks a favorite client, changes a budget cap
-// or cancels a run from another site: a POST on /items, a POST or a PATCH under /items/, a PUT or a DELETE under
-// /clients/, a PUT on /projects/{name}/budget, or a POST on /runs/{id}/cancellation or
-// /repositories/{owner}/{repo}/preparation whose Sec-Fetch-Site is cross-site, or whose Origin is not the host of the
+// sameSite answers 403 cross_site_request to a browser that writes items, marks a favorite client, changes a budget
+// cap, cancels a run or answers a request from another site: a POST on /items, a POST or a PATCH under /items/, a PUT
+// or a DELETE under /clients/, a PUT on /projects/{name}/budget, a POST on /runs/{id}/cancellation,
+// /repositories/{owner}/{repo}/preparation or /requests/{id}/answer, or a GET on /runs/{id}/conversation, whose
+// Sec-Fetch-Site is cross-site, or whose Origin is not the host of the
 // request. A client outside a browser sends neither header and passes.
 func sameSite(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
 		guarded := p == "/items" || strings.HasPrefix(p, "/items/") ||
 			(strings.HasPrefix(p, "/runs/") && strings.HasSuffix(p, "/cancellation")) ||
-			(strings.HasPrefix(p, "/repositories/") && strings.HasSuffix(p, "/preparation"))
+			(strings.HasPrefix(p, "/repositories/") && strings.HasSuffix(p, "/preparation")) ||
+			(strings.HasPrefix(p, "/requests/") && strings.HasSuffix(p, "/answer"))
 		write := r.Method == http.MethodPost || (r.Method == http.MethodPatch && strings.HasPrefix(p, "/items/"))
 		if strings.HasPrefix(p, "/clients/") && (r.Method == http.MethodPut || r.Method == http.MethodDelete) {
 			guarded, write = true, true
@@ -26,9 +28,10 @@ func sameSite(next http.Handler) http.Handler {
 				"Cross-site requests cannot change a budget cap. Send the request from the dashboard page or from a client outside a browser."))
 			return
 		}
-		if write && guarded && crossSite(r) {
+		conversation := r.Method == http.MethodGet && strings.HasPrefix(p, "/runs/") && strings.HasSuffix(p, "/conversation")
+		if ((write && guarded) || conversation) && crossSite(r) {
 			writeProblem(w, problem(http.StatusForbidden, "cross-site-request", "Cross-site request", ProblemCodeCrossSiteRequest,
-				"Cross-site requests cannot write items. Send the request from the dashboard page or from a client outside a browser."))
+				"This request comes from another site, so nothing was read or changed. Send it from the dashboard page or from a client outside a browser."))
 			return
 		}
 		next.ServeHTTP(w, r)

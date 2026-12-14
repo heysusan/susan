@@ -1021,6 +1021,11 @@ paths:
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
+        '403':
+          description: The answer comes from a page of another site (problem cross_site_request); nothing is recorded.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
         '404':
           description: No request has this identifier.
           content:
@@ -1166,6 +1171,31 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404':
           description: No run, or no item attached to this run.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /runs/{id}/conversation:
+    get:
+      operationId: getRunConversation
+      tags: [requests]
+      summary: Questions of the chain of a run and their answers
+      description: >-
+        Returns the questions of the resumption chain of the run and their answers, in chronological order. Every run of
+        a chain returns the same conversation. An unknown run returns no entry.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, minLength: 1 }
+      responses:
+        '200':
+          description: The conversation of the chain.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Conversation' }
+        '403':
+          description: A browser sends the request from another site (`cross_site_request`).
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
@@ -2499,6 +2529,28 @@ components:
         requests:
           type: array
           items: { $ref: '#/components/schemas/Request' }
+    Conversation:
+      type: object
+      required: [entries]
+      properties:
+        entries:
+          type: array
+          items: { $ref: '#/components/schemas/ConversationEntry' }
+    ConversationEntry:
+      type: object
+      required: [kind, request, text]
+      properties:
+        kind: { type: string, enum: [question, answer] }
+        request: { type: string, description: The request identifier. }
+        text: { type: string, description: The question or the answer. }
+        at:
+          type: [string, 'null']
+          format: date-time
+          description: Null for a request recorded before the times were kept.
+        options:
+          type: array
+          description: Set on a question only; the options of the request, empty for a free answer.
+          items: { type: string }
     Answer:
       type: object
       required: [answer]

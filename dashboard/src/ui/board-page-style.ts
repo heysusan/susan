@@ -14,7 +14,7 @@ export const STYLE = `
   .primary { background: var(--pos-accent); border: 1px solid var(--pos-accent); color: var(--pos-on-accent); }
   a { color: var(--pos-accent); font-weight: 500; border-radius: 2px; overflow-wrap: anywhere; }
   input, select, textarea { min-height: 36px; padding: 0 var(--pos-s3); background: var(--pos-paper); color: var(--pos-ink);
-                            border: 1px solid var(--pos-line-strong); border-radius: var(--pos-radius-control); font: inherit; }
+                            border: 1px solid var(--pos-field-border); border-radius: var(--pos-radius-control); font: inherit; }
   input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--pos-accent); outline-offset: -1px; border-color: var(--pos-accent); }
 
   /* top of the page: the count of the cards, the search, « Nouvelle idée » */
@@ -106,7 +106,15 @@ export const STYLE = `
   [aria-invalid="true"] { border-color: var(--pos-err); }
   .error { font-size: var(--pos-fs-sm); font-weight: 500; color: var(--pos-err); }
 
-  .notice { padding: var(--pos-s3) var(--pos-s4); border-left: 3px solid var(--pos-accent); border-radius: var(--pos-radius-control); background: var(--pos-surface); }
+  /* the discussion panel: full width below 960 px, a side panel above */
+  .discussion { position: fixed; top: 0; bottom: 0; right: 0; z-index: var(--pos-z-nav-drawer); width: 100%; overflow-y: auto; display: grid; align-content: start; gap: var(--pos-s3);
+                padding: var(--pos-s4); background: var(--pos-paper); border-left: 1px solid var(--pos-line-strong); }
+  @media (min-width: 960px) { .discussion { width: 480px; } }
+  .discussion-head { display: flex; align-items: center; justify-content: space-between; gap: var(--pos-s3); }
+  .discussion-head h2 { margin: 0; overflow-wrap: anywhere; }
+  .discussion form { margin-top: 0; }
+
+  .notice { margin-top: var(--pos-s3); padding: var(--pos-s3) var(--pos-s4); border-left: 3px solid var(--pos-accent); border-radius: var(--pos-radius-control); background: var(--pos-surface); }
   .problem { padding: var(--pos-s3) var(--pos-s4); border-left: 3px solid var(--pos-err); border-radius: var(--pos-radius-control); background: var(--pos-err-tint); }
   @media (hover: hover) and (pointer: fine) {
     .pos-chip:hover:not(:disabled), .client-chip .remove:hover { background: var(--pos-surface); }

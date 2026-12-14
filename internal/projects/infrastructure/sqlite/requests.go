@@ -12,7 +12,7 @@ import (
 // RequestRepository implements application.RequestRepository.
 type RequestRepository struct{ db *sql.DB }
 
-const requestColumns = "id, item, run, question_id, kind, question, options, resume_step, deadline, state, response, sequence, recommended"
+const requestColumns = "id, item, run, question_id, kind, question, options, resume_step, deadline, state, response, sequence, recommended, asked_at, answered_at"
 
 // Deposit records the request and the state file of its run in one transaction. A second request with the same run and
 // question id fails and leaves both tables as they were. An empty state (the plugin deposits before the run ends; nexus-collector
@@ -47,9 +47,10 @@ func insertRequest(ctx context.Context, tx *sql.Tx, q *domain.Request) error {
 	if err != nil {
 		return &StorageError{Op: "encode the options", Err: err}
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO requests (`+requestColumns+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+	if _, err := tx.ExecContext(ctx, `INSERT INTO requests (`+requestColumns+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		q.ID(), q.Item(), q.Run(), q.QuestionID(), q.Kind(), q.Question(), string(options), q.ResumeStep(),
-		q.Deadline().UTC().Format(time.RFC3339Nano), q.State(), q.Response(), q.Sequence(), q.Recommended()); err != nil {
+		q.Deadline().UTC().Format(time.RFC3339Nano), q.State(), q.Response(), q.Sequence(), q.Recommended(),
+		formatTime(q.AskedAt()), formatTime(q.AnsweredAt())); err != nil {
 		return &StorageError{Op: "deposit a request", Err: err}
 	}
 	return nil
@@ -57,7 +58,8 @@ func insertRequest(ctx context.Context, tx *sql.Tx, q *domain.Request) error {
 
 // Save records the answer of an existing request.
 func (r *RequestRepository) Save(ctx context.Context, q *domain.Request) error {
-	if _, err := r.db.ExecContext(ctx, `UPDATE requests SET state = ?, response = ? WHERE id = ?`, q.State(), q.Response(), q.ID()); err != nil {
+	if _, err := r.db.ExecContext(ctx, `UPDATE requests SET state = ?, response = ?, answered_at = ? WHERE id = ?`,
+		q.State(), q.Response(), formatTime(q.AnsweredAt()), q.ID()); err != nil {
 		return &StorageError{Op: "save a request", Err: err}
 	}
 	return nil
@@ -102,12 +104,13 @@ func (r *RequestRepository) query(ctx context.Context, q string, args ...any) ([
 		var (
 			s                           domain.RequestSpec
 			options, deadline, response string
+			askedAt, answeredAt         string
 			state                       domain.RequestState
 		)
-		if err := rows.Scan(&s.ID, &s.Item, &s.Run, &s.QuestionID, &s.Kind, &s.Question, &options, &s.ResumeStep, &deadline, &state, &response, &s.Sequence, &s.Recommended); err != nil {
+		if err := rows.Scan(&s.ID, &s.Item, &s.Run, &s.QuestionID, &s.Kind, &s.Question, &options, &s.ResumeStep, &deadline, &state, &response, &s.Sequence, &s.Recommended, &askedAt, &answeredAt); err != nil {
 			return nil, &StorageError{Op: "read requests", Err: err}
 		}
-		request, err := restore(s, options, deadline, state, response)
+		request, err := restore(s, options, deadline, state, response, askedAt, answeredAt)
 		if err != nil {
 			return nil, &CorruptRecordError{Table: "requests", ID: string(s.ID), Err: err}
 		}
@@ -119,7 +122,23 @@ func (r *RequestRepository) query(ctx context.Context, q string, args ...any) ([
 	return out, nil
 }
 
-func restore(s domain.RequestSpec, options, deadline string, state domain.RequestState, response string) (*domain.Request, error) {
+// formatTime writes t in RFC 3339 with nanoseconds, the zero time as an empty string.
+func formatTime(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339Nano)
+}
+
+// parseTime reads what formatTime wrote: an empty string gives the zero time.
+func parseTime(v string) (time.Time, error) {
+	if v == "" {
+		return time.Time{}, nil
+	}
+	return time.Parse(time.RFC3339Nano, v)
+}
+
+func restore(s domain.RequestSpec, options, deadline string, state domain.RequestState, response, askedAt, answeredAt string) (*domain.Request, error) {
 	if err := json.Unmarshal([]byte(options), &s.Options); err != nil {
 		return nil, err
 	}
@@ -127,12 +146,19 @@ func restore(s domain.RequestSpec, options, deadline string, state domain.Reques
 	if s.Deadline, err = time.Parse(time.RFC3339Nano, deadline); err != nil {
 		return nil, err
 	}
+	if s.AskedAt, err = parseTime(askedAt); err != nil {
+		return nil, err
+	}
+	answered, err := parseTime(answeredAt)
+	if err != nil {
+		return nil, err
+	}
 	request, err := domain.NewRequest(s)
 	if err != nil {
 		return nil, err
 	}
 	if state == domain.RequestAnswered {
-		if err := request.Answer(response); err != nil {
+		if err := request.Answer(response, answered); err != nil {
 			return nil, err
 		}
 	}

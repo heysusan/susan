@@ -253,6 +253,26 @@ describe('<nexus-shell>', () => {
     expect(css.match(/#[0-9a-f]{3,8}\b/gi)).toBeNull();
   });
 
+  // Scenario "Durations read from the tokens": the brand press and the drawer read their duration tokens.
+  it('reads the press and drawer durations from --pos-dur-press, --pos-dur-drawer-in and --pos-dur-drawer-out', () => {
+    const css = sheetText();
+    expect(css).toMatch(/\.brand\s*\{[^}]*transform\s+var\(--pos-dur-press\)/);
+    expect(css).toMatch(/transform\s+var\(--pos-dur-drawer-out\)/);
+    expect(css).toMatch(/visibility\s+0s\s+var\(--pos-dur-drawer-out\)/);
+    expect(css).toMatch(/transform\s+var\(--pos-dur-drawer-in\)/);
+    expect(css).toMatch(/opacity\s+var\(--pos-dur-drawer-out\)\s+ease/);
+    expect(css).toMatch(/transition-duration\s*:\s*var\(--pos-dur-drawer-in\)/);
+  });
+
+  // Scenario "Layers read from the tokens": the stacked elements of the shell read their layer tokens.
+  it('stacks the top bar, the tooltip, the scrim and the drawer on the layer tokens', () => {
+    const css = sheetText();
+    expect(css).toMatch(/\.topbar\s*\{[^}]*z-index\s*:\s*var\(--pos-z-topbar\)/);
+    expect(css).toMatch(/\.tooltip\s*\{[^}]*z-index\s*:\s*var\(--pos-z-tooltip\)/);
+    expect(css).toMatch(/\.scrim\s*\{[^}]*z-index\s*:\s*var\(--pos-z-nav-scrim\)/);
+    expect(css).toMatch(/aside\s*\{[^}]*z-index\s*:\s*var\(--pos-z-nav-drawer\)/);
+  });
+
   it('names the page with a visible heading in the top bar, and labels the navigation', async () => {
     const root = await mount('<nexus-shell current="editor"></nexus-shell>');
     expect(topbarHeading(root)).toBe('Éditeur de workflows');

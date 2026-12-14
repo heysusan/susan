@@ -64,10 +64,10 @@ export function pullRequestToOpen(item: BacklogItem, lastRun: LastRun): boolean 
   return item.status === 'in-progress' && !isActive(lastRun) && p?.known === true && p.tasks !== null && p.tasks.total > 0 && allTasksDone(p);
 }
 
-export type BoardAction = 'draft' | 'review' | 'accept' | 'revise' | 'apply' | 'sync' | 'archive' | 'confirm' | 'pull-request';
+export type BoardAction = 'draft' | 'review' | 'accept' | 'revise' | 'apply' | 'sync' | 'archive' | 'confirm' | 'pull-request' | 'answer';
 
 /** The actions that start a run of a workflow. */
-export type RunAction = Exclude<BoardAction, 'confirm' | 'pull-request'>;
+export type RunAction = Exclude<BoardAction, 'confirm' | 'pull-request' | 'answer'>;
 
 export const WORKFLOW_OF = {
   draft: 'openspec-tdd/flow-propose',
@@ -121,7 +121,7 @@ function deliveredOffer(action: 'sync' | 'archive', progress: ChangeProgress | n
   return offer(action, null, 0, primary);
 }
 
-/** The offers of a card: the tables of dashboard-ui « Actions before / after the acceptance » and « Actions of a delivered change ». */
+/** The offers of a card: the tables of dashboard-ui « Actions before / after the acceptance » and « Actions of a delivered change ». `answer` starts no workflow. */
 export function cardOffers(
   item: BacklogItem,
   lastRun: LastRun,
@@ -154,6 +154,8 @@ export function cardOffers(
         return [offer('pull-request', p?.known === true && p.changeBranch !== null ? null : 'no-build-branch')];
       }
       return [offer('apply', noProject ?? (allTasksDone(p) ? 'all-tasks-done' : null))];
+    case 'awaiting-answer':
+      return [offer('answer')];
     case 'done':
       return archiveStageOf(p) === 'none' ? [deliveredOffer('sync', p), deliveredOffer('archive', p)] : [];
     default:

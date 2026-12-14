@@ -51,7 +51,7 @@ func TestItemsLinksAndOpenRequestsSurviveARestart(t *testing.T) {
 		}
 	}
 	open, answered := newRequest(t, "r1", "run-1", "q1"), newRequest(t, "r2", "run-2", "q1")
-	_ = answered.Answer("sqlite")
+	_ = answered.Answer("sqlite", time.Time{})
 	if err := store.Requests().Deposit(ctx, open, []byte(`{"state":1}`)); err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +146,7 @@ func TestAnAnswerIsKeptAfterARestart(t *testing.T) {
 	store, _ := sqlite.Open(path)
 	q := newRequest(t, "r1", "run-1", "q1")
 	_ = store.Requests().Deposit(ctx, q, []byte("a"))
-	_ = q.Answer("sqlite")
+	_ = q.Answer("sqlite", time.Time{})
 	if err := store.Requests().Save(ctx, q); err != nil {
 		t.Fatal(err)
 	}

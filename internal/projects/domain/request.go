@@ -48,13 +48,15 @@ type RequestSpec struct {
 	Sequence    int    // rank of the question in its run, from 1: the answer reaches the run as input reponse_<Sequence>
 	Recommended string // option applied when the deadline passes on a reversible request; empty for none, else one of Options
 	Deadline    time.Time
+	AskedAt     time.Time // time of the question; zero for a request recorded before the times were kept
 }
 
 // Request is a question that a run asks you. The run is suspended until you answer, once.
 type Request struct {
-	spec     RequestSpec
-	state    RequestState
-	response string
+	spec       RequestSpec
+	state      RequestState
+	response   string
+	answeredAt time.Time
 }
 
 // NewRequest opens a request. It refuses an unknown kind and a missing id, item, run, question id, question, resume step
@@ -86,15 +88,15 @@ func NewRequest(s RequestSpec) (*Request, error) {
 	return &Request{spec: s, state: RequestOpen}, nil
 }
 
-// Answer records the response. Only the first one is kept.
-func (r *Request) Answer(response string) error {
+// Answer records the response and the time of the answer. Only the first one is kept.
+func (r *Request) Answer(response string, at time.Time) error {
 	switch {
 	case r.state == RequestAnswered:
 		return &AlreadyAnsweredError{RequestID: r.spec.ID}
 	case strings.TrimSpace(response) == "":
 		return &InvalidRequestError{Field: "answer"}
 	}
-	r.state, r.response = RequestAnswered, response
+	r.state, r.response, r.answeredAt = RequestAnswered, response, at
 	return nil
 }
 
@@ -115,6 +117,12 @@ func (r *Request) Recommended() string { return r.spec.Recommended }
 func (r *Request) Deadline() time.Time { return r.spec.Deadline }
 func (r *Request) State() RequestState { return r.state }
 func (r *Request) Response() string    { return r.response }
+
+// AskedAt returns the time of the question, zero when it was not recorded.
+func (r *Request) AskedAt() time.Time { return r.spec.AskedAt }
+
+// AnsweredAt returns the time of the answer, zero while open or when it was not recorded.
+func (r *Request) AnsweredAt() time.Time { return r.answeredAt }
 
 // Options returns a copy of the proposed answers.
 func (r *Request) Options() []string { return append([]string(nil), r.spec.Options...) }

@@ -353,7 +353,7 @@ func Run(t *testing.T, fresh func(t *testing.T) Repositories) {
 		q := request(t, "r1", "a", "run-1", "q1")
 		deposit(t, r, q, nil)
 		deposit(t, r, request(t, "r2", "b", "run-2", "q1"), nil)
-		_ = q.Answer("oui")
+		_ = q.Answer("oui", time.Time{})
 		if err := r.Requests.Save(ctx, q); err != nil {
 			t.Fatal(err)
 		}
@@ -370,6 +370,68 @@ func Run(t *testing.T, fresh func(t *testing.T) Repositories) {
 		}
 		if len(byItem) != 1 || byItem[0].ID() != "r1" {
 			t.Errorf("par item : %v", byItem)
+		}
+	})
+
+	t.Run("TimesAreKept", func(t *testing.T) { // design D1: the time of the question and of the answer survive a read
+		r := fresh(t)
+		asked := time.Date(2026, 11, 26, 10, 15, 30, 123456789, time.UTC)
+		answered := asked.Add(90*time.Second + 987654321)
+		q, err := domain.NewRequest(domain.RequestSpec{
+			ID: "r1", Item: "a", Run: "run-1", QuestionID: "q1", Kind: domain.Decision, Question: "Quel format ?",
+			Options: []string{"CSV", "JSON"}, ResumeStep: "go", Sequence: 1, Deadline: deadline, AskedAt: asked,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		deposit(t, r, q, nil)
+
+		open, _, err := r.Requests.Find(ctx, "r1")
+		if err != nil || open == nil {
+			t.Fatalf("Find(r1) before the answer: %v", err)
+		}
+		if !open.AskedAt().Equal(asked) || !open.AnsweredAt().IsZero() {
+			t.Errorf("before the answer: AskedAt() = %v, AnsweredAt() = %v; want %v and the zero time", open.AskedAt(), open.AnsweredAt(), asked)
+		}
+
+		if err := q.Answer("JSON", answered); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.Requests.Save(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+
+		got, _, err := r.Requests.Find(ctx, "r1")
+		if err != nil || got == nil {
+			t.Fatalf("Find(r1) after the answer: %v", err)
+		}
+		if !got.AskedAt().Equal(asked) || !got.AnsweredAt().Equal(answered) {
+			t.Errorf("after the answer: AskedAt() = %v, AnsweredAt() = %v; want %v and %v", got.AskedAt(), got.AnsweredAt(), asked, answered)
+		}
+		byRun, err := r.Requests.ByRun(ctx, "run-1")
+		if err != nil || len(byRun) != 1 || !byRun[0].AskedAt().Equal(asked) || !byRun[0].AnsweredAt().Equal(answered) {
+			t.Errorf("ByRun(run-1) = %v, %v; want r1 asked at %v and answered at %v", byRun, err, asked, answered)
+		}
+	})
+
+	t.Run("ARequestRecordedBeforeTheMigrationHasNoTimes", func(t *testing.T) { // design D1: a zero time is stored empty
+		r := fresh(t)
+		q := requestAt(t, "r1", "run-1", "q1", 1)
+		deposit(t, r, q, nil)
+		if err := q.Answer("oui", time.Time{}); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.Requests.Save(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+
+		got, _, err := r.Requests.Find(ctx, "r1")
+
+		if err != nil || got == nil {
+			t.Fatalf("Find(r1): %v", err)
+		}
+		if !got.AskedAt().IsZero() || !got.AnsweredAt().IsZero() || got.Response() != "oui" {
+			t.Errorf("AskedAt() = %v, AnsweredAt() = %v, Response() = %q; want the zero times and oui", got.AskedAt(), got.AnsweredAt(), got.Response())
 		}
 	})
 

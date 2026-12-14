@@ -72,5 +72,7 @@ export const CODE_ICON = stroked('<path d="M8 7l-5 5 5 5M16 7l5 5-5 5"/>');
 export const FLAMEGRAPH_ICON = stroked('<path d="M3 19h18M5 14h14M8 9h8M10 4h4"/>');
 /** Sequence diagram: two lifelines and their messages. */
 export const SEQUENCE_ICON = stroked('<path d="M6 3v18M18 3v18M6 8h12M15 5l3 3-3 3M18 15H6M9 12l-3 3 3 3"/>');
+/** Conversation: two speech bubbles. */
+export const CONVERSATION_ICON = stroked('<path d="M4 5h11v8H9l-4 3v-3H4z"/><path d="M15 9h5v8h-1v3l-4-3h-4v-4"/>');
 /** Journal: a page of lines. */
 export const JOURNAL_ICON = stroked('<path d="M6 3h9l3 3v15H6z"/><path d="M9 10h6M9 14h6M9 18h4"/>');

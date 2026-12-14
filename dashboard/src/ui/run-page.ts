@@ -5,7 +5,7 @@ import { journalOf } from '../domain/journal';
 import { durationMs, withRequests } from '../domain/run';
 import type { FollowedRun, View } from '../application/usecases';
 import { BASE_STYLE, h } from './dom';
-import { FLAMEGRAPH_ICON, JOURNAL_ICON, SEQUENCE_ICON } from './positronic/icons';
+import { CONVERSATION_ICON, FLAMEGRAPH_ICON, JOURNAL_ICON, SEQUENCE_ICON } from './positronic/icons';
 import { POSITRONIC_SHEET } from './positronic/sheet';
 import { FLAME_STYLE, flameGraph } from './flame-graph';
 import { formatDuration, formatTime, runStatus } from './labels';
@@ -49,11 +49,12 @@ const TABS = [
   { id: 'flamegraph', label: 'Flamegraph', icon: FLAMEGRAPH_ICON },
   { id: 'sequence', label: 'Diagramme de séquence', icon: SEQUENCE_ICON },
   { id: 'journal', label: 'Journal', icon: JOURNAL_ICON },
+  { id: 'conversation', label: 'Conversation', icon: CONVERSATION_ICON },
 ] as const;
 
 /**
- * <nexus-run-page run-id="…"> : un run en pleine page, l'en-tête en carte puis trois onglets, le flamegraph,
- * le diagramme de séquence et le journal. Les diagrammes se redessinent à `shell-resized`, une fois par repli de la barre.
+ * <nexus-run-page run-id="…"> : un run en pleine page, l'en-tête en carte puis quatre onglets, le flamegraph,
+ * le diagramme de séquence, le journal et la conversation. Les diagrammes se redessinent à `shell-resized`, une fois par repli de la barre.
  */
 export class RunPageElement extends ReactiveElement<State> {
   static observedAttributes = ['run-id'];
@@ -74,6 +75,7 @@ export class RunPageElement extends ReactiveElement<State> {
   private readonly flame = h('div', {});
   private readonly sequence = h('div', {});
   private readonly journal = h('ol', { class: 'journal', 'aria-label': 'Journal du run' });
+  private readonly conversation = h('nexus-run-conversation' as 'div', {});
   private readonly tabs = Object.assign(h('pos-tabs' as 'div', { selected: 'flamegraph' },
     h('div', { slot: 'flamegraph' },
       h('p', { class: 'lead' }, "Le temps du run de gauche à droite. Le run occupe la première rangée ; chaque étape est une barre de la largeur de sa durée, et les étapes d'un sous-workflow sont une rangée plus bas."),
@@ -82,6 +84,7 @@ export class RunPageElement extends ReactiveElement<State> {
       h('p', { class: 'lead' }, "Les acteurs du workflow et ses étapes, dans l'ordre : awf appelle l'acteur de chaque étape (agent, commande, script, service, plugin, sous-workflow) et en reçoit le résultat. Un tiret remplace une heure qu'aucune source ne donne ; les échanges avec l'opérateur et le tableau de bord sont dans le journal."),
       this.sequence),
     h('div', { slot: 'journal' }, this.journal),
+    h('div', { slot: 'conversation' }, this.conversation),
   ), { tabs: TABS });
   private readonly page = h('div', {}, this.card, this.tabs);
 
@@ -145,6 +148,7 @@ export class RunPageElement extends ReactiveElement<State> {
       this.drawCancel();
     }
     fillJournal(this.journal, run, journalOf(run, requests, now));
+    if (this.conversation.getAttribute('run-id') !== run.id) this.conversation.setAttribute('run-id', run.id);
     if (this.stateSlot.firstChild !== this.page) this.stateSlot.replaceChildren(this.page);
     this.draw(state);
   }

@@ -527,6 +527,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/runs/{id}/conversation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Questions of the chain of a run and their answers
+         * @description Returns the questions of the resumption chain of the run and their answers, in chronological order. Every run of a chain returns the same conversation. An unknown run returns no entry.
+         */
+        get: operations["getRunConversation"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/runs/{id}/usage": {
         parameters: {
             query?: never;
@@ -1468,6 +1488,24 @@ export interface components {
         };
         RequestList: {
             requests: components["schemas"]["Request"][];
+        };
+        Conversation: {
+            entries: components["schemas"]["ConversationEntry"][];
+        };
+        ConversationEntry: {
+            /** @enum {string} */
+            kind: "question" | "answer";
+            /** @description The request identifier. */
+            request: string;
+            /** @description The question or the answer. */
+            text: string;
+            /**
+             * Format: date-time
+             * @description Null for a request recorded before the times were kept.
+             */
+            at?: string | null;
+            /** @description Set on a question only; the options of the request, empty for a free answer. */
+            options?: string[];
         };
         Answer: {
             answer: string;
@@ -2962,6 +3000,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description The answer comes from a page of another site (problem cross_site_request); nothing is recorded. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description No request has this identifier. */
             404: {
                 headers: {
@@ -3153,6 +3200,38 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             /** @description No run, or no item attached to this run. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getRunConversation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The conversation of the chain. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Conversation"];
+                };
+            };
+            /** @description A browser sends the request from another site (`cross_site_request`). */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

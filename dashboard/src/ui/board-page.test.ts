@@ -317,7 +317,7 @@ const column = (c: Column): HTMLElement => {
   expect(found, `the column « ${COLUMN[c].label} »`).toBeDefined();
   return found!;
 };
-/** The cards: an `article` that holds an item title. The revision form sits inside its card. */
+/** The cards: an `article` that holds an item title. */
 const cards = (): HTMLElement[] => [...root.querySelectorAll<HTMLElement>('article')];
 const card = (title: string, scope: ParentNode = root): HTMLElement => {
   const found = [...scope.querySelectorAll<HTMLElement>('article')].find((a) => text(a).includes(title));
@@ -326,6 +326,14 @@ const card = (title: string, scope: ParentNode = root): HTMLElement => {
 };
 const columnOfCard = (title: string): Column | undefined =>
   COLUMNS.find((c) => [...column(c).querySelectorAll('article')].some((a) => text(a).includes(title)));
+
+/** The discussion panel of the board, in the page or in the shadow root of one of its elements. */
+const panel = (): HTMLElement => {
+  const found = root.querySelector<HTMLElement>('[role="dialog"]')
+    ?? [...root.querySelectorAll('*')].map((e) => e.shadowRoot?.querySelector<HTMLElement>('[role="dialog"]')).find((d) => d) ?? null;
+  expect(found, 'the discussion panel ([role="dialog"])').not.toBeNull();
+  return found!;
+};
 
 const buttonOf = (scope: ParentNode, label: string): HTMLButtonElement | undefined =>
   [...scope.querySelectorAll<HTMLButtonElement>('button')].find((b) => text(b) === label);
@@ -351,15 +359,15 @@ const visibleText = (scope: Element): string => {
 function field(scope: HTMLElement, name: string): HTMLInputElement | HTMLTextAreaElement {
   const label = [...scope.querySelectorAll<HTMLLabelElement>('label')].find((l) => text(l) === name || text(l).startsWith(`${name} `));
   expect(label, `the label « ${name} »`).toBeDefined();
-  const control = label!.htmlFor ? root.getElementById(label!.htmlFor) : label!.querySelector('input, textarea');
+  const control = label!.htmlFor ? (label!.getRootNode() as ShadowRoot).getElementById(label!.htmlFor) : label!.querySelector('input, textarea');
   expect(control, `the field of « ${name} »`).not.toBeNull();
   return control as HTMLInputElement | HTMLTextAreaElement;
 }
 const errorOf = (input: HTMLElement): string =>
-  (input.getAttribute('aria-describedby') ?? '').split(/\s+/).filter(Boolean).map((id) => text(root.getElementById(id))).join(' ');
+  (input.getAttribute('aria-describedby') ?? '').split(/\s+/).filter(Boolean).map((id) => text((input.getRootNode() as ShadowRoot).getElementById(id))).join(' ');
 const submit = async (scope: HTMLElement): Promise<void> => {
-  const form = scope.querySelector('form');
-  expect(form, 'the revision form of the card').not.toBeNull();
+  const form = scope.querySelector('form') ?? [...scope.querySelectorAll('*')].map((e) => e.shadowRoot?.querySelector('form')).find((f) => f) ?? null;
+  expect(form, 'the revision form of the discussion panel').not.toBeNull();
   form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
   await settle();
 };
@@ -662,11 +670,11 @@ describe('<nexus-board-page>', () => {
       gateway.items = [item('Export CSV', { id: 'item-1', change: 'export-csv', progress: known({ draftingBranch: true }) })];
     });
     await click(card('Export CSV'), 'Traiter les remarques');
-    const c = card('Export CSV');
-    const input = field(c, 'Corrections à apporter');
+    const p = panel();
+    const input = field(p, 'Corrections à apporter');
     input.value = '  Préciser le format CSV  ';
     input.dispatchEvent(new Event('input', { bubbles: true }));
-    await submit(c);
+    await submit(p);
 
     expect(gateway.started).toEqual([
       ['item-1', { project: 'susan', workflow: 'openspec-tdd/flow-update', inputs: { change: 'export-csv', request: 'Préciser le format CSV' } }],
@@ -678,11 +686,11 @@ describe('<nexus-board-page>', () => {
       gateway.items = [item('Export CSV', { progress: known({ draftingBranch: true }) })];
     });
     await click(card('Export CSV'), 'Traiter les remarques');
-    const c = card('Export CSV');
-    await submit(c);
+    const p = panel();
+    await submit(p);
 
     expect(gateway.started).toEqual([]);
-    const input = field(card('Export CSV'), 'Corrections à apporter');
+    const input = field(panel(), 'Corrections à apporter');
     expect(input.getAttribute('aria-invalid')).toBe('true');
     expect(errorOf(input)).toContain(CORRECTIONS_REQUIRED);
   });
@@ -805,13 +813,20 @@ describe('<nexus-board-page>', () => {
     expect(text(root)).toContain(NO_LOCAL_WRITES);
   });
 
-  it('links a card in « Réponse attendue » to the requests page (Question of a run)', async () => {
+  it('offers « Répondre » with no estimate and no launching action (Question of a run)', async () => {
     await mount(() => {
       gateway.items = [item('Audit', { status: 'awaiting-answer', runs: ['run-1'] })];
-      runs.statuses.set('run-1', 'running');
+      runs.statuses.set('run-1', 'completed');
     });
     const c = card('Audit', column('awaiting-answer'));
-    expect(c.querySelector('a[href^="requests"]')).not.toBeNull();
+    const answers = [...c.querySelectorAll<HTMLButtonElement>('button')].filter((b) => text(b) === 'Répondre');
+    expect(answers).toHaveLength(1);
+    const answer = answers[0]!;
+    expect(answer.disabled).toBe(false);
+    expect(answer.className).toBe('pos-button primary');
+    expect(answer.hasAttribute('data-opens-discussion')).toBe(true);
+    expect(c.querySelector('a[href^="requests"]')).toBeNull();
+    expect(c.querySelector('.estimate')).toBeNull();
     LAUNCHING.forEach((label) => expect(offers(c, label)).toBe(false));
   });
 

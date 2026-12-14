@@ -374,6 +374,27 @@ func (s *Server) AnswerRequest(ctx context.Context, req AnswerRequestRequestObje
 	return AnswerRequest202JSONResponse(s.requestOf(q)), nil
 }
 
+func (s *Server) GetRunConversation(ctx context.Context, req GetRunConversationRequestObject) (GetRunConversationResponseObject, error) {
+	entries, err := s.svc.Conversation(ctx, domain.RunID(req.Id))
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ConversationEntry, 0, len(entries))
+	for _, e := range entries {
+		entry := ConversationEntry{Kind: ConversationEntryKind(e.Kind), Request: string(e.Request), Text: e.Text}
+		if !e.At.IsZero() {
+			at := e.At
+			entry.At = &at
+		}
+		if e.Kind == application.QuestionEntry {
+			options := append([]string{}, e.Options...)
+			entry.Options = &options
+		}
+		out = append(out, entry)
+	}
+	return GetRunConversation200JSONResponse(Conversation{Entries: out}), nil
+}
+
 func (s *Server) ResumeRequest(ctx context.Context, req ResumeRequestRequestObject) (ResumeRequestResponseObject, error) {
 	if err := s.svc.Resume(ctx, domain.RequestID(req.Id)); err != nil {
 		return nil, err

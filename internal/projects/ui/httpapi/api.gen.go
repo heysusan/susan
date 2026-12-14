@@ -171,6 +171,24 @@ func (e ClientSummaryKind) Valid() bool {
 	}
 }
 
+// Defines values for ConversationEntryKind.
+const (
+	ConversationEntryKindAnswer   ConversationEntryKind = "answer"
+	ConversationEntryKindQuestion ConversationEntryKind = "question"
+)
+
+// Valid indicates whether the value is a known member of the ConversationEntryKind enum.
+func (e ConversationEntryKind) Valid() bool {
+	switch e {
+	case ConversationEntryKindAnswer:
+		return true
+	case ConversationEntryKindQuestion:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CreatorKind.
 const (
 	Agent CreatorKind = "agent"
@@ -941,6 +959,30 @@ type ClientSummary struct {
 // ClientSummaryKind null when the forge did not tell.
 type ClientSummaryKind string
 
+// Conversation defines model for Conversation.
+type Conversation struct {
+	Entries []ConversationEntry `json:"entries"`
+}
+
+// ConversationEntry defines model for ConversationEntry.
+type ConversationEntry struct {
+	// At Null for a request recorded before the times were kept.
+	At   *time.Time            `json:"at,omitempty"`
+	Kind ConversationEntryKind `json:"kind"`
+
+	// Options Set on a question only; the options of the request, empty for a free answer.
+	Options *[]string `json:"options,omitempty"`
+
+	// Request The request identifier.
+	Request string `json:"request"`
+
+	// Text The question or the answer.
+	Text string `json:"text"`
+}
+
+// ConversationEntryKind defines model for ConversationEntry.Kind.
+type ConversationEntryKind string
+
 // Creator defines model for Creator.
 type Creator struct {
 	Kind CreatorKind `json:"kind"`
@@ -1626,6 +1668,9 @@ type ServerInterface interface {
 	// CancelRun Cancels a run
 	// (POST /runs/{id}/cancellation)
 	CancelRun(w http.ResponseWriter, r *http.Request, id string)
+	// GetRunConversation Questions of the chain of a run and their answers
+	// (GET /runs/{id}/conversation)
+	GetRunConversation(w http.ResponseWriter, r *http.Request, id string)
 	// PostRunRequest Posts the question of a run
 	// (POST /runs/{id}/requests)
 	PostRunRequest(w http.ResponseWriter, r *http.Request, id string)
@@ -2658,6 +2703,32 @@ func (siw *ServerInterfaceWrapper) CancelRun(w http.ResponseWriter, r *http.Requ
 	handler.ServeHTTP(w, r)
 }
 
+// GetRunConversation operation middleware
+func (siw *ServerInterfaceWrapper) GetRunConversation(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetRunConversation(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // PostRunRequest operation middleware
 func (siw *ServerInterfaceWrapper) PostRunRequest(w http.ResponseWriter, r *http.Request) {
 
@@ -2907,6 +2978,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/runs/{id}/state", wrapper.GetRunState)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/runs/{id}/state", wrapper.PutRunState)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/runs/{id}/requests", wrapper.PostRunRequest)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/runs/{id}/conversation", wrapper.GetRunConversation)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/runs/{id}/usage", wrapper.PostRunUsage)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/estimates", wrapper.GetEstimate)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/budgets", wrapper.ListBudgets)
@@ -4655,6 +4727,20 @@ func (response AnswerRequest400ApplicationProblemPlusJSONResponse) VisitAnswerRe
 	return err
 }
 
+type AnswerRequest403ApplicationProblemPlusJSONResponse Problem
+
+func (response AnswerRequest403ApplicationProblemPlusJSONResponse) VisitAnswerRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type AnswerRequest404ApplicationProblemPlusJSONResponse Problem
 
 func (response AnswerRequest404ApplicationProblemPlusJSONResponse) VisitAnswerRequestResponse(w http.ResponseWriter) error {
@@ -4981,6 +5067,58 @@ func (response CancelRun502ApplicationProblemPlusJSONResponse) VisitCancelRunRes
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(502)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetRunConversationRequestObject struct {
+	Id string `json:"id"`
+}
+
+type GetRunConversationResponseObject interface {
+	VisitGetRunConversationResponse(w http.ResponseWriter) error
+}
+
+type GetRunConversation200JSONResponse Conversation
+
+func (response GetRunConversation200JSONResponse) VisitGetRunConversationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetRunConversation403ApplicationProblemPlusJSONResponse Problem
+
+func (response GetRunConversation403ApplicationProblemPlusJSONResponse) VisitGetRunConversationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetRunConversation500ApplicationProblemPlusJSONResponse struct {
+	InternalErrorApplicationProblemPlusJSONResponse
+}
+
+func (response GetRunConversation500ApplicationProblemPlusJSONResponse) VisitGetRunConversationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(500)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -5362,6 +5500,9 @@ type StrictServerInterface interface {
 	// CancelRun Cancels a run
 	// (POST /runs/{id}/cancellation)
 	CancelRun(ctx context.Context, request CancelRunRequestObject) (CancelRunResponseObject, error)
+	// GetRunConversation Questions of the chain of a run and their answers
+	// (GET /runs/{id}/conversation)
+	GetRunConversation(ctx context.Context, request GetRunConversationRequestObject) (GetRunConversationResponseObject, error)
 	// PostRunRequest Posts the question of a run
 	// (POST /runs/{id}/requests)
 	PostRunRequest(ctx context.Context, request PostRunRequestRequestObject) (PostRunRequestResponseObject, error)
@@ -6139,6 +6280,32 @@ func (sh *strictHandler) CancelRun(w http.ResponseWriter, r *http.Request, id st
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(CancelRunResponseObject); ok {
 		if err := validResponse.VisitCancelRunResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetRunConversation operation middleware
+func (sh *strictHandler) GetRunConversation(w http.ResponseWriter, r *http.Request, id string) {
+	var request GetRunConversationRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetRunConversation(ctx, request.(GetRunConversationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetRunConversation")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetRunConversationResponseObject); ok {
+		if err := validResponse.VisitGetRunConversationResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

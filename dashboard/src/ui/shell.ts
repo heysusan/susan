@@ -70,13 +70,13 @@ nav .pos-icon svg { width: 16px; height: 16px; }
 :host([data-rail]) .collapse svg { transform: rotate(180deg); }
 .collapse kbd { font: 400 11px var(--pos-mono); }
 .collapse:focus-visible { outline: 2px solid var(--pos-accent); outline-offset: 2px; }
-.tooltip { position: absolute; left: calc(100% + var(--pos-s2)); z-index: 2; padding: var(--pos-s1) var(--pos-s2); border-radius: var(--pos-radius-control);
+.tooltip { position: absolute; left: calc(100% + var(--pos-s2)); z-index: var(--pos-z-tooltip); padding: var(--pos-s1) var(--pos-s2); border-radius: var(--pos-radius-control);
            background: var(--pos-ink); color: var(--pos-paper); font-size: var(--pos-fs-sm); white-space: nowrap; pointer-events: none;
            transform-origin: left center; animation: tooltip-in 125ms cubic-bezier(0.23, 1, 0.32, 1); }
 .tooltip[hidden] { display: none; }
 @keyframes tooltip-in { from { opacity: 0; transform: scale(0.97); } }
 .brand { display: inline-flex; align-items: center; gap: var(--pos-s2); color: var(--pos-ink); text-decoration: none;
-         transition: transform 160ms cubic-bezier(0.23, 1, 0.32, 1); }
+         transition: transform var(--pos-dur-press) cubic-bezier(0.23, 1, 0.32, 1); }
 .brand:active { transform: scale(0.97); }
 .logo { width: 28px; height: 28px; flex: none; }
 .logo .accent { fill: var(--pos-accent); }
@@ -92,7 +92,7 @@ nav a[aria-current="page"] { color: var(--pos-accent-strong); background: var(--
 a:focus-visible { outline: 2px solid var(--pos-accent); outline-offset: 2px; }
 @media (hover: hover) and (pointer: fine) { nav a:not([aria-current]):hover { color: var(--pos-ink); } }
 .column { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-.topbar { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: var(--pos-s3);
+.topbar { position: sticky; top: 0; z-index: var(--pos-z-topbar); display: flex; align-items: center; justify-content: space-between; gap: var(--pos-s3);
           padding: var(--pos-s3) var(--pos-s6); border-bottom: 1px solid var(--pos-line); }
 .lead { display: flex; align-items: center; min-width: 0; }
 :host([data-scrolled]) .topbar { backdrop-filter: blur(12px); }
@@ -113,13 +113,13 @@ a:focus-visible { outline: 2px solid var(--pos-accent); outline-offset: 2px; }
 @media (max-width: ${DRAWER_MAX_WIDTH}px) {
   :host { grid-template-columns: minmax(0, 1fr); }
   .collapse { display: none; }
-  aside { position: fixed; z-index: 6; top: var(--pos-s3); bottom: var(--pos-s3); left: var(--pos-s3); width: var(--pos-sidebar, 240px);
+  aside { position: fixed; z-index: var(--pos-z-nav-drawer); top: var(--pos-s3); bottom: var(--pos-s3); left: var(--pos-s3); width: var(--pos-sidebar, 240px);
           border: 1px solid var(--pos-line); border-radius: var(--pos-radius-card, 20px); background: var(--pos-paper); box-shadow: 0 12px 32px rgb(0 0 0 / 0.18);
           visibility: hidden; transform: translateX(calc(-100% - 24px));
-          transition: transform 200ms var(--pos-ease-drawer, cubic-bezier(0.32, 0.72, 0, 1)), visibility 0s 200ms; }
-  :host([data-drawer]) aside { visibility: visible; transform: none; transition: transform 250ms var(--pos-ease-drawer, cubic-bezier(0.32, 0.72, 0, 1)); }
-  .scrim { display: block; position: fixed; z-index: 5; inset: 0; background: rgb(0 0 0 / 0.32); opacity: 0; pointer-events: none; transition: opacity 200ms ease; }
-  :host([data-drawer]) .scrim { opacity: 1; pointer-events: auto; transition-duration: 250ms; }
+          transition: transform var(--pos-dur-drawer-out) var(--pos-ease-drawer, cubic-bezier(0.32, 0.72, 0, 1)), visibility 0s var(--pos-dur-drawer-out); }
+  :host([data-drawer]) aside { visibility: visible; transform: none; transition: transform var(--pos-dur-drawer-in) var(--pos-ease-drawer, cubic-bezier(0.32, 0.72, 0, 1)); }
+  .scrim { display: block; position: fixed; z-index: var(--pos-z-nav-scrim); inset: 0; background: rgb(0 0 0 / 0.32); opacity: 0; pointer-events: none; transition: opacity var(--pos-dur-drawer-out) ease; }
+  :host([data-drawer]) .scrim { opacity: 1; pointer-events: auto; transition-duration: var(--pos-dur-drawer-in); }
 }
 @media (prefers-reduced-motion: reduce) { nav a, .brand, aside, :host([data-drawer]) aside, .scrim { transition: none; } .tooltip { animation: none; } }
 `);

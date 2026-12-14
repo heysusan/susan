@@ -30,7 +30,7 @@ export type AnswerOutcome =
 
 export type ResumeOutcome = { readonly kind: 'resumed' } | { readonly kind: 'failed'; readonly refusal: OperatorRefusal | null };
 
-function failure(error: unknown): LoadFailure {
+export function failure(error: unknown): LoadFailure {
   if (error instanceof GatewayRejectedError) {
     return 'rejected';
   }
