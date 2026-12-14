@@ -24,9 +24,6 @@ type Settings struct {
 	// AgentTickets is how many items agents may create. Sprints belong to project-tracking: until they exist the count is
 	// every item an agent ever created.
 	AgentTickets int
-	// RepoProject is NEXUS_DASHBOARD_REPO_PROJECT: the project whose repository the validator reads. When set, ConfirmItem
-	// refuses an item of another project; an item without a project stays confirmable.
-	RepoProject string
 }
 
 // Service holds the use cases of the requests and the status of the items.
