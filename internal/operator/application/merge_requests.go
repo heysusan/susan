@@ -31,11 +31,11 @@ type MergeRequest struct {
 	Settled    bool
 }
 
-// BranchNotMergeableError tells that a branch is neither change/<change> nor docs/propose-<change>.
+// BranchNotMergeableError tells that a branch is neither a build branch nor docs/propose-<change>.
 type BranchNotMergeableError struct{ Branch string }
 
 func (*BranchNotMergeableError) Error() string {
-	return "Only a change/ or docs/propose- branch can be merged from the board."
+	return "Only a build branch (feat/, fix/, change/...) or a docs/propose- branch can be merged from the board."
 }
 
 // MergeRequestNotFoundError tells that the forge has no merge request with this number.
@@ -98,8 +98,9 @@ type Service struct {
 	Sleep func(ctx context.Context, d time.Duration) error
 }
 
-// mergeableBranch matches the branches that the board merges: change/<change> and docs/propose-<change>.
-var mergeableBranch = regexp.MustCompile(`^(change/|docs/propose-)[a-z0-9][a-z0-9-]*$`)
+// mergeableBranch matches the branches that the board merges: a build branch <type>/<name> or change/<change> (the
+// types of domain.ChangeTypes in internal/projects), and docs/propose-<change>, which docs/ covers.
+var mergeableBranch = regexp.MustCompile(`^(build|change|chore|ci|docs|feat|fix|perf|refactor|revert|spike|style|test)/[a-z0-9][a-z0-9-]*$`)
 
 const (
 	mergeWait = 60 * time.Second

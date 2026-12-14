@@ -12,12 +12,13 @@ import (
 
 // mergeForge answers Get with reads in order (the last one repeats) and Merge with merges in order; it counts the writes.
 type mergeForge struct {
-	reads  []application.MergeRequest
-	merges []error // nil gives the merged commit m1
-	gets   int
-	opens  int
-	merged []string // commit of each Merge call
-	onGet  func()   // called by each Get before it answers, when set
+	reads   []application.MergeRequest
+	merges  []error // nil gives the merged commit m1
+	gets    int
+	opens   int
+	merged  []string // commit of each Merge call
+	deletes []bool   // deleteBranch of each Merge call
+	onGet   func()   // called by each Get before it answers, when set
 }
 
 func (f *mergeForge) Merged(context.Context, string, string, string, string) (bool, error) {
@@ -38,9 +39,10 @@ func (f *mergeForge) Get(context.Context, string, string, int) (application.Merg
 	return f.reads[i], nil
 }
 
-func (f *mergeForge) Merge(_ context.Context, _, _ string, _ int, commit string, _ bool) (string, error) {
+func (f *mergeForge) Merge(_ context.Context, _, _ string, _ int, commit string, deleteBranch bool) (string, error) {
 	i := len(f.merged)
 	f.merged = append(f.merged, commit)
+	f.deletes = append(f.deletes, deleteBranch)
 	if i < len(f.merges) && f.merges[i] != nil {
 		return "", f.merges[i]
 	}
@@ -142,7 +144,23 @@ func TestMergeAtWaitsForTheHead(t *testing.T) {
 }
 
 func TestMergeRequestBranchCheck(t *testing.T) {
-	for _, branch := range []string{"main", "feature/x", "change/../x"} {
+	for _, branch := range []string{"feat/export-csv", "fix/login", "change/export-csv", "docs/propose-export-csv"} {
+		t.Run(branch+" passes the check", func(t *testing.T) {
+			f := &mergeForge{reads: []application.MergeRequest{request("abc123", true)}}
+			s, _ := mergeService(f)
+			if _, err := s.OpenMergeRequest(context.Background(), "proj-a", branch); err != nil {
+				t.Errorf("OpenMergeRequest error = %#v, want nil", err)
+			}
+			if _, _, err := s.MergeState(context.Background(), "proj-a", branch, "abc123"); err != nil {
+				t.Errorf("MergeState error = %#v, want nil", err)
+			}
+			if f.opens != 1 {
+				t.Errorf("opens = %d, want 1", f.opens)
+			}
+		})
+	}
+
+	for _, branch := range []string{"feature/x", "wip/x", "main", "feat/../x", "change/../x"} {
 		t.Run(branch+" gives BranchNotMergeableError and no forge write", func(t *testing.T) {
 			f := &mergeForge{reads: []application.MergeRequest{request("abc123", true)}}
 			s, _ := mergeService(f)
@@ -171,6 +189,19 @@ func TestMergeRequestBranchCheck(t *testing.T) {
 		}
 		if f.opens != 0 || len(f.merged) != 0 {
 			t.Errorf("forge writes: %d opens, %d merges, want none", f.opens, len(f.merged))
+		}
+	})
+
+	t.Run("a merge of feat/export-csv passes deleteBranch false", func(t *testing.T) {
+		r := request("abc123", true)
+		r.HeadBranch = "feat/export-csv"
+		f := &mergeForge{reads: []application.MergeRequest{r}}
+		s, _ := mergeService(f)
+		if _, err := s.MergeAt(context.Background(), "proj-a", 7, "abc123"); err != nil {
+			t.Fatalf("MergeAt error = %#v, want nil", err)
+		}
+		if len(f.deletes) != 1 || f.deletes[0] {
+			t.Errorf("deleteBranch of the merges = %v, want [false]", f.deletes)
 		}
 	})
 }
