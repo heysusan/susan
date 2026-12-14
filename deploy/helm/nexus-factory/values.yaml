@@ -51,6 +51,15 @@ forge:
     capacity: 1
     mtu: 1300 # job networks; below Calico's VXLAN MTU, with margin for Wi-Fi and WireGuard links
     labels: ["test:docker://node:20-bookworm"]
+    # Liveness probe of the container runner (files/runner-liveness.sh): it fails when dind has created no container over
+    # the window. The workflow runner-heartbeat starts a job every 10 minutes to keep it fed.
+    liveness:
+      enabled: true
+      windowSeconds: 1800 # no container created on dind for this long: the probe fails
+      periodSeconds: 300
+      timeoutSeconds: 15 # above the 10 s limit of the call in the script
+      failureThreshold: 1
+      initialDelaySeconds: 1800 # dind keeps its events in memory and starts empty with the pod
   # Second factor Forgejo requires at sign-in (FORGEJO__security__GLOBAL_TWO_FACTOR_REQUIREMENT): none or all.
   # Independent of sso.enabled: turning SSO off keeps the second factor that protects the repositories.
   twoFactorRequirement: none

@@ -495,6 +495,68 @@ Forgejo runs Git with `core.fsync=committed` and `core.fsyncMethod=batch` (`[git
 
 Longhorn replicates every write to the three nodes at once, a deleted repository or a corrupted SQLite file included. Replication protects Forgejo from the loss of one node; it is not a backup. The hostpath volume `forgejo-data` keeps only the state of the migration day. The backup of Forgejo is part of the backlog entry "Back up cluster data to the NAS `brain` over SMB", in `docs/backlog.md` of `heysusan/susan-dev`.
 
+## Forgejo Actions runner
+
+The chart runs one Forgejo Actions runner, the Deployment `forgejo-runner` in `nexus-forge`, with the label `test` and a capacity of 1. Its pod has two containers: `runner` (`forgejo-runner daemon`) and `dind`, a Docker daemon on `tcp://127.0.0.1:2375` through which the runner creates the containers of every job.
+
+### Runner liveness
+
+The runner can stop taking jobs without any error: the pod stays `Running` with both containers ready, the runner writes no log line, and the runs stay queued. This happened on 2026-11-18 and on 2026-11-25, and a `rollout restart` of the Deployment brought the runner back each time.
+
+**What the probe checks.** A liveness probe on the container `runner` runs `sh /config/runner-liveness.sh <windowSeconds>` (file `files/runner-liveness.sh`, rendered into the ConfigMap `forgejo-runner`). The script asks the Docker API of `dind` for the container `create` events of the last `windowSeconds`. At least one event means the runner took a job in the window, and the probe passes. No event, or no answer from the API, fails the probe, and the kubelet restarts the container `runner`. Two other signals cannot tell an idle runner from a stuck one:
+
+- the runner log: a healthy idle runner writes nothing when it polls Forgejo, so an old log line proves nothing;
+- the read counter of the runner process, `/proc/1/io`: the container runs as uid 1000, which gets `Permission denied` on that file.
+
+Runner 13.2.0 has no health or metrics endpoint.
+
+**Why `runner-heartbeat` exists.** An idle runner creates no container either. The workflow `.forgejo/workflows/runner-heartbeat.yml` puts one job on the label `test` every 10 minutes; its only step runs `true`, with no checkout and no secret. A healthy runner therefore creates a container at least three times per window of 30 minutes, and the probe fails only after three heartbeats in a row create none. Forgejo runs a scheduled workflow only from the default branch: the heartbeat runs from `main` only, and a branch or a pull request does not feed the probe.
+
+**Read the event.** A failed probe prints one line, which Kubernetes puts in the `Unhealthy` event of the pod:
+
+```
+nexusctl -n nexus-forge get events --field-selector involvedObject.kind=Pod,reason=Unhealthy
+```
+
+| Message | Meaning |
+|---|---|
+| `Liveness probe failed: no container created on dind from 2026-11-25T20:18:00Z to 2026-11-25T20:48:00Z (window 1800 s)` | No job created a container in that window, in UTC. Look at the Actions page of `heysusan/susan-dev` for the runs of `runner-heartbeat` in that period. |
+| `Liveness probe failed: the Docker API of dind at http://127.0.0.1:2375 did not return its events for … to …` | `dind` did not answer within 10 seconds, or answered with an HTTP error. Read the logs of the container `dind`. |
+
+The restart count of the container `runner` shows how many restarts the probe caused:
+
+```
+nexusctl -n nexus-forge get pod -l app.kubernetes.io/name=forgejo-runner -o jsonpath='{.items[0].status.containerStatuses[?(@.name=="runner")].restartCount}'
+```
+
+**The values `forge.runner.liveness.*`.**
+
+| Value | Default | Effect |
+|---|---|---|
+| `forge.runner.liveness.enabled` | `true` | False: the container `runner` has no liveness probe. The ConfigMap keeps the script. |
+| `forge.runner.liveness.windowSeconds` | `1800` | Period, in seconds, in which `dind` must report at least one container `create` event. |
+| `forge.runner.liveness.periodSeconds` | `300` | Time between two checks. |
+| `forge.runner.liveness.timeoutSeconds` | `15` | Time the kubelet gives the script; above the 10-second limit of its call to `dind`, so the script prints its own line first. |
+| `forge.runner.liveness.failureThreshold` | `1` | Failed checks in a row before the restart. The window already covers three heartbeats. |
+| `forge.runner.liveness.initialDelaySeconds` | `1800` | Delay before the first check, after every start of the container, a restart by the probe included. `dind` keeps its events in memory and starts empty with the pod, so the first check needs a full window of heartbeats. |
+
+With the defaults, the probe restarts a stuck runner at most `windowSeconds + periodSeconds`, 35 minutes, after its last job. The annotation `checksum/liveness` of the pod hashes the script, so an upgrade that changes the script recreates the pod.
+
+**Limits.**
+
+- The probe restarts the container `runner` only, not `dind` nor the pod. The restart starts a new `forgejo-runner daemon` with the same registration against the same `dind`, while both incidents were fixed by a restart of the pod. When `restartCount` keeps growing, by one every `initialDelaySeconds + periodSeconds` (35 minutes) at most, and runs stay queued, restart the pod under an access that allows it:
+
+  ```
+  nexusctl --nexusconfig <access> -n nexus-forge rollout restart deploy/forgejo-runner
+  ```
+
+- When the Forgejo scheduler stops, or Forgejo is down, no heartbeat runs and the probe restarts a healthy runner every 35 minutes at most. Compare a growing `restartCount` with the state of Forgejo before you restart the pod.
+- A job on the label `test` longer than the window blocks the heartbeat, since the capacity is 1: the probe restarts the runner and kills that job. Keep the jobs on `test` under about 30 minutes, or raise `windowSeconds` with them.
+- The job image `node:20-bookworm` is pulled into `dind`, whose storage starts empty with the pod. When the pull fails (Docker Hub limit, network outage), the job creates no container and the probe restarts a runner that cannot help. The window covers an outage of about 20 minutes.
+- A restart during a job leaves the job container on `dind`, and Forgejo marks the task failed, as after a `rollout restart`.
+
+To turn the probe off, set `forge.runner.liveness.enabled: false` and run the upgrade: the pod is recreated without the probe. The heartbeat can stay; it costs one short job every 10 minutes.
+
 ## Upgrade
 
 The generated secrets (token key, API token, Forgejo password, webhook secret) are kept from one upgrade to the next. Push the new version with `push-images.sh`, then run `helm upgrade ... --set images.tag=<tag>`. To roll back, run `helm upgrade` again with the previous tag.
