@@ -54,6 +54,9 @@ data:
           url: http://forgejo.{{ $ns }}.svc:3000/
           uuid: {{ $uuid }}
           token_url: file:/secrets/token
+  # Rendered whatever forge.runner.liveness.enabled is: turning the probe off changes the Deployment only.
+  runner-liveness.sh: |
+{{ .Files.Get "files/runner-liveness.sh" | indent 4 }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -71,6 +74,7 @@ spec:
       labels: { app.kubernetes.io/name: forgejo-runner }
       annotations:
         checksum/config: {{ printf "%s%v" $uuid $r | sha256sum }}
+        checksum/liveness: {{ .Files.Get "files/runner-liveness.sh" | sha256sum }}
     spec:
       {{- with $r.node }}
       nodeSelector: { kubernetes.io/hostname: {{ . }} }
@@ -91,6 +95,17 @@ spec:
             runAsUser: 1000
             runAsGroup: 1000
             allowPrivilegeEscalation: false
+          {{- with $r.liveness }}
+          {{- if .enabled }}
+          livenessProbe:
+            exec:
+              command: [sh, /config/runner-liveness.sh, {{ .windowSeconds | quote }}]
+            initialDelaySeconds: {{ .initialDelaySeconds }}
+            periodSeconds: {{ .periodSeconds }}
+            timeoutSeconds: {{ .timeoutSeconds }}
+            failureThreshold: {{ .failureThreshold }}
+          {{- end }}
+          {{- end }}
           resources:
             requests: { cpu: 50m, memory: 64Mi }
             limits: { memory: 256Mi }
