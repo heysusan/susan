@@ -24,6 +24,7 @@ import (
 	opapi "github.com/gplanchat/susan/internal/operator/ui/httpapi"
 	"github.com/gplanchat/susan/internal/projects/application"
 	projdomain "github.com/gplanchat/susan/internal/projects/domain"
+	"github.com/gplanchat/susan/internal/projects/infrastructure/forgejo"
 	"github.com/gplanchat/susan/internal/projects/infrastructure/ntfy"
 	"github.com/gplanchat/susan/internal/projects/infrastructure/openspec"
 )
@@ -100,6 +101,7 @@ type dashboard struct {
 	app    *app
 	op     *operator
 	tokens *opapp.RunTokens
+	cfg    Config
 }
 
 func newDashboard(t *testing.T) *dashboard {
@@ -144,7 +146,7 @@ func newDashboardWith(t *testing.T, extra map[string]string) *dashboard {
 	srv := httptest.NewServer(a.handler)
 	t.Cleanup(srv.Close)
 	tokens, _ := opapp.NewRunTokens(key)
-	return &dashboard{srv: srv, app: a, op: op, tokens: tokens}
+	return &dashboard{srv: srv, app: a, op: op, tokens: tokens, cfg: cfg}
 }
 
 func (d *dashboard) call(t *testing.T, method, path string, body any, token string) (int, []byte) {
@@ -343,8 +345,12 @@ func TestProgressEvictionWired(t *testing.T) {
 	if eviction.Progress == nil || application.ChangeProgressReader(eviction.Progress) != a.svc.Progress {
 		t.Errorf("eviction.Progress = %p, want the reader of svc.Progress", eviction.Progress)
 	}
-	if _, silent := eviction.Next.(silentPublisher); !silent {
-		t.Errorf("eviction.Next = %T, want the silent publisher without a Mercure hub", eviction.Next)
+	merges, ok := eviction.Next.(*wiring.MergeFollowUp)
+	if !ok {
+		t.Fatalf("eviction.Next = %T, want the follow-up of the merge runs", eviction.Next)
+	}
+	if _, silent := merges.Next.(silentPublisher); !silent {
+		t.Errorf("merges.Next = %T, want the silent publisher without a Mercure hub", merges.Next)
 	}
 	if eviction.Runs == nil || eviction.Items == nil || eviction.Log == nil {
 		t.Errorf("eviction = %+v, want Runs, Items and Log set", eviction)
@@ -486,5 +492,31 @@ func TestTheOperatorClientHasNoGlobalTimeout(t *testing.T) {
 	transport, ok := client.HTTP.Transport.(*http.Transport)
 	if !ok || transport.TLSClientConfig == nil {
 		t.Errorf("Transport = %T, want an *http.Transport with the TLS configuration of NEXUS_OPERATOR_CA", client.HTTP.Transport)
+	}
+}
+
+// « Fusionner » answered 500 « The service lacks a port » on nexus: build must give the service the merge records and the
+// heads of the branches on the forge, and follow up the merge runs that end.
+func TestBuildWiresTheMergeOfACard(t *testing.T) {
+	d := newDashboard(t)
+	if d.app.svc.MergeRecords == nil {
+		t.Error("svc.MergeRecords is nil: POST /items/{id}/merge answers 500")
+	}
+	if d.app.merges == nil || d.app.merges.Merges == nil || d.app.merges.Finish == nil {
+		t.Errorf("merges = %#v, want a follow-up of the merge runs", d.app.merges)
+	}
+	forge, err := forgeFromEnv(env(map[string]string{forgejo.EnvURL: "https://forge.example", forgejo.EnvToken: "t", forgejo.EnvWebhookSecret: "s"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := d.cfg
+	cfg.DatabasePath = filepath.Join(t.TempDir(), "db.sqlite")
+	a, err := build(cfg, forge, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { a.db.Close() })
+	if a.svc.BranchHeads == nil {
+		t.Error("svc.BranchHeads is nil with a forge that reads branches: POST /items/{id}/merge answers 500")
 	}
 }

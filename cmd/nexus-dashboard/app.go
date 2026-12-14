@@ -34,6 +34,7 @@ type app struct {
 	states  *sqlite.StateStore
 	db      *sqlite.DB
 	runs    *runsAPI
+	merges  *wiring.MergeFollowUp
 }
 
 // syncRuns reads the runs of the operator once.
@@ -103,6 +104,20 @@ func build(cfg Config, forge application.Forge, log *slog.Logger) (*app, error) 
 			return wiring.ProgressEviction{Next: next, Runs: links, Items: db.Items(), Progress: progress, Log: log}
 		}
 	}
+	// « Fusionner »: the merge records of the links, the heads of the branches on the forge, and the follow-up of the merge
+	// runs that end (design D5 of dashboard-merge-and-deploy).
+	svc.MergeRecords = links
+	if files, ok := forge.(wiring.FileSource); ok {
+		svc.BranchHeads = wiring.BranchHeads{Files: files, Directory: directory}
+	}
+	merges := &wiring.MergeFollowUp{Merges: links, Op: op, Finish: svc, Log: log}
+	wrap := func(next runsapp.EventPublisher) runsapp.EventPublisher {
+		merges.Next = next
+		if evict != nil {
+			return evict(merges)
+		}
+		return merges
+	}
 	if cfg.MercureURL != "" {
 		svc.Events = mercure.New(cfg.MercureURL, cfg.MercureSecret, cfg.MercureIssuer, &http.Client{Timeout: 10 * time.Second})
 	}
@@ -122,7 +137,7 @@ func build(cfg Config, forge application.Forge, log *slog.Logger) (*app, error) 
 		api.Author = signedInAuthor
 	}
 
-	runs := newRunsAPI(cfg, operatorTLSConfig, log, evict)
+	runs := newRunsAPI(cfg, operatorTLSConfig, log, wrap)
 	costs := &costsapp.Service{
 		Runs: wiring.CostRuns{Repo: runs.repo}, Items: wiring.CostItems{Items: db.Items(), Links: links},
 		Prices: table, Rates: cfg.Rates, Now: time.Now,
@@ -141,13 +156,14 @@ func build(cfg Config, forge application.Forge, log *slog.Logger) (*app, error) 
 	if cfg.WebDir != "" {
 		mux.Handle("/", webui.Pages(http.FileServer(http.Dir(cfg.WebDir)), cfg.Edition, cfg.HubURL, cfg.ForgePublicURL, cfg.SSO))
 	}
-	return &app{handler: mux, svc: svc, sync: sync, states: db.States(), db: db, runs: runs}, nil
+	return &app{handler: mux, svc: svc, sync: sync, states: db.States(), db: db, runs: runs, merges: merges}, nil
 }
 
 // run keeps the forge catch-up, the deadlines and the purge of old state files going until ctx ends.
 func (a *app) run(ctx context.Context, cfg Config, log *slog.Logger) {
 	go a.sync.Run(ctx, time.Tick(cfg.Refresh))
 	go a.runs.poll(ctx, cfg.Poll, log)
+	go a.merges.Sweep(ctx) // the merge runs that ended while the dashboard was down
 	expire, purge := time.NewTicker(cfg.ExpireEvery), time.NewTicker(time.Hour)
 	defer expire.Stop()
 	defer purge.Stop()
