@@ -5,4 +5,4 @@ generate:
   models: true
 output: api.gen.go
 output-options:
-  include-tags: [items, requests, agent, run-control, repositories, clients]
+  include-tags: [items, requests, agent, run-control, repositories, clients, budgets]

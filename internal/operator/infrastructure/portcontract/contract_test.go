@@ -6,6 +6,7 @@ import (
 	"runtime"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/gplanchat/susan/internal/operator/application"
 	"github.com/gplanchat/susan/internal/operator/domain"
@@ -19,6 +20,9 @@ func (empty) Find(context.Context, domain.RunID) (*domain.Run, bool, error) { re
 func (empty) Save(context.Context, *domain.Run) error                       { return nil }
 func (empty) Open(context.Context) ([]*domain.Run, error)                   { return nil, nil }
 func (empty) All(context.Context) ([]*domain.Run, error)                    { return nil, nil }
+func (empty) OfProject(context.Context, domain.ProjectID) ([]*domain.Run, error) {
+	return nil, nil
+}
 func (empty) Put(context.Context, domain.ProjectID, domain.RunID, domain.Inputs) error {
 	return nil
 }
@@ -34,6 +38,23 @@ func (empty) CatchUp(context.Context, domain.ProjectID, domain.RunID) error {
 }
 func (empty) Discard(context.Context, domain.ProjectID, domain.RunID) error { return nil }
 func (empty) Journals(context.Context) ([]application.Journal, error)       { return nil, nil }
+
+// emptyBudgets and emptyUsage keep nothing either; their methods All and Save would collide with those of the runs.
+type emptyBudgets struct{}
+
+func (emptyBudgets) Get(_ context.Context, project domain.ProjectID) (*domain.Budget, error) {
+	return domain.NewBudget(project), nil
+}
+func (emptyBudgets) Save(context.Context, *domain.Budget) error    { return nil }
+func (emptyBudgets) All(context.Context) ([]*domain.Budget, error) { return nil, nil }
+
+type emptyUsage struct{}
+
+func (emptyUsage) Append(context.Context, domain.Consumption) error  { return nil }
+func (emptyUsage) All(context.Context) ([]domain.Consumption, error) { return nil, nil }
+func (emptyUsage) Between(context.Context, domain.ProjectID, []domain.RunID, time.Time, time.Time) ([]domain.Consumption, error) {
+	return nil, nil
+}
 
 // recorder notes the failures of a case. Fatalf ends the goroutine of the case, as testing.T does.
 type recorder struct {
@@ -57,7 +78,7 @@ func (r *recorder) Fatalf(format string, args ...any) {
 func TestTheContractFailsAgainstAnEngineThatKeepsNothing(t *testing.T) {
 	e := empty{}
 	subject := portcontract.Subject{
-		Runs: e, Vault: e, Projects: e, Executor: e, Served: "proj-a", Unserved: "proj-off",
+		Runs: e, Vault: e, Projects: e, Executor: e, Budgets: emptyBudgets{}, Usage: emptyUsage{}, Served: "proj-a", Unserved: "proj-off",
 		Workload: func(portcontract.Reporter, domain.ProjectID, domain.RunID) bool { return false },
 	}
 	for _, c := range portcontract.Cases() {

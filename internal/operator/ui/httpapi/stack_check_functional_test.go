@@ -55,6 +55,18 @@ func (m *memRuns) All(context.Context) ([]*domain.Run, error) {
 	return append([]*domain.Run(nil), m.runs...), nil
 }
 
+func (m *memRuns) OfProject(_ context.Context, project domain.ProjectID) ([]*domain.Run, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []*domain.Run
+	for _, r := range m.runs {
+		if r.Project() == project {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+
 type knownProjects map[domain.ProjectID]bool
 
 func (k knownProjects) Known(_ context.Context, p domain.ProjectID) (bool, error) { return k[p], nil }
@@ -85,6 +97,9 @@ type noUsage struct{}
 
 func (noUsage) Append(context.Context, domain.Consumption) error  { return nil }
 func (noUsage) All(context.Context) ([]domain.Consumption, error) { return nil, nil }
+func (noUsage) Between(context.Context, domain.ProjectID, []domain.RunID, time.Time, time.Time) ([]domain.Consumption, error) {
+	return nil, nil
+}
 
 type countingIDs struct{ issued int }
 

@@ -19,6 +19,8 @@ export interface BacklogItem {
   readonly runs: readonly string[];
   /** Null for an item without change or project: such a card follows the rules of the Backlog page. */
   readonly progress: ChangeProgress | null;
+  /** The last run of the item was cancelled for budget. */
+  readonly stoppedForBudget?: boolean;
 }
 
 export type LastRun =

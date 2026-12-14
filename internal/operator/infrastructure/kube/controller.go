@@ -22,6 +22,7 @@ type Passes interface {
 	Schedule(ctx context.Context) error
 	DetectLost(ctx context.Context) ([]domain.RunID, error)
 	DiscardOrphans(ctx context.Context) ([]domain.RunID, error)
+	EnforceBudgets(ctx context.Context) error
 }
 
 // Reconciler runs a full pass at each change of a WorkflowRun: the passes read the whole cluster state and are safe to
@@ -47,17 +48,19 @@ func (r *Reconciler) Reconcile(ctx context.Context, _ reconcile.Request) (reconc
 	return reconcile.Result{}, errors.Join(rejectErr, scheduleErr)
 }
 
-// Sweep marks lost the runs whose agent fell silent, then removes the journal volumes that no run claims any more. A
+// Sweep marks lost the runs whose agent fell silent, removes the journal volumes that no run claims any more, then
+// cancels the open runs of the projects over their budget. A
 // timer runs it: silence and age raise no event.
 // ponytail: the volumes are listed at every sweep; a slower timer of their own if the list weighs on the API server.
 func (r *Reconciler) Sweep(ctx context.Context) error {
 	_, lostErr := r.op.DetectLost(ctx)
 	_, orphansErr := r.op.DiscardOrphans(ctx)
+	budgetsErr := r.op.EnforceBudgets(ctx)
 	var grantErr error
 	if r.grants != nil {
 		grantErr = r.grants.GrantExec(ctx)
 	}
-	return errors.Join(lostErr, orphansErr, grantErr)
+	return errors.Join(lostErr, orphansErr, budgetsErr, grantErr)
 }
 
 // Cluster is the access to the API server. The Reader reads from the server itself and serves what a stale answer
@@ -91,6 +94,10 @@ type Parts struct {
 	// ModelNamespace is the namespace of ModelCredentialSecret, the key of the model of the cluster that a project without
 	// a key of its own receives before a run; empty: the projects are not brought up to date.
 	ModelNamespace string
+	// Budgets keeps the caps of each project; Spending, given the runs the operator serves, reads their spend. With
+	// either nil, the operator checks no budget.
+	Budgets  application.BudgetStore
+	Spending func(runs application.RunRepository) application.Spending
 }
 
 // Wire builds the operator on the cluster adapters.
@@ -111,6 +118,10 @@ func Wire(c Cluster, p Parts) (*application.Operator, *Reconciler) {
 	deps := application.Deps{
 		Runs: runs, Projects: namespaces, Executor: p.Executor, Reserver: p.Reserver, Vault: NewVault(NewSecrets(c.Reader, c.Client)), Stacks: NewStackVault(NewSecrets(c.Reader, c.Client)), Converter: p.Converter, Credentials: NewSecretCredentials(c.Reader), Images: p.Images,
 		Usage: p.Usage, Channel: p.Channel, Requests: p.Requests, States: p.States, Reports: p.Reports, Rejections: runs, Workloads: NewJobWorkloads(c.Reader), IDs: p.IDs, Clock: p.Clock,
+		Budgets: p.Budgets,
+	}
+	if p.Spending != nil {
+		deps.Spending = p.Spending(runs)
 	}
 	if p.ModelNamespace != "" {
 		deps.ClusterKey = NewClusterModelCredential(c.Reader, c.Client, p.ModelNamespace)

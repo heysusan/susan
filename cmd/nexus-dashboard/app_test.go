@@ -21,6 +21,7 @@ import (
 	opapi "github.com/gplanchat/susan/internal/operator/ui/httpapi"
 	"github.com/gplanchat/susan/internal/projects/application"
 	projdomain "github.com/gplanchat/susan/internal/projects/domain"
+	"github.com/gplanchat/susan/internal/projects/infrastructure/ntfy"
 	"github.com/gplanchat/susan/internal/projects/infrastructure/openspec"
 )
 
@@ -67,6 +68,16 @@ func (o *operator) Consumption(context.Context, opdomain.UsageQuery) ([]opdomain
 
 func (o *operator) CheckStack(context.Context, opdomain.ProjectID, opdomain.Stack) (opapp.StackReport, error) {
 	return opapp.StackReport{}, nil
+}
+
+func (o *operator) Budget(context.Context, opdomain.ProjectID) (opapp.BudgetView, error) {
+	return opapp.BudgetView{}, nil
+}
+
+func (o *operator) Budgets(context.Context) ([]opapp.BudgetEntry, error) { return nil, nil }
+
+func (o *operator) SetCaps(context.Context, opdomain.ProjectID, opdomain.Caps, string) (opapp.BudgetView, error) {
+	return opapp.BudgetView{}, nil
 }
 
 type noForge struct{}
@@ -399,6 +410,29 @@ func TestWriteGateWired(t *testing.T) {
 		}
 		if len(d.op.cancelled) != 1 || d.op.cancelled[0] != "r1" {
 			t.Errorf("operator cancelled %v, want [r1]", d.op.cancelled)
+		}
+	})
+}
+
+// Design D10: without an ntfy server the overrun notice goes to the log, as for the requests; with one it goes to ntfy.
+func TestOverrunNotifierFallsBackToTheLog(t *testing.T) {
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	t.Run("no ntfy server gives the log notifier", func(t *testing.T) {
+		n := overrunNotifier(Config{}, log)
+		if _, ok := n.(logNotifier); !ok {
+			t.Errorf("overrunNotifier = %T, want a logNotifier", n)
+		}
+	})
+
+	t.Run("a set ntfy server gives the ntfy client", func(t *testing.T) {
+		n := overrunNotifier(Config{NtfyURL: "https://ntfy.example", NtfyTopic: "usine", NtfyToken: []byte("tk_abc")}, log)
+		got, ok := n.(*ntfy.Notifier)
+		if !ok {
+			t.Fatalf("overrunNotifier = %T, want a *ntfy.Notifier", n)
+		}
+		if got.Server != "https://ntfy.example" || got.Topic != "usine" || got.Token != "tk_abc" {
+			t.Errorf("ntfy client = %+v, want server https://ntfy.example, topic usine, token tk_abc", *got)
 		}
 	})
 }

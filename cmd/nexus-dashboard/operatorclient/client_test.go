@@ -3,7 +3,9 @@ package operatorclient_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -83,6 +85,16 @@ func (o *operator) CheckStack(context.Context, domain.ProjectID, domain.Stack) (
 	return application.StackReport{}, nil
 }
 
+func (*operator) Budget(context.Context, domain.ProjectID) (application.BudgetView, error) {
+	return application.BudgetView{}, nil
+}
+
+func (*operator) Budgets(context.Context) ([]application.BudgetEntry, error) { return nil, nil }
+
+func (*operator) SetCaps(context.Context, domain.ProjectID, domain.Caps, string) (application.BudgetView, error) {
+	return application.BudgetView{}, nil
+}
+
 func rig(t *testing.T) (*operatorclient.Client, *operator) {
 	t.Helper()
 	run, err := domain.Request("run-1", "p", "factory/ask", []string{"reponse_1"}, t0)
@@ -139,7 +151,7 @@ func TestAWrongTokenIsARefusalThatDoesNotShowTheToken(t *testing.T) {
 	_, _, err := c.Run(context.Background(), "run-1")
 
 	var status *operatorclient.StatusError
-	if !errors.As(err, &status) || status.Status != http.StatusUnauthorized {
+	if !errors.As(err, &status) || status.HTTPStatus != http.StatusUnauthorized {
 		t.Fatalf("erreur : %v", err)
 	}
 	if got := err.Error(); got == "" || contains(got, "wrong-token") {
@@ -198,7 +210,7 @@ func TestASubmissionCarriesTheStackAndALaterRefusalCarriesTheReasonOfTheOperator
 	bad := &wiring.Stack{Compose: []string{"missing.yaml"}, Files: map[string]string{}, Repository: stack.Repository}
 	_, err := c.Submit(context.Background(), wiring.SubmitRequest{Project: "p", Workflow: "w", Stack: bad})
 	var status *operatorclient.StatusError
-	if !errors.As(err, &status) || status.Status != 422 || status.Code == "" {
+	if !errors.As(err, &status) || status.HTTPStatus != 422 || status.Code == "" {
 		t.Fatalf("err = %v, want a 422 carrying the code of the operator", err)
 	}
 }
@@ -206,7 +218,7 @@ func TestASubmissionCarriesTheStackAndALaterRefusalCarriesTheReasonOfTheOperator
 // The message of a refusal stays fixed; a log shows what the operator said of it, from the fields of the error.
 func TestARefusalShowsInALogWhatTheOperatorSaid(t *testing.T) {
 	var buf bytes.Buffer
-	err := &operatorclient.StatusError{Status: 422, Code: "stack_refused", Title: "Stack refused", Hint: "the service db mounts a host path"}
+	err := &operatorclient.StatusError{HTTPStatus: 422, Code: "stack_refused", Title: "Stack refused", Hint: "the service db mounts a host path"}
 	slog.New(slog.NewTextHandler(&buf, nil)).Warn("refused", "cause", err)
 	for _, want := range []string{"422", "stack_refused", "Stack refused", "the service db mounts a host path"} {
 		if !strings.Contains(buf.String(), want) {
@@ -310,7 +322,7 @@ func TestCancelRunMapsTheOperatorAnswers(t *testing.T) {
 				t.Fatalf("err = %v (%T), want the error of the projects application for %d", err, err, tc.status)
 			}
 			var status *operatorclient.StatusError
-			if run != "r1" || !errors.As(cause, &status) || status.Status != tc.status {
+			if run != "r1" || !errors.As(cause, &status) || status.HTTPStatus != tc.status {
 				t.Errorf("run = %q, cause = %v (%T), want r1 and a *StatusError %d", run, cause, cause, tc.status)
 			}
 		})
@@ -336,7 +348,7 @@ func TestCancelRunMapsTheOperatorAnswers(t *testing.T) {
 		err := answering(t, http.StatusBadRequest).CancelRun(context.Background(), "r1")
 
 		var status *operatorclient.StatusError
-		if !errors.As(err, &status) || status.Status != http.StatusBadRequest {
+		if !errors.As(err, &status) || status.HTTPStatus != http.StatusBadRequest {
 			t.Fatalf("err = %v (%T), want a *StatusError 400", err, err)
 		}
 		var notFound *projapp.RunNotFoundError
@@ -352,7 +364,7 @@ func TestCancelKeepsItsErrors(t *testing.T) {
 	err := answering(t, http.StatusNotFound).Cancel(context.Background(), "r1")
 
 	var status *operatorclient.StatusError
-	if !errors.As(err, &status) || status.Status != http.StatusNotFound {
+	if !errors.As(err, &status) || status.HTTPStatus != http.StatusNotFound {
 		t.Fatalf("err = %v (%T), want a *StatusError 404", err, err)
 	}
 	var notFound *projapp.RunNotFoundError
@@ -422,7 +434,7 @@ func TestProjectsRefusalIsAStatusError(t *testing.T) {
 	list, err := c.Projects(context.Background())
 
 	var status *operatorclient.StatusError
-	if !errors.As(err, &status) || status.Status != http.StatusUnauthorized || status.Code != "unauthorized" {
+	if !errors.As(err, &status) || status.HTTPStatus != http.StatusUnauthorized || status.Code != "unauthorized" {
 		t.Fatalf("liste %+v, erreur : %v", list, err)
 	}
 	if list != nil {
@@ -460,5 +472,151 @@ func TestAResumeCarriesTheStackOfTheProject(t *testing.T) {
 	if req.Resume == nil || req.Resume.Predecessor != "run-1" || req.Stack == nil || req.Stack.Repository.Ref != "ab12cd3" ||
 		req.Stack.Compose[0] != "compose.yaml" || req.Stack.Image != "localhost:32000/p/runner-flow:1" {
 		t.Errorf("the operator received %+v", req)
+	}
+}
+
+// budgetServer answers every call with a fixed status and body, and keeps the method, the path and the body it received.
+type budgetCall struct {
+	mu                 sync.Mutex
+	method, path, body string
+}
+
+func budgetServer(t *testing.T, status int, body string) (*operatorclient.Client, *budgetCall) {
+	t.Helper()
+	got := &budgetCall{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		got.mu.Lock()
+		got.method, got.path, got.body = r.Method, r.URL.Path, string(raw)
+		got.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(srv.Close)
+	return &operatorclient.Client{BaseURL: srv.URL, Token: "operator-token"}, got
+}
+
+func (b *budgetCall) get() (method, path, body string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.method, b.path, b.body
+}
+
+const acmeBudget = `{"project":"acme","month_end":"2026-12-01T00:00:00Z",
+"tokens":{"spent":900,"cap":1000,"remaining":100,"share":90,"state":"warning"},
+"euros":{"spent":0,"cap":null,"remaining":0,"share":0,"state":"unset"},
+"cancelled_runs":["run-3"],
+"history":[{"at":"2026-11-20T10:00:00Z","author":"local","kind":"tokens","old":null,"new":1000}]}`
+
+func u64(n uint64) *uint64 { return &n }
+
+// Scenario « Reading a budget »: the client reads the budget of a project, and SetCaps sends the caps and the author it is given.
+func TestBudgetRoundTrip(t *testing.T) {
+	want := projapp.BudgetReading{
+		Project: "acme", MonthEnd: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
+		Tokens:        projapp.CapReading{Spent: 900, Cap: u64(1000), Remaining: 100, Share: 90, State: "warning"},
+		Euros:         projapp.CapReading{State: "unset"},
+		CancelledRuns: []string{"run-3"},
+		History:       []projapp.CapChange{{At: time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC), Author: "local", Kind: "tokens", New: u64(1000)}},
+	}
+
+	t.Run("Get reads the budget of a project", func(t *testing.T) {
+		c, got := budgetServer(t, http.StatusOK, acmeBudget)
+
+		reading, err := c.Get(context.Background(), "acme")
+
+		if err != nil || !reflect.DeepEqual(reading, want) {
+			t.Fatalf("reading = %+v, %v, want %+v", reading, err, want)
+		}
+		if method, path, _ := got.get(); method != http.MethodGet || path != "/v1/projects/acme/budget" {
+			t.Errorf("request = %s %s", method, path)
+		}
+	})
+
+	t.Run("SetCaps sends the caps and the author passed as argument", func(t *testing.T) {
+		c, got := budgetServer(t, http.StatusOK, acmeBudget)
+
+		reading, err := c.SetCaps(context.Background(), "acme", projapp.CapsUpdate{Tokens: u64(1000), EurosMicros: u64(5_000_000)}, "local")
+
+		if err != nil || !reflect.DeepEqual(reading, want) {
+			t.Fatalf("reading = %+v, %v, want %+v", reading, err, want)
+		}
+		method, path, raw := got.get()
+		if method != http.MethodPut || path != "/v1/projects/acme/budget" {
+			t.Errorf("request = %s %s", method, path)
+		}
+		var body map[string]any
+		if err := json.Unmarshal([]byte(raw), &body); err != nil {
+			t.Fatalf("body %q: %v", raw, err)
+		}
+		if body["tokens"] != float64(1000) || body["euros_micros"] != float64(5_000_000) || body["author"] != "local" {
+			t.Errorf("body = %s, want tokens 1000, euros_micros 5000000 and author local", raw)
+		}
+	})
+}
+
+// Scenario « List with an unreadable project »: the entry of acme carries the refusal of the operator, next to the reading of beta.
+func TestBudgetListEntryWithAnError(t *testing.T) {
+	c, got := budgetServer(t, http.StatusOK, `{"budgets":[
+{"project":"acme","error":{"code":"budget_unreadable","title":"Dépense illisible","hint":"Réessayez dans une minute."}},
+{"project":"beta","reading":`+strings.Replace(acmeBudget, `"project":"acme"`, `"project":"beta"`, 1)+`}]}`)
+
+	list, err := c.List(context.Background())
+
+	if err != nil || len(list) != 2 {
+		t.Fatalf("list = %+v, %v, want two entries", list, err)
+	}
+	if method, path, _ := got.get(); method != http.MethodGet || path != "/v1/budgets" {
+		t.Errorf("request = %s %s", method, path)
+	}
+	acme, beta := list[0], list[1]
+	wantRefusal := &projapp.Refusal{Code: "budget_unreadable", Title: "Dépense illisible", Hint: "Réessayez dans une minute."}
+	if acme.Project != "acme" || acme.Reading != nil || !reflect.DeepEqual(acme.Refusal, wantRefusal) {
+		t.Errorf("acme = %+v, want the refusal %+v and no reading", acme, wantRefusal)
+	}
+	if beta.Project != "beta" || beta.Refusal != nil || beta.Reading == nil || beta.Reading.Project != "beta" || beta.Reading.Tokens.Spent != 900 {
+		t.Errorf("beta = %+v, want its reading and no refusal", beta)
+	}
+}
+
+// Scenario « Cap of zero »: the 422 budget_invalid of the operator reaches the dashboard as a *StatusError with its status,
+// its code, its title and its hint.
+func TestBudgetRefusalKeptInStatusError(t *testing.T) {
+	c, _ := budgetServer(t, http.StatusUnprocessableEntity,
+		`{"error":{"code":"budget_invalid","title":"Plafond refusé","hint":"Saisissez un montant supérieur à zéro, ou laissez le champ vide."}}`)
+
+	_, err := c.SetCaps(context.Background(), "acme", projapp.CapsUpdate{EurosMicros: u64(0)}, "local")
+
+	var status *operatorclient.StatusError
+	if !errors.As(err, &status) {
+		t.Fatalf("err = %v (%T), want a *StatusError", err, err)
+	}
+	if status.Status() != http.StatusUnprocessableEntity || status.HTTPStatus != http.StatusUnprocessableEntity {
+		t.Errorf("Status() = %d, HTTPStatus = %d, want 422", status.Status(), status.HTTPStatus)
+	}
+	code, title, hint := status.Refusal()
+	if code != "budget_invalid" || title != "Plafond refusé" || hint != "Saisissez un montant supérieur à zéro, ou laissez le champ vide." {
+		t.Errorf("Refusal() = %q %q %q", code, title, hint)
+	}
+}
+
+// Scenario « Card of a confirmed item stopped for budget »: the run info carries the cause of the cancellation the operator gives.
+func TestRunInfoCancelCause(t *testing.T) {
+	c, op := rig(t)
+	if _, err := op.runs["run-1"].Cancel(t0, domain.CancelBudget); err != nil {
+		t.Fatal(err)
+	}
+
+	info, found, err := c.Run(context.Background(), "run-1")
+
+	if err != nil || !found || info.State != "cancelled" || info.CancelCause != "budget" {
+		t.Fatalf("info = %+v, %v, %v, want a cancelled run with the cause budget", info, found, err)
+	}
+
+	never, _ := domain.Request("run-2", "p", "factory/ask", nil, t0)
+	op.runs["run-2"] = never
+	if info, _, err := c.Run(context.Background(), "run-2"); err != nil || info.CancelCause != "" {
+		t.Errorf("info = %+v, %v, want no cause for a run never cancelled", info, err)
 	}
 }

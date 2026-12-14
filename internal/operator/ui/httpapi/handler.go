@@ -29,6 +29,9 @@ type Operator interface {
 	List(ctx context.Context, f application.ListFilter) ([]application.Detail, error)
 	Consumption(ctx context.Context, q domain.UsageQuery) ([]domain.Bucket, error)
 	CheckStack(ctx context.Context, project domain.ProjectID, stack domain.Stack) (application.StackReport, error)
+	Budget(ctx context.Context, project domain.ProjectID) (application.BudgetView, error)
+	Budgets(ctx context.Context) ([]application.BudgetEntry, error)
+	SetCaps(ctx context.Context, project domain.ProjectID, caps domain.Caps, author string) (application.BudgetView, error)
 }
 
 // Guard decides whether a request may go on. The security change defines who may do what; here the caller only
@@ -78,6 +81,9 @@ func NewHandler(op Operator, guard Guard, opts Options) http.Handler {
 	mux.HandleFunc("GET /v1/usage", h.usage)
 	mux.HandleFunc("POST /v1/stacks/check", h.checkStack)
 	mux.HandleFunc("GET /v1/projects", h.listProjects)
+	mux.HandleFunc("GET /v1/budgets", h.budgets)
+	mux.HandleFunc("GET /v1/projects/{name}/budget", h.budget)
+	mux.HandleFunc("PUT /v1/projects/{name}/budget", h.setCaps)
 	root := http.NewServeMux()
 	root.Handle("POST /v1/projects", http.HandlerFunc(h.prepare))
 	root.Handle("POST /v1/projects/{name}/credentials", http.HandlerFunc(h.rotate))
@@ -170,6 +176,12 @@ type runJSON struct {
 	// Resumes names the suspended run this one takes up, and the step it resumes from. Absent otherwise.
 	Resumes *resumedJSON `json:"resumes,omitempty"`
 	Push    *pushJSON    `json:"push,omitempty"`
+	// Cancellation says why the run was asked to stop. Absent for a run never cancelled.
+	Cancellation *cancellationJSON `json:"cancellation,omitempty"`
+}
+
+type cancellationJSON struct {
+	Cause string `json:"cause"`
 }
 
 type reservedJSON struct {
@@ -284,7 +296,12 @@ func present(d application.Detail) runJSON {
 	if res := run.Reserved(); res != nil {
 		reserved = &reservedJSON{CPUMillicores: res.CPUMilli, MemoryBytes: res.MemoryBytes}
 	}
+	var cancellation *cancellationJSON
+	if c := run.CancelCause(); c != "" {
+		cancellation = &cancellationJSON{Cause: string(c)}
+	}
 	return runJSON{
+		Cancellation: cancellation,
 		Reserved:     reserved,
 		Push:         push,
 		Resumes:      resumes,
@@ -538,23 +555,32 @@ type badQueryError struct{ Field string }
 
 func (*badQueryError) Error() string { return "A parameter of the request is missing or malformed." }
 
-type errorBody struct {
-	Error struct {
-		Code  string `json:"code"`
-		Title string `json:"title"`
-		Hint  string `json:"hint"`
-		// Problem and File type an invalid stack, so that a client writes its own text without reading the hint.
-		Problem string `json:"problem,omitempty"`
-		File    string `json:"file,omitempty"`
-		// Project, Step and Cause name the failed step of a preparation that is not ready (project_not_ready).
-		Project string `json:"project,omitempty"`
-		Step    string `json:"step,omitempty"`
-		Cause   string `json:"cause,omitempty"`
-	} `json:"error"`
+type problem struct {
+	Code  string `json:"code"`
+	Title string `json:"title"`
+	Hint  string `json:"hint"`
+	// Problem and File type an invalid stack, so that a client writes its own text without reading the hint.
+	Problem string `json:"problem,omitempty"`
+	File    string `json:"file,omitempty"`
+	// Project, Step and Cause name the failed step of a preparation that is not ready (project_not_ready).
+	Project string `json:"project,omitempty"`
+	Step    string `json:"step,omitempty"`
+	Cause   string `json:"cause,omitempty"`
 }
 
-// fail answers with the error shape of the contract. The cause of an outage goes to the log and never to the caller.
+type errorBody struct {
+	Error problem `json:"error"`
+}
+
+// fail answers with the error shape of the contract.
 func (h *handler) fail(w http.ResponseWriter, err error) {
+	status, p := h.problemOf(err)
+	h.write(w, status, errorBody{Error: p})
+}
+
+// problemOf gives the status and the error of the contract for err. The cause of an outage goes to the log and never
+// to the caller.
+func (h *handler) problemOf(err error) (int, problem) {
 	status, code, title, hint := http.StatusInternalServerError, "unreachable", "L'opérateur n'a pas pu traiter la demande", "Réessayez dans un instant ; si l'erreur persiste, vérifiez l'état du cluster."
 	var (
 		unauthorized *UnauthorizedError
@@ -573,8 +599,34 @@ func (h *handler) fail(w http.ResponseWriter, err error) {
 		credentials  *application.CredentialsMissingError
 		image        *application.ImageMissingError
 		elsewhere    *application.ImageOutsideRegistryError
+		exhausted    *application.BudgetExhaustedError
+		unreadable   *application.BudgetUnreadableError
+		invalidCap   *domain.InvalidCapError
 	)
 	switch {
+	case errors.As(err, &exhausted):
+		status, code = http.StatusConflict, "budget_exhausted"
+		title = fmt.Sprintf("Le plafond du mois du projet « %s » est atteint", exhausted.Project)
+		hint = fmt.Sprintf("Le projet a dépensé %s pour un plafond de %s ; aucune nouvelle exécution ne démarre. "+
+			"Relevez le plafond mensuel sur la page Budget du projet : /budget?project=%s.",
+			budgetAmount(exhausted.Kind, exhausted.Spent), budgetAmount(exhausted.Kind, exhausted.Cap), exhausted.Project)
+		h.opts.Log.Info("a run request is refused over its budget", "project", exhausted.Project, "kind", exhausted.Kind, "spent", exhausted.Spent, "cap", exhausted.Cap)
+	case errors.As(err, &unreadable):
+		status, code = http.StatusServiceUnavailable, "budget_unreadable"
+		title = fmt.Sprintf("La dépense du projet « %s » ne peut pas être lue", unreadable.Project)
+		hint = "Aucune nouvelle exécution du projet ne démarre tant que sa dépense reste illisible ; les exécutions en cours continuent. " +
+			"Réessayez dans une minute ; si l'erreur persiste, vérifiez le stockage de la consommation de l'opérateur."
+		if unreadable.Unpriced > 0 {
+			hint = fmt.Sprintf("Ce mois-ci, le projet a consommé %s jetons d'un modèle absent de la table des prix ; leur coût en euros est inconnu. "+
+				"Aucune nouvelle exécution ne démarre tant que le plafond en euros reste fixé. Retirez ce plafond sur la page Budget du projet, "+
+				"ou mettez l'opérateur à jour vers une version dont la table des prix contient ce modèle.", grouped(unreadable.Unpriced))
+			h.opts.Log.Warn("a budget cannot be checked", "project", unreadable.Project, "kind", domain.CapEuros, "unpriced", unreadable.Unpriced)
+		} else {
+			h.opts.Log.Error("a budget cannot be checked", "project", unreadable.Project, "cause", rootCause(err))
+		}
+	case errors.As(err, &invalidCap):
+		status, code = http.StatusUnprocessableEntity, "budget_invalid"
+		title, hint = "Un plafond doit être supérieur à zéro", "Saisissez un montant supérieur à zéro, ou videz le champ pour retirer le plafond."
 	case errors.As(err, &unauthorized):
 		status, code, title, hint = http.StatusUnauthorized, "unauthorized", "L'accès est refusé", "Vérifiez le jeton d'accès, par exemple le jeton d'API de l'opérateur."
 	case errors.As(err, &project):
@@ -636,12 +688,11 @@ func (h *handler) fail(w http.ResponseWriter, err error) {
 	default:
 		h.opts.Log.Error("a request failed", "cause", rootCause(err))
 	}
-	var out errorBody
-	out.Error.Code, out.Error.Title, out.Error.Hint = code, title, hint
+	p := problem{Code: code, Title: title, Hint: hint}
 	if badStack != nil {
-		out.Error.Problem, out.Error.File = string(badStack.Problem), badStack.File
+		p.Problem, p.File = string(badStack.Problem), badStack.File
 	}
-	h.write(w, status, out)
+	return status, p
 }
 
 func stackHint(e *domain.InvalidStackError) string {

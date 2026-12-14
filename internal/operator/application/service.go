@@ -52,6 +52,9 @@ type Deps struct {
 	Workloads Workloads
 	// Reserver may be nil: the run then records no reservation (Docker).
 	Reserver Reserver
+	// Budgets and Spending may be nil: the operator then runs no budget check.
+	Budgets  BudgetStore
+	Spending Spending
 	IDs      IDs
 	Clock    func() time.Time
 }
@@ -194,6 +197,9 @@ func (o *Operator) Request(ctx context.Context, req RequestRun) (View, error) {
 	if !known {
 		return View{}, &UnknownProjectError{Project: req.Project}
 	}
+	if err := o.checkBudget(ctx, req.Project); err != nil {
+		return View{}, err
+	}
 	var run *domain.Run
 	if req.Resume != nil {
 		run, err = domain.RequestResume(o.d.IDs.New(), req.Project, req.Workflow, req.Inputs.Names(), *req.Resume, o.d.Clock())
@@ -293,6 +299,40 @@ func (o *Operator) checkImage(ctx context.Context, ref string) error {
 const CredentialsSecret = "nexus-agent-credentials"
 
 // checkCredentials refuses a run with a stack whose project lacks its credentials: its pod would wait forever for them.
+// checkBudget fails a request of a project whose spend of the month has reached a cap, or cannot be read under one.
+// A project without a cap, or an operator without both budget ports, is not checked.
+func (o *Operator) checkBudget(ctx context.Context, project domain.ProjectID) error {
+	if o.d.Budgets == nil || o.d.Spending == nil {
+		return nil
+	}
+	budget, err := o.d.Budgets.Get(ctx, project)
+	if err != nil {
+		return dep("budgets", "get", err)
+	}
+	if !budget.HasCap() {
+		return nil
+	}
+	now := o.d.Clock()
+	month := domain.MonthOf(now)
+	spend, err := o.d.Spending.MonthSpend(ctx, project, month, now)
+	if err != nil {
+		return &BudgetUnreadableError{Project: project, Err: err}
+	}
+	reading := budget.Evaluate(spend, month)
+	if kind, ok := reading.Exhausted(); ok {
+		capped := reading.Tokens
+		if kind == domain.CapEuros {
+			capped = reading.Euros
+		}
+		return &BudgetExhaustedError{Project: project, Kind: kind, Spent: capped.Spent, Cap: *capped.Cap}
+	}
+	// An unpriced model hides part of the euro spend: the euro cap cannot be checked.
+	if budget.Caps().Euros != nil && spend.Unpriced > 0 {
+		return &BudgetUnreadableError{Project: project, Unpriced: spend.Unpriced}
+	}
+	return nil
+}
+
 func (o *Operator) checkCredentials(ctx context.Context, project domain.ProjectID) error {
 	missing, err := o.d.Credentials.Missing(ctx, project)
 	if err != nil {
@@ -315,12 +355,25 @@ func (o *Operator) Cancel(ctx context.Context, id domain.RunID) (View, error) {
 	if err != nil {
 		return View{}, err
 	}
-	effect, err := run.Cancel(o.d.Clock())
-	if err != nil {
+	if err := o.cancel(ctx, run, domain.CancelRequested); err != nil {
 		return View{}, err
 	}
+	if run.State().IsTerminal() {
+		if err := o.schedule(ctx); err != nil {
+			return View{}, err
+		}
+	}
+	return o.view(ctx, run)
+}
+
+// cancel records the cancellation of a run with its cause, saves it and carries out its effect. It does not schedule.
+func (o *Operator) cancel(ctx context.Context, run *domain.Run, cause domain.CancelCause) error {
+	effect, err := run.Cancel(o.d.Clock(), cause)
+	if err != nil {
+		return err
+	}
 	if err := o.d.Runs.Save(ctx, run); err != nil {
-		return View{}, dep("runs", "save", err)
+		return dep("runs", "save", err)
 	}
 	switch effect {
 	case domain.CancelledNow:
@@ -331,13 +384,8 @@ func (o *Operator) Cancel(ctx context.Context, id domain.RunID) (View, error) {
 	case domain.AskAgentToStop:
 		o.askAgent(ctx, run)
 	}
-	o.log.Info("run cancel requested", "run", run.ID(), "project", run.Project(), "state", run.State())
-	if run.State().IsTerminal() {
-		if err := o.schedule(ctx); err != nil {
-			return View{}, err
-		}
-	}
-	return o.view(ctx, run)
+	o.log.Info("run cancel requested", "run", run.ID(), "project", run.Project(), "state", run.State(), "cause", cause)
+	return nil
 }
 
 // RunUsage is the token use of a run. BreakdownKnown is false as soon as one call gave only a total.

@@ -259,7 +259,7 @@ func runsInEveryState(t *testing.T) map[string]*domain.Run {
 		t.Fatal(err)
 	}
 	mustDo(t, stopping.Beat(at(5)))
-	_, err := stopping.Cancel(at(6))
+	_, err := stopping.Cancel(at(6), domain.CancelRequested)
 	mustDo(t, err)
 	runs["running at a step, cancellation requested"] = stopping
 
@@ -288,7 +288,7 @@ func runsInEveryState(t *testing.T) map[string]*domain.Run {
 	runs["failed to start"] = neverStarted
 
 	dropped := fresh()
-	_, err = dropped.Cancel(at(3))
+	_, err = dropped.Cancel(at(3), domain.CancelRequested)
 	mustDo(t, err)
 	runs["cancelled while queued"] = dropped
 
@@ -512,5 +512,34 @@ func TestThePushAndTheOutputOfAFailedStepGoThroughTheStatus(t *testing.T) {
 	}
 	if s := back.Steps(); len(s) == 0 || s[0].Output != "Invalid input\n" {
 		t.Errorf("steps %+v", s)
+	}
+}
+
+// Spec run-scheduling, scenario « Run lost after a cancellation for budget »: the resource keeps the cause across a restart
+// of the operator.
+func TestResourceKeepsCancelCause(t *testing.T) {
+	run, _ := kube.RunFromResource(resource("w"))
+	mustDo(t, run.Admit(at(1)))
+	mustDo(t, run.Hello(at(2)))
+	_, err := run.Cancel(at(3), domain.CancelBudget)
+	mustDo(t, err)
+	mustDo(t, run.MarkLost(at(9)))
+
+	written := kube.ResourceFor(run)
+	if v := violations(t, written); len(v) != 0 {
+		t.Fatalf("the CRD refuses the resource the operator writes: %v", v)
+	}
+	data, err := json.Marshal(written)
+	mustDo(t, err)
+	if !strings.Contains(string(data), `"cancellationCause":"budget"`) {
+		t.Errorf("the status does not write cancellationCause budget: %s", data)
+	}
+	var read kube.WorkflowRun // what the operator gets back from the API after a restart
+	mustDo(t, json.Unmarshal(data, &read))
+	restored, err := kube.RunFromResource(read)
+	mustDo(t, err)
+
+	if restored.State() != domain.Lost || restored.CancelCause() != domain.CancelBudget {
+		t.Errorf("got state %s with cause %q, want lost with cause budget", restored.State(), restored.CancelCause())
 	}
 }

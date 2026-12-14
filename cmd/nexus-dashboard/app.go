@@ -176,8 +176,22 @@ func notifier(cfg Config, log *slog.Logger) application.Notifier {
 	return &ntfy.Notifier{Server: cfg.NtfyURL, Topic: cfg.NtfyTopic, Token: string(cfg.NtfyToken)}
 }
 
+// overrunNotifier returns the ntfy client when an ntfy server is set, logNotifier otherwise, as notifier does.
+func overrunNotifier(cfg Config, log *slog.Logger) application.OverrunNotifier {
+	if cfg.NtfyURL == "" {
+		return logNotifier{log}
+	}
+	return &ntfy.Notifier{Server: cfg.NtfyURL, Topic: cfg.NtfyTopic, Token: string(cfg.NtfyToken)}
+}
+
 // logNotifier stands in when no ntfy server is set: the request is in the view, only the link is not sent.
 type logNotifier struct{ log *slog.Logger }
+
+// NotifyOverrun logs the notice of an exhausted cap.
+func (n logNotifier) NotifyOverrun(_ context.Context, o application.OverrunNotice) error {
+	n.log.Info("a cap of a project is exhausted", "project", o.Project, "kind", o.Kind, "spent", o.Spent, "cap", o.Cap, "link", o.Link)
+	return nil
+}
 
 func (n logNotifier) Notify(_ context.Context, note application.Notification) error {
 	n.log.Info("a request waits for an answer", "request", note.RequestID, "link", note.Link, "overdue", note.Overdue)

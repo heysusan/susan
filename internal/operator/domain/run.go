@@ -113,6 +113,14 @@ const (
 	AskAgentToStop                               // the agent must stop awf and confirm; the run stays running until then
 )
 
+// CancelCause says why a cancellation was requested.
+type CancelCause string
+
+const (
+	CancelRequested CancelCause = "requested" // a client of the operator asked for it
+	CancelBudget    CancelCause = "budget"    // the operator stopped a run of a project over its cap
+)
+
 // Resume says that a run takes up a suspended one: awf resumes the execution stored for Predecessor, from the step From,
 // instead of starting the workflow. The predecessor stays what it was, a failed run that stopped on a request.
 type Resume struct {
@@ -131,6 +139,7 @@ type Run struct {
 	signal          string
 	cause           *Cause
 	cancelRequested bool
+	cancelCause     CancelCause
 	requestedAt     time.Time
 	startedAt       time.Time
 	finishedAt      time.Time
@@ -199,8 +208,12 @@ func (r *Run) Signal() string       { return r.signal }
 func (r *Run) Cause() *Cause { return copyCause(r.cause) }
 
 // Push is what the workspace did with the branch of the clone at the end of the run, or nil.
-func (r *Run) Push() *Push            { return copyPush(r.push) }
-func (r *Run) CancelRequested() bool  { return r.cancelRequested }
+func (r *Run) Push() *Push           { return copyPush(r.push) }
+func (r *Run) CancelRequested() bool { return r.cancelRequested }
+
+// CancelCause returns the cause of the cancellation, empty for a run never cancelled.
+func (r *Run) CancelCause() CancelCause { return r.cancelCause }
+
 func (r *Run) RequestedAt() time.Time { return r.requestedAt }
 func (r *Run) StartedAt() time.Time   { return r.startedAt }
 func (r *Run) FinishedAt() time.Time  { return r.finishedAt }
@@ -318,7 +331,10 @@ func (r *Run) Finish(o Outcome, now time.Time) error {
 }
 
 // Cancel asks to stop the run and says what the caller must do next.
-func (r *Run) Cancel(now time.Time) (CancelEffect, error) {
+func (r *Run) Cancel(now time.Time, cause CancelCause) (CancelEffect, error) {
+	if (r.state == Queued || r.state.IsActive()) && r.cancelCause == "" {
+		r.cancelCause = cause // the first cause is kept: a second request changes nothing for the agent
+	}
 	switch r.state {
 	case Queued:
 		r.state, r.finishedAt = Cancelled, now

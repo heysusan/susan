@@ -120,6 +120,18 @@ func (r *ServedRuns) All(ctx context.Context) ([]*domain.Run, error) {
 	return kept, nil
 }
 
+// OfProject returns the runs of one project, none when the operator does not serve it.
+func (r *ServedRuns) OfProject(ctx context.Context, project domain.ProjectID) ([]*domain.Run, error) {
+	ok, err := r.lookup().is(ctx, project)
+	if err != nil {
+		return nil, wrap("of project", err)
+	}
+	if !ok {
+		return nil, nil
+	}
+	return r.inner.OfProject(ctx, project)
+}
+
 func (r *ServedRuns) Pending(ctx context.Context) ([]application.Rejection, error) {
 	pending, err := r.inner.Pending(ctx)
 	if err != nil {

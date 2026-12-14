@@ -1,5 +1,5 @@
 // Package portcontract holds the contract cases of the ports that an engine of the operator provides: RunRepository,
-// InputVault, Projects and Executor. The kubernetes engine and the docker engine run the same cases from their own tests,
+// InputVault, Projects, Executor, BudgetStore and UsageRepository. The kubernetes engine and the docker engine run the same cases from their own tests,
 // each with fresh adapters:
 //
 //	for _, c := range portcontract.Cases() {
@@ -31,6 +31,8 @@ type Subject struct {
 	Vault    application.InputVault
 	Projects application.Projects
 	Executor application.Executor
+	Budgets  application.BudgetStore
+	Usage    application.UsageRepository
 	// Served is a project the engine serves; Unserved is one it does not.
 	Served, Unserved domain.ProjectID
 	// Workload tells whether the engine holds a workload for the run (a Job, a container).
@@ -45,6 +47,8 @@ const (
 	Vault    Port = "vault"
 	Projects Port = "projects"
 	Executor Port = "executor"
+	Budgets  Port = "budgets"
+	Usage    Port = "usage"
 )
 
 // Case is one behaviour of the contract. Negative is set for a case that an adapter which keeps nothing passes by
@@ -137,6 +141,37 @@ func ids(runs []*domain.Run) []domain.RunID {
 
 // sameTime compares two times to the second, in any zone: a store may drop the monotonic clock and the zone.
 func sameTime(a, b time.Time) bool { return a.Truncate(time.Second).Equal(b.Truncate(time.Second)) }
+
+// capped is a budget whose caps moved twice: tokens set, then euros set and raised.
+func capped(r Reporter, project domain.ProjectID) *domain.Budget {
+	r.Helper()
+	tokens, euros, raised := uint64(1_000_000), domain.Micros(50_000_000), domain.Micros(80_000_000)
+	b := domain.NewBudget(project)
+	for i, caps := range []domain.Caps{{Tokens: &tokens, Euros: &euros}, {Tokens: &tokens, Euros: &raised}} {
+		if err := b.SetMonthly(caps, "local", at.Add(time.Duration(i)*time.Hour)); err != nil {
+			r.Fatalf("the case builds an invalid budget: %v", err)
+		}
+	}
+	return b
+}
+
+func saveBudget(r Reporter, s Subject, b *domain.Budget) {
+	r.Helper()
+	if err := s.Budgets.Save(context.Background(), b); err != nil {
+		r.Fatalf("Save(budget of %s) = %v", b.Project(), err)
+	}
+}
+
+func sameCap(a, b *uint64) bool { return (a == nil) == (b == nil) && (a == nil || *a == *b) }
+
+func sameMicros(a, b *domain.Micros) bool { return (a == nil) == (b == nil) && (a == nil || *a == *b) }
+
+func appendUsage(r Reporter, s Subject, c domain.Consumption) {
+	r.Helper()
+	if err := s.Usage.Append(context.Background(), c); err != nil {
+		r.Fatalf("Append(%s, %d) = %v", c.Run, c.Seq, err)
+	}
+}
 
 // Cases returns the contract of the ports of an engine.
 func Cases() []Case {
@@ -280,6 +315,89 @@ func Cases() []Case {
 			}
 			if err := s.Executor.Discard(context.Background(), s.Served, "absent"); err != nil {
 				r.Errorf("Discard(absent) = %v", err)
+			}
+		}},
+		{Name: "OfProject returns the runs of the project only", Port: Runs, Run: func(r Reporter, s Subject) {
+			save(r, s, queuedRun(r, s.Served, "run-open"))
+			save(r, s, completedRun(r, s.Served, "run-done"))
+			save(r, s, queuedRun(r, s.Unserved, "run-other"))
+			runs, err := s.Runs.OfProject(context.Background(), s.Served)
+			if err != nil || !slices.Equal(ids(runs), []domain.RunID{"run-done", "run-open"}) {
+				r.Errorf("OfProject(%s) = %v, %v ; want run-done and run-open", s.Served, ids(runs), err)
+			}
+		}},
+		{Name: "a project without budget reads an empty one", Port: Budgets, Negative: true, Run: func(r Reporter, s Subject) {
+			b, err := s.Budgets.Get(context.Background(), s.Served)
+			if err != nil || b == nil {
+				r.Fatalf("Get(%s) = %v, %v ; want an empty budget", s.Served, b, err)
+			}
+			if b.Project() != s.Served || b.HasCap() || len(b.History()) != 0 {
+				r.Errorf("budget of a project without one: %+v, want no cap and no history", b.Snapshot())
+			}
+		}},
+		{Name: "a saved budget is found with its caps and history", Port: Budgets, Run: func(r Reporter, s Subject) {
+			want := capped(r, s.Served)
+			saveBudget(r, s, want)
+			got, err := s.Budgets.Get(context.Background(), s.Served)
+			if err != nil || got == nil {
+				r.Fatalf("Get(%s) = %v, %v ; the budget was saved", s.Served, got, err)
+			}
+			if got.Project() != s.Served || !sameCap(got.Caps().Tokens, want.Caps().Tokens) || !sameMicros(got.Caps().Euros, want.Caps().Euros) {
+				r.Errorf("budget read back: %+v, want %+v", got.Snapshot(), want.Snapshot())
+			}
+			gh, wh := got.History(), want.History()
+			if len(gh) != len(wh) {
+				r.Fatalf("history read back: %+v, want %+v", gh, wh)
+			}
+			for i := range gh {
+				g, w := gh[i], wh[i]
+				if g.Author != w.Author || g.Kind != w.Kind || !sameTime(g.At, w.At) || !sameCap(g.Old, w.Old) || !sameCap(g.New, w.New) {
+					r.Errorf("change %d read back: %+v, want %+v", i, g, w)
+				}
+			}
+		}},
+		{Name: "All lists the saved budgets", Port: Budgets, Run: func(r Reporter, s Subject) {
+			saveBudget(r, s, capped(r, s.Served))
+			saveBudget(r, s, capped(r, s.Unserved))
+			saveBudget(r, s, capped(r, s.Served))
+			all, err := s.Budgets.All(context.Background())
+			projects := []domain.ProjectID{}
+			for _, b := range all {
+				projects = append(projects, b.Project())
+			}
+			slices.Sort(projects)
+			want := []domain.ProjectID{s.Served, s.Unserved}
+			slices.Sort(want)
+			if err != nil || !slices.Equal(projects, want) {
+				r.Errorf("All = %v, %v ; want %v", projects, err, want)
+			}
+		}},
+		{Name: "Between returns the consumptions of the listed runs of the project inside the bounds only", Port: Usage, Run: func(r Reporter, s Subject) {
+			from, to := at.Add(-time.Hour), at.Add(time.Hour)
+			row := func(run domain.RunID, project domain.ProjectID, seq uint64, when time.Time) domain.Consumption {
+				return domain.Consumption{Run: run, Project: project, Emitter: domain.EmitterAgent, Seq: seq, Model: "m", Total: 100 * seq, At: when}
+			}
+			kept := []domain.Consumption{row("run-1", s.Served, 1, from), row("run-1", s.Served, 2, at)}
+			for _, c := range append(kept,
+				row("run-1", s.Served, 3, from.Add(-time.Second)),
+				row("run-1", s.Served, 4, to),
+				row("run-2", s.Served, 1, at),
+				row("run-3", s.Unserved, 1, at),
+			) {
+				appendUsage(r, s, c)
+			}
+			got, err := s.Usage.Between(context.Background(), s.Served, []domain.RunID{"run-1", "run-3"}, from, to)
+			if err != nil || len(got) != len(kept) {
+				r.Fatalf("Between = %+v, %v ; want the rows 1 and 2 of run-1", got, err)
+			}
+			slices.SortFunc(got, func(a, b domain.Consumption) int { return int(a.Seq) - int(b.Seq) })
+			for i := range kept {
+				if got[i].Run != kept[i].Run || got[i].Seq != kept[i].Seq || got[i].Total != kept[i].Total || !sameTime(got[i].At, kept[i].At) {
+					r.Errorf("row %d read back: %+v, want %+v", i, got[i], kept[i])
+				}
+			}
+			if none, err := s.Usage.Between(context.Background(), s.Served, nil, from, to); err != nil || len(none) != 0 {
+				r.Errorf("Between without runs = %+v, %v ; want nothing", none, err)
 			}
 		}},
 	}

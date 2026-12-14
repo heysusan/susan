@@ -33,6 +33,11 @@ paths:
         "400": { $ref: "#/components/responses/InvalidRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: The spend of the month of the project has reached one of its caps (`budget_exhausted`); no run is created.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         "422": { $ref: "#/components/responses/InvalidRequest" }
         "503": { $ref: "#/components/responses/Unreachable" }
     get:
@@ -520,6 +525,63 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "503": { $ref: "#/components/responses/Unreachable" }
+  /v1/budgets:
+    get:
+      operationId: listBudgets
+      summary: Reads the budget of every project that has one
+      description: |
+        One entry per project, sorted by name. An entry carries `reading`, or `error` when the spend of the project cannot
+        be read (`budget_unreadable`); one unreadable project does not hide the others.
+      responses:
+        "200":
+          description: The budgets of the projects.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BudgetList" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "503": { $ref: "#/components/responses/Unreachable" }
+  /v1/projects/{name}/budget:
+    get:
+      operationId: getBudget
+      summary: Reads the budget of a project for the current month
+      parameters:
+        - { name: name, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The reading of the caps, the runs cancelled for budget this month and the history of the changes.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BudgetReading" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "503": { $ref: "#/components/responses/Unreachable" }
+    put:
+      operationId: setBudget
+      summary: Replaces the monthly caps of a project
+      parameters:
+        - { name: name, in: path, required: true, schema: { type: string } }
+      description: |
+        Records each changed cap under `author`. A cap already reached stops the open runs of the project, with the
+        cause `budget`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CapsUpdate" }
+      responses:
+        "200":
+          description: The budget after the change.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BudgetReading" }
+        "400": { $ref: "#/components/responses/InvalidRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422":
+          description: A cap is zero or less (`budget_invalid`); nothing changes.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "503": { $ref: "#/components/responses/Unreachable" }
 components:
   securitySchemes:
     bearer:
@@ -553,7 +615,7 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
     Unreachable:
-      description: L'opérateur ne peut pas joindre le cluster, ou n'a pas pu traiter la demande (`unreachable`).
+      description: The operator cannot reach the cluster or could not handle the request (`unreachable`), or cannot read the spend of a capped project (`budget_unreadable`).
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -831,6 +893,14 @@ components:
             run: { type: string }
             from: { type: string }
         push: { $ref: "#/components/schemas/Push" }
+        cancellation:
+          type: object
+          description: >-
+            Why the run was asked to stop: `requested` by a client, `budget` by the operator when a cap of the project
+            is reached. Absent for a run never cancelled.
+          required: [cause]
+          properties:
+            cause: { type: string, enum: [requested, budget] }
     Push:
       type: object
       description: >-
@@ -933,6 +1003,70 @@ components:
         warnings:
           type: array
           items: { $ref: "#/components/schemas/Warning" }
+    BudgetList:
+      type: object
+      required: [budgets]
+      properties:
+        budgets:
+          type: array
+          items: { $ref: "#/components/schemas/BudgetEntry" }
+    BudgetEntry:
+      type: object
+      description: A project and either its `reading` or the `error` that prevents it.
+      required: [project]
+      properties:
+        project: { type: string }
+        reading: { $ref: "#/components/schemas/BudgetReading" }
+        error:
+          type: object
+          required: [code, title, hint]
+          properties:
+            code: { type: string, enum: [budget_unreadable] }
+            title: { type: string }
+            hint: { type: string }
+    BudgetReading:
+      type: object
+      required: [project, month_end, tokens, euros, cancelled_runs, history]
+      properties:
+        project: { type: string }
+        month_end: { type: string, format: date-time, description: The last second of the current month, in UTC. }
+        tokens: { $ref: "#/components/schemas/CapReading" }
+        euros: { $ref: "#/components/schemas/CapReading" }
+        cancelled_runs:
+          type: array
+          description: The runs cancelled for budget during the month.
+          items: { type: string }
+        history:
+          type: array
+          description: The changes of the caps, newest first.
+          items: { $ref: "#/components/schemas/CapChange" }
+    CapReading:
+      type: object
+      description: The reading of one cap. Amounts are tokens, or micros of a euro for `euros`.
+      required: [spent, cap, remaining, share, state]
+      properties:
+        spent: { type: integer, minimum: 0 }
+        cap: { type: integer, nullable: true, minimum: 1, description: Null when the cap is unset. }
+        remaining: { type: integer, description: The cap minus the spend; below zero after an overrun. }
+        share: { type: integer, minimum: 0, description: The spend as a percentage of the cap. }
+        state: { type: string, enum: [unset, ok, warning, exhausted] }
+    CapsUpdate:
+      type: object
+      additionalProperties: false
+      required: [author]
+      properties:
+        tokens: { type: integer, nullable: true, description: Monthly cap in tokens; null unsets it. }
+        euros_micros: { type: integer, nullable: true, description: Monthly cap in micros of a euro; null unsets it. }
+        author: { type: string, description: Who makes the change, as recorded in the history. }
+    CapChange:
+      type: object
+      required: [at, author, kind, old, new]
+      properties:
+        at: { type: string, format: date-time }
+        author: { type: string }
+        kind: { type: string, enum: [tokens, euros] }
+        old: { type: integer, nullable: true }
+        new: { type: integer, nullable: true }
     Error:
       type: object
       required: [error]
@@ -943,7 +1077,7 @@ components:
           properties:
             code:
               type: string
-              enum: [unauthorized, project_unknown, input_invalid, run_unknown, run_terminal, stack_invalid, stack_refused, stack_unsupported, credentials_missing, image_missing, image_outside_registry, unreachable]
+              enum: [unauthorized, project_unknown, input_invalid, run_unknown, run_terminal, stack_invalid, stack_refused, stack_unsupported, credentials_missing, image_missing, image_outside_registry, unreachable, budget_exhausted, budget_unreadable, budget_invalid]
             title: { type: string, description: Ce qui s'est passé. }
             hint: { type: string, description: Quoi faire. }
             problem:

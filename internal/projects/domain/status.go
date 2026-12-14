@@ -18,21 +18,23 @@ var Statuses = []Status{Backlog, Ready, InProgress, AwaitingAnswer, InReview, Do
 // Evidence is what the control plane knows of an item when it computes the status. The caller reads it from the change,
 // the runs, the requests and the forge; the domain only combines it.
 type Evidence struct {
-	Confirmed    bool     // you confirmed the item: the only status you set yourself (backlog to ready)
-	Started      bool     // a run of the item was admitted; it stays true after the run ended
-	OpenRequests int      // requests waiting for an answer
-	PROpen       bool     // a pull request of the item is open
-	PRMerged     bool     // the pull request of the item was merged
-	BranchMerged bool     // the build branch of the item is in the default branch, merged without a pull request
-	Closed       bool     // you closed the item; only a Spike reads it
-	Tasks        []Status // statuses of the Tasks of an Epic; only an Epic reads it
-	Blockers     []Status // statuses of the items this one is blocked by
+	Confirmed        bool     // you confirmed the item: the only status you set yourself (backlog to ready)
+	Started          bool     // a run of the item was admitted; it stays true after the run ended
+	OpenRequests     int      // requests waiting for an answer
+	PROpen           bool     // a pull request of the item is open
+	PRMerged         bool     // the pull request of the item was merged
+	BranchMerged     bool     // the build branch of the item is in the default branch, merged without a pull request
+	Closed           bool     // you closed the item; only a Spike reads it
+	StoppedForBudget bool     // the last run of the item, drafting runs excepted, was cancelled with the cause budget
+	Tasks            []Status // statuses of the Tasks of an Epic; only an Epic reads it
+	Blockers         []Status // statuses of the items this one is blocked by
 }
 
 // Computed is the status of an item and whether it waits for another item.
 type Computed struct {
-	Status  Status
-	Blocked bool // a blocking item has not ended: lifted when it does, unlike a request that you answer
+	Status           Status
+	Blocked          bool // a blocking item has not ended: lifted when it does, unlike a request that you answer
+	StoppedForBudget bool // the mark of the evidence, passed on to the item read; the status ignores it
 }
 
 // ComputeStatus deduces the status from the evidence. Blocked is raised by any blocker that is not done, for every type.
@@ -42,7 +44,7 @@ type Computed struct {
 //   - Spike: no pull request. Done only when you close it; an open request still waits for you.
 //   - Epic: deduced from its Tasks alone, done when all ended, in-progress once one began.
 func ComputeStatus(item *Item, e Evidence) Computed {
-	c := Computed{Blocked: blocked(e.Blockers)}
+	c := Computed{Blocked: blocked(e.Blockers), StoppedForBudget: e.StoppedForBudget}
 	switch item.Type() {
 	case Epic:
 		c.Status = epicStatus(e.Tasks)

@@ -597,8 +597,14 @@ func asStrings(v any) []string {
 // dashboardEnv returns the environment of the first container of the Deployment nexus-dashboard, by variable name.
 func dashboardEnv(t *testing.T, objects []unstructured.Unstructured) map[string]any {
 	t.Helper()
+	return deploymentEnv(t, objects, "nexus-dashboard")
+}
+
+// deploymentEnv returns the environment of the first container of the named Deployment, by variable name.
+func deploymentEnv(t *testing.T, objects []unstructured.Unstructured, name string) map[string]any {
+	t.Helper()
 	for _, o := range objects {
-		if o.GetKind() != "Deployment" || o.GetName() != "nexus-dashboard" {
+		if o.GetKind() != "Deployment" || o.GetName() != name {
 			continue
 		}
 		containers, _, _ := unstructured.NestedSlice(o.Object, "spec", "template", "spec", "containers")
@@ -608,8 +614,35 @@ func dashboardEnv(t *testing.T, objects []unstructured.Unstructured) map[string]
 		}
 		return env
 	}
-	t.Fatal("no Deployment nexus-dashboard in the rendering")
+	t.Fatalf("no Deployment %s in the rendering", name)
 	return nil
+}
+
+// The rates of dashboard.costs reach the operator as its two settings, and only when they are set (design D3).
+func TestTheOperatorReceivesTheRates(t *testing.T) {
+	rates := []string{"NEXUS_OPERATOR_CORE_HOUR_EUR", "NEXUS_OPERATOR_GIB_HOUR_EUR"}
+
+	t.Run("set rates reach the operator container", func(t *testing.T) {
+		values := filepath.Join(t.TempDir(), "values-rates.yaml")
+		if err := os.WriteFile(values, []byte("dashboard:\n  costs:\n    coreHourEur: \"0.001875\"\n    gibHourEur: \"0\"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		env := deploymentEnv(t, render(t, filepath.Join(chart, "values.yaml"), values), "nexus-operator")
+		for name, want := range map[string]string{rates[0]: "0.001875", rates[1]: "0"} {
+			if got, ok := env[name]; !ok || got != want {
+				t.Errorf("%s = %v (present %v), want %q", name, got, ok, want)
+			}
+		}
+	})
+
+	t.Run("default values set neither rate", func(t *testing.T) {
+		env := deploymentEnv(t, render(t), "nexus-operator")
+		for _, name := range rates {
+			if value, ok := env[name]; ok {
+				t.Errorf("%s = %v with the default values, want it absent", name, value)
+			}
+		}
+	})
 }
 
 // The rates of dashboard.costs reach the dashboard as its two settings, and only when they are set (design D7).

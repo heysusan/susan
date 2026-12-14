@@ -42,10 +42,16 @@ type runBody struct {
 		Reason   string `json:"reason"`
 		Detail   string `json:"detail"`
 	} `json:"warnings"`
+	Cancellation *struct {
+		Cause string `json:"cause"`
+	} `json:"cancellation"`
 }
 
 func (b runBody) info() wiring.RunInfo {
 	info := wiring.RunInfo{ID: b.ID, Project: b.Project, Workflow: b.Workflow, State: b.State}
+	if b.Cancellation != nil {
+		info.CancelCause = b.Cancellation.Cause
+	}
 	for _, w := range b.Warnings {
 		info.Warnings = append(info.Warnings, wiring.StackWarning{Severity: w.Severity, Service: w.Service, Feature: w.Feature, Reason: w.Reason, Detail: w.Detail})
 	}
@@ -61,7 +67,7 @@ func (c *Client) Run(ctx context.Context, id string) (wiring.RunInfo, bool, erro
 	case status == http.StatusNotFound:
 		return wiring.RunInfo{}, false, nil
 	case status/100 != 2:
-		return wiring.RunInfo{}, false, &StatusError{Status: status}
+		return wiring.RunInfo{}, false, &StatusError{HTTPStatus: status}
 	}
 	var b runBody
 	if err := json.Unmarshal(raw, &b); err != nil {
@@ -134,7 +140,7 @@ func (c *Client) Cancel(ctx context.Context, id string) error {
 		return err
 	}
 	if status/100 != 2 {
-		return &StatusError{Status: status}
+		return &StatusError{HTTPStatus: status}
 	}
 	return nil
 }
@@ -149,11 +155,11 @@ func (c *Client) CancelRun(ctx context.Context, run projdomain.RunID) error {
 		return nil
 	case !errors.As(err, &status):
 		return &projapp.OperatorUnreachableError{Run: run, Err: err}
-	case status.Status == http.StatusNotFound:
+	case status.HTTPStatus == http.StatusNotFound:
 		return &projapp.RunNotFoundError{Run: run, Err: err}
-	case status.Status == http.StatusConflict:
+	case status.HTTPStatus == http.StatusConflict:
 		return &projapp.RunFinishedError{Run: run, Err: err}
-	case status.Status == http.StatusServiceUnavailable:
+	case status.HTTPStatus == http.StatusServiceUnavailable:
 		return &projapp.OperatorUnreachableError{Run: run, Err: err}
 	}
 	return err
@@ -230,7 +236,7 @@ func (e *RequestError) Unwrap() error { return e.Err }
 // StatusError means the operator answered with a status the dashboard does not handle. The token is never in it. Code, Title
 // and Hint are what the operator said of its refusal, when its answer is the error document of its contract.
 type StatusError struct {
-	Status            int
+	HTTPStatus        int
 	Code, Title, Hint string
 	// Project, Step and Cause are what the operator said of a failed preparation (project_not_ready); empty otherwise.
 	Project, Step, Cause string
@@ -244,7 +250,7 @@ func (e *StatusError) Refusal() (code, title, hint string) { return e.Code, e.Ti
 
 // LogValue gives a log what the operator said of its refusal: the message stays fixed, the context is in these fields.
 func (e *StatusError) LogValue() slog.Value {
-	attrs := []slog.Attr{slog.String("msg", e.Error()), slog.Int("status", e.Status), slog.String("code", e.Code),
+	attrs := []slog.Attr{slog.String("msg", e.Error()), slog.Int("status", e.HTTPStatus), slog.String("code", e.Code),
 		slog.String("title", e.Title), slog.String("hint", e.Hint)}
 	if e.Step != "" || e.Cause != "" {
 		attrs = append(attrs, slog.String("project", e.Project), slog.String("step", e.Step), slog.String("cause", e.Cause))
@@ -254,7 +260,7 @@ func (e *StatusError) LogValue() slog.Value {
 
 // refusal reads the error document of the operator, so that the person who started the run learns why it was refused.
 func refusal(status int, raw []byte) *StatusError {
-	e := &StatusError{Status: status}
+	e := &StatusError{HTTPStatus: status}
 	var doc struct {
 		Error struct{ Code, Title, Hint, Project, Step, Cause string }
 	}
@@ -270,3 +276,106 @@ type DecodeError struct{ Err error }
 
 func (*DecodeError) Error() string   { return "The answer of the operator is not the expected document." }
 func (e *DecodeError) Unwrap() error { return e.Err }
+
+// Status gives the HTTP status the operator answered.
+func (e *StatusError) Status() int { return e.HTTPStatus }
+
+var _ projapp.Budgets = (*Client)(nil)
+
+type capReadingBody struct {
+	Spent     uint64  `json:"spent"`
+	Cap       *uint64 `json:"cap"`
+	Remaining int64   `json:"remaining"`
+	Share     int     `json:"share"`
+	State     string  `json:"state"`
+}
+
+type budgetBody struct {
+	Project       string         `json:"project"`
+	MonthEnd      time.Time      `json:"month_end"`
+	Tokens        capReadingBody `json:"tokens"`
+	Euros         capReadingBody `json:"euros"`
+	CancelledRuns []string       `json:"cancelled_runs"`
+	History       []struct {
+		At     time.Time `json:"at"`
+		Author string    `json:"author"`
+		Kind   string    `json:"kind"`
+		Old    *uint64   `json:"old"`
+		New    *uint64   `json:"new"`
+	} `json:"history"`
+}
+
+func (b budgetBody) reading() projapp.BudgetReading {
+	r := projapp.BudgetReading{
+		Project: b.Project, MonthEnd: b.MonthEnd,
+		Tokens: projapp.CapReading(b.Tokens), Euros: projapp.CapReading(b.Euros),
+		CancelledRuns: b.CancelledRuns,
+	}
+	for _, h := range b.History {
+		r.History = append(r.History, projapp.CapChange{At: h.At, Author: h.Author, Kind: h.Kind, Old: h.Old, New: h.New})
+	}
+	return r
+}
+
+// List reads the budgets of every project that has one; an entry the operator cannot read carries its refusal.
+func (c *Client) List(ctx context.Context) ([]projapp.BudgetEntry, error) {
+	status, raw, err := c.do(ctx, http.MethodGet, "/v1/budgets", nil)
+	if err != nil {
+		return nil, err
+	}
+	if status != http.StatusOK {
+		return nil, refusal(status, raw)
+	}
+	var b struct {
+		Budgets []struct {
+			Project string      `json:"project"`
+			Reading *budgetBody `json:"reading"`
+			Error   *struct {
+				Code  string `json:"code"`
+				Title string `json:"title"`
+				Hint  string `json:"hint"`
+			} `json:"error"`
+		} `json:"budgets"`
+	}
+	if err := json.Unmarshal(raw, &b); err != nil {
+		return nil, &DecodeError{Err: err}
+	}
+	list := make([]projapp.BudgetEntry, 0, len(b.Budgets))
+	for _, e := range b.Budgets {
+		entry := projapp.BudgetEntry{Project: e.Project}
+		if e.Reading != nil {
+			r := e.Reading.reading()
+			entry.Reading = &r
+		}
+		if e.Error != nil {
+			entry.Refusal = &projapp.Refusal{Code: e.Error.Code, Title: e.Error.Title, Hint: e.Error.Hint}
+		}
+		list = append(list, entry)
+	}
+	return list, nil
+}
+
+// Get reads the budget of a project.
+func (c *Client) Get(ctx context.Context, project string) (projapp.BudgetReading, error) {
+	return c.budget(ctx, http.MethodGet, project, nil)
+}
+
+// SetCaps changes the monthly caps of a project in the name of author.
+func (c *Client) SetCaps(ctx context.Context, project string, u projapp.CapsUpdate, author string) (projapp.BudgetReading, error) {
+	return c.budget(ctx, http.MethodPut, project, map[string]any{"tokens": u.Tokens, "euros_micros": u.EurosMicros, "author": author})
+}
+
+func (c *Client) budget(ctx context.Context, method, project string, body any) (projapp.BudgetReading, error) {
+	status, raw, err := c.do(ctx, method, "/v1/projects/"+url.PathEscape(project)+"/budget", body)
+	if err != nil {
+		return projapp.BudgetReading{}, err
+	}
+	if status != http.StatusOK {
+		return projapp.BudgetReading{}, refusal(status, raw)
+	}
+	var b budgetBody
+	if err := json.Unmarshal(raw, &b); err != nil {
+		return projapp.BudgetReading{}, &DecodeError{Err: err}
+	}
+	return b.reading(), nil
+}

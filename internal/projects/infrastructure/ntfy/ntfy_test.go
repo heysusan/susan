@@ -85,3 +85,24 @@ func TestAnUnreachableServerReturnsASendErrorWithItsCause(t *testing.T) {
 		t.Fatalf("erreur : %v", err)
 	}
 }
+
+func TestNotifyOverrunSendsTheBudgetLink(t *testing.T) {
+	srv, got := server(t, 200)
+	o := application.OverrunNotice{Project: "acme", Kind: "euros", Spent: 1200, Cap: 1000, Link: "https://dashboard.example/budget?project=acme"}
+
+	err := (&ntfy.Notifier{Server: srv.URL, Topic: "usine", Token: "tk_abc"}).NotifyOverrun(context.Background(), o)
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.method != "POST" || got.contentType != "application/json" || got.auth != "Bearer tk_abc" {
+		t.Errorf("requête : %+v", got)
+	}
+	b := got.body
+	if b["topic"] != "usine" || b["title"] != "Plafond atteint : acme" || b["click"] != o.Link {
+		t.Errorf("corps : %v", b)
+	}
+	if msg, _ := b["message"].(string); msg == "" {
+		t.Errorf("message vide : %v", b)
+	}
+}

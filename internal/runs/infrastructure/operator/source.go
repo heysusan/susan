@@ -164,6 +164,9 @@ type operatorRun struct {
 		CPUMilli    int64 `json:"cpu_millicores"`
 		MemoryBytes int64 `json:"memory_bytes"`
 	} `json:"reserved"`
+	Cancellation *struct {
+		Cause string `json:"cause"`
+	} `json:"cancellation"`
 	LostMessages map[string]int `json:"lost_messages"`
 	Resumes      *struct {
 		Run  string `json:"run"`
@@ -405,6 +408,9 @@ func (s *Source) snapshotOf(r operatorRun) (domain.Snapshot, bool) {
 	}
 	if r.Reserved != nil {
 		snap.Reserved = &domain.Reservation{CPUMilli: r.Reserved.CPUMilli, MemoryBytes: r.Reserved.MemoryBytes}
+	}
+	if r.Cancellation != nil {
+		snap.CancelCause = r.Cancellation.Cause
 	}
 	if r.StartedAt != nil {
 		snap.StartedAt = *r.StartedAt

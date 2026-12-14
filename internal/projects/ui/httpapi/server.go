@@ -228,7 +228,7 @@ func (s *Server) GetItem(ctx context.Context, req GetItemRequestObject) (GetItem
 	detail.Id, detail.Type, detail.Title, detail.Description, detail.Priority = base.Id, base.Type, base.Title, base.Description, base.Priority
 	detail.Parent, detail.Change, detail.BlockedBy, detail.Creator, detail.ExternalRef = base.Parent, base.Change, base.BlockedBy, base.Creator, base.ExternalRef
 	detail.Status, detail.Blocked, detail.Project, detail.Runs, detail.Progress = base.Status, base.Blocked, base.Project, base.Runs, base.Progress
-	detail.ClosedAt, detail.CloseReason = base.ClosedAt, base.CloseReason
+	detail.ClosedAt, detail.CloseReason, detail.StoppedForBudget = base.ClosedAt, base.CloseReason, base.StoppedForBudget
 	detail.Client, detail.Repository, detail.Milestone, detail.BuildBranch = base.Client, base.Repository, base.Milestone, base.BuildBranch
 	for _, q := range requests {
 		detail.Requests = append(detail.Requests, s.requestOf(q))
@@ -544,6 +544,28 @@ func withRefusal(p *Problem, err error) {
 	}{Code: code, Hint: hint, Title: title}
 }
 
+// budgetStop maps a start or a resumption the operator refused for the budget of the project: 409 budget_exhausted when
+// the cap is reached, 503 budget_unreadable when the spend cannot be read. Both carry the refusal.
+func budgetStop(err error) (Problem, bool) {
+	var refused application.OperatorRefusal
+	if !errors.As(err, &refused) {
+		return Problem{}, false
+	}
+	var p Problem
+	switch code, _, _ := refused.Refusal(); code {
+	case "budget_exhausted":
+		p = problem(http.StatusConflict, "budget-exhausted", "Cap reached", ProblemCodeBudgetExhausted,
+			"The project reached its cap for the month. The refusal gives the cap, the spend and where to raise it.")
+	case "budget_unreadable":
+		p = problem(http.StatusServiceUnavailable, "budget-unreadable", "Spend unreadable", ProblemCodeBudgetUnreadable,
+			"The operator cannot read the spend of this project. The refusal gives the reason and the next step.")
+	default:
+		return Problem{}, false
+	}
+	withRefusal(&p, err)
+	return p, true
+}
+
 func problemFor(err error) (Problem, bool) {
 	if p, ok := boardProblem(err); ok {
 		return p, true
@@ -591,8 +613,11 @@ func problemFor(err error) (Problem, bool) {
 		badWebhook   *application.InvalidWebhookError
 		projectSet   *domain.ProjectAlreadySetError
 		closed       *domain.ItemClosedError
+		budget       *application.BudgetRefusedError
 	)
 	switch {
+	case errors.As(err, &budget):
+		return budgetProblem(budget), true
 	case errors.As(err, &unauthorized):
 		return problem(401, "unauthorized", "Unauthorized", ProblemCodeUnauthorized, "The identity of the caller is missing or does not belong to this run. Send the identity of the operator for the run, or the token of the run, in an Authorization: Bearer header."), true
 	case errors.As(err, &noClient):
@@ -624,6 +649,9 @@ func problemFor(err error) (Problem, bool) {
 	case errors.As(err, &opDown):
 		return problem(502, "operator-unreachable", "Operator unreachable", ProblemCodeOperatorUnreachable, "The operator did not answer. Nothing was stopped. Try again in a moment."), true
 	case errors.As(err, &notStarted), errors.As(err, &notLinked):
+		if p, ok := budgetStop(err); ok {
+			return p, true
+		}
 		p := problem(502, "run-not-started", "Run not started", ProblemCodeRunNotStarted, "The operator did not start the run, or the run could not be attached to the item and was cancelled. Check the project and the workflow, then start it again.")
 		withRefusal(&p, err)
 		if notLinked != nil && notLinked.Run != "" {
@@ -675,6 +703,9 @@ func problemFor(err error) (Problem, bool) {
 	case errors.As(err, &unanswered):
 		return problem(409, "request-not-answered", "Request not answered", ProblemCodeRequestNotAnswered, "The request has no answer yet. Answer it first."), true
 	case errors.As(err, &resume):
+		if p, ok := budgetStop(err); ok {
+			return p, true
+		}
 		p := problem(502, "resume-failed", "Run not resumed", ProblemCodeResumeFailed, "The answer is recorded but the run was not resumed. Retry with POST /requests/{id}/resumption.")
 		withRefusal(&p, err)
 		return p, true
@@ -694,7 +725,7 @@ func (s *Server) itemOf(v application.ItemView) Item {
 	c := i.Creator()
 	out := Item{
 		Id: string(i.ID()), Type: ItemType(i.Type()), Title: i.Title(), Priority: Priority(i.Priority()),
-		Creator: Creator{Kind: CreatorKind(c.Kind), Name: c.Name}, Status: ItemStatus(v.Status), Blocked: v.Blocked,
+		Creator: Creator{Kind: CreatorKind(c.Kind), Name: c.Name}, Status: ItemStatus(v.Status), Blocked: v.Blocked, StoppedForBudget: v.StoppedForBudget,
 		Description: optional(i.Description()), Parent: optional(string(i.Parent())), Change: optional(i.Change()), ExternalRef: optional(i.ExternalRef()),
 		Project: optional(i.Project()), Runs: make([]string, len(v.Runs)), CloseReason: optional(i.CloseReason()),
 		Client: optional(v.Client), Repository: optional(v.Repository),

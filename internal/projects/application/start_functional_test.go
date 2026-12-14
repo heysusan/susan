@@ -22,9 +22,13 @@ type fakeFailure struct{ port string }
 func (*fakeFailure) Error() string { return "The fake port failed." }
 
 // fakeRefusal is an error of the operator client that carries a refusal of the operator.
-type fakeRefusal struct{ code string }
+type fakeRefusal struct {
+	code   string
+	status int
+}
 
 func (*fakeRefusal) Error() string { return "The operator refused the run." }
+func (r *fakeRefusal) Status() int { return r.status }
 func (r *fakeRefusal) Refusal() (code, title, hint string) {
 	return r.code, "Unknown project", "Check the project name."
 }

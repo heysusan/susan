@@ -13,6 +13,7 @@ type Snapshot struct {
 	Signal          string
 	Cause           *Cause
 	CancelRequested bool
+	CancelCause     CancelCause
 	RequestedAt     time.Time
 	StartedAt       time.Time
 	FinishedAt      time.Time
@@ -34,7 +35,7 @@ type Snapshot struct {
 func (r *Run) Snapshot() Snapshot {
 	return Snapshot{
 		ID: r.id, Project: r.project, Workflow: r.workflow, InputNames: append([]string(nil), r.inputNames...),
-		State: r.state, ExitCode: copyInt(r.exitCode), Signal: r.signal, Cause: copyCause(r.cause), CancelRequested: r.cancelRequested,
+		State: r.state, ExitCode: copyInt(r.exitCode), Signal: r.signal, Cause: copyCause(r.cause), CancelRequested: r.cancelRequested, CancelCause: r.cancelCause,
 		RequestedAt: r.requestedAt, StartedAt: r.startedAt, FinishedAt: r.finishedAt, LastBeat: r.lastBeat,
 		CurrentStep: r.currentStep, StepAt: r.stepAt, PluginAbsent: r.pluginAbsent, LastSeq: r.lastSeq, Seqs: r.allSeqs(), Lost: r.Losses(), LostCount: copyCounts(r.lostCount), Resume: copyResume(r.resume),
 		Steps: r.Steps(), Push: copyPush(r.push), Reserved: copyReservation(r.reserved),
@@ -55,6 +56,10 @@ func Restore(s Snapshot) (*Run, error) {
 	if field := s.inconsistentField(); field != "" {
 		return nil, &InvalidSnapshotError{Field: field}
 	}
+	cancelCause := s.CancelCause
+	if cancelCause == "" && (s.CancelRequested || s.State == Cancelled) {
+		cancelCause = CancelRequested // a run stored before the cause existed was cancelled by a client
+	}
 	seqs := map[Emitter]uint64{}
 	for e, seq := range s.Seqs {
 		if e != EmitterAgent {
@@ -63,7 +68,7 @@ func Restore(s Snapshot) (*Run, error) {
 	}
 	return &Run{
 		id: s.ID, project: s.Project, workflow: s.Workflow, inputNames: append([]string(nil), s.InputNames...),
-		state: s.State, exitCode: copyInt(s.ExitCode), signal: s.Signal, cause: copyCause(s.Cause), cancelRequested: s.CancelRequested,
+		state: s.State, exitCode: copyInt(s.ExitCode), signal: s.Signal, cause: copyCause(s.Cause), cancelRequested: s.CancelRequested, cancelCause: cancelCause,
 		requestedAt: s.RequestedAt, startedAt: s.StartedAt, finishedAt: s.FinishedAt, lastBeat: s.LastBeat,
 		currentStep: s.CurrentStep, stepAt: s.StepAt, pluginAbsent: s.PluginAbsent, lastSeq: max(s.LastSeq, s.Seqs[EmitterAgent]), seqs: seqs, lost: append([]Loss(nil), s.Lost...), lostCount: copyCounts(s.LostCount), resume: copyResume(s.Resume),
 		steps: append([]StepSpan(nil), s.Steps...), push: copyPush(s.Push), reserved: copyReservation(s.Reserved),

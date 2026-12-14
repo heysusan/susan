@@ -65,16 +65,25 @@ type Cost struct {
 	Runs                   int
 }
 
-// RunCost prices a run. A nil rates means the rates are not configured.
-func RunCost(r RunFacts, t PriceTable, rates *Rates, now time.Time) Cost {
-	c := Cost{Runs: 1, Cluster: clusterCost(r, rates, now)}
-	for _, u := range r.Usage {
+// ModelPrice is the price of the tokens of a run. Tokens sums the Total of each model, Unpriced the part of it
+// whose model has no price.
+type ModelPrice struct {
+	Lines            []ModelLine
+	Amount           Micros
+	Tokens, Unpriced int64
+	Estimated        bool
+}
+
+// PriceModels prices the usage of a run with the prices in force at at.
+func PriceModels(usage []ModelUsage, t PriceTable, at time.Time) ModelPrice {
+	var m ModelPrice
+	for _, u := range usage {
 		l := ModelLine{Model: u.Model, Label: u.Model, Tokens: u.Total}
-		c.Tokens += u.Total
-		p, ok := t.Lookup(u.Model, r.StartedAt.UTC())
+		m.Tokens += u.Total
+		p, ok := t.Lookup(u.Model, at.UTC())
 		if !ok {
-			c.UnpricedTokens += u.Total
-			c.Models = append(c.Models, l)
+			m.Unpriced += u.Total
+			m.Lines = append(m.Lines, l)
 			continue
 		}
 		l.Label, l.Priced = p.Label, true
@@ -83,46 +92,63 @@ func RunCost(r RunFacts, t PriceTable, rates *Rates, now time.Time) Cost {
 			n = u.Input*int64(p.Input) + u.Output*int64(p.Output) + u.Cache*int64(p.Cache)
 		} else {
 			n = u.Total * int64(max(p.Input, p.Output))
-			l.Estimated, c.Estimated = true, true
+			l.Estimated, m.Estimated = true, true
 		}
 		l.Amount = roundDiv(big.NewInt(n), big.NewInt(1_000_000))
-		c.ModelAmount += l.Amount
-		c.Models = append(c.Models, l)
+		m.Amount += l.Amount
+		m.Lines = append(m.Lines, l)
 	}
-	c.Total = c.ModelAmount + c.Cluster.Amount
-	return c
+	return m
 }
 
-func clusterCost(r RunFacts, rates *Rates, now time.Time) ClusterCost {
-	if r.Reserved == nil {
+// PriceCluster prices reserved resources over seconds. A nil rates means the rates are not configured.
+func PriceCluster(reserved *Reservation, rates *Rates, seconds int64) ClusterCost {
+	if reserved == nil {
 		return ClusterCost{Status: ClusterNoReservation}
-	}
-	end := r.FinishedAt
-	if r.Active {
-		end = now
 	}
 	c := ClusterCost{
 		Status:      ClusterNoRate,
-		CPUMilli:    r.Reserved.CPUMilli,
-		MemoryBytes: r.Reserved.MemoryBytes,
-		Seconds:     int64(end.Sub(r.StartedAt) / time.Second),
-		Ongoing:     r.Active,
+		CPUMilli:    reserved.CPUMilli,
+		MemoryBytes: reserved.MemoryBytes,
+		Seconds:     seconds,
 	}
 	if rates == nil {
 		return c
 	}
 	// cpuMilli*s*coreHour/3 600 000 + bytes*s*gibHour/(GiB*3 600), on the common denominator 3 600 000*GiB.
 	const gibBytes = 1 << 30
-	s := big.NewInt(c.Seconds)
 	cpu := new(big.Int).Mul(big.NewInt(c.CPUMilli), big.NewInt(int64(rates.CoreHour)))
 	cpu.Mul(cpu, big.NewInt(gibBytes))
 	mem := new(big.Int).Mul(big.NewInt(c.MemoryBytes), big.NewInt(int64(rates.GiBHour)))
 	mem.Mul(mem, big.NewInt(1_000))
 	n := cpu.Add(cpu, mem)
-	n.Mul(n, s)
+	n.Mul(n, big.NewInt(seconds))
 	c.Status = ClusterPriced
 	c.Amount = roundDiv(n, big.NewInt(3_600_000*gibBytes))
 	return c
+}
+
+// RunCost prices a run. A nil rates means the rates are not configured.
+func RunCost(r RunFacts, t PriceTable, rates *Rates, now time.Time) Cost {
+	end := r.FinishedAt
+	if r.Active {
+		end = now
+	}
+	cl := PriceCluster(r.Reserved, rates, int64(end.Sub(r.StartedAt)/time.Second))
+	if cl.Status != ClusterNoReservation {
+		cl.Ongoing = r.Active
+	}
+	m := PriceModels(r.Usage, t, r.StartedAt)
+	return Cost{
+		Models:         m.Lines,
+		ModelAmount:    m.Amount,
+		Cluster:        cl,
+		Total:          m.Amount + cl.Amount,
+		Tokens:         m.Tokens,
+		UnpricedTokens: m.Unpriced,
+		Estimated:      m.Estimated,
+		Runs:           1,
+	}
 }
 
 // roundDiv divides n by a positive d, rounded half away from zero.

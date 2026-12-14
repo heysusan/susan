@@ -61,7 +61,7 @@ func (*ExecutorError) Error() string {
 }
 func (e *ExecutorError) Unwrap() error { return e.Err }
 
-// UsageError wraps a failure of the cluster while the token consumption is stored or read; Op is append or all.
+// UsageError wraps a failure of the cluster while the token consumption is stored or read; Op is append, all or between.
 type UsageError struct {
 	Op  string
 	Err error
@@ -71,6 +71,28 @@ func (*UsageError) Error() string {
 	return "The operator could not store or read the token consumption in the cluster."
 }
 func (e *UsageError) Unwrap() error { return e.Err }
+
+// BudgetError wraps a failure of the cluster while a budget is stored or read; Op is get, save or all.
+type BudgetError struct {
+	Op  string
+	Err error
+}
+
+func (*BudgetError) Error() string {
+	return "The operator could not store or read a budget in the cluster."
+}
+func (e *BudgetError) Unwrap() error { return e.Err }
+
+// CorruptBudgetError: the ConfigMap nexus-budget of Project no longer holds a budget the domain accepts.
+type CorruptBudgetError struct {
+	Project string
+	Err     error
+}
+
+func (*CorruptBudgetError) Error() string {
+	return "A budget kept in the cluster cannot be read back."
+}
+func (e *CorruptBudgetError) Unwrap() error { return e.Err }
 
 // MissingRepositoryError: the run has a stack, which needs the repository to clone; the request did not carry it.
 type MissingRepositoryError struct{ Run domain.RunID }

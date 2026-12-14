@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
+// Intl writes U+202F and U+00A0 before « € », before « % » and between groups of digits.
+// The helper `plain` below is written with escapes; the expected strings use plain spaces.
 import { NEVER, of, Subject, throwError, type Observable } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { BudgetGateway } from '../application/budget';
 import type { CostsGateway } from '../application/costs';
 import { BacklogBoard, type BacklogEvent, type BacklogGateway, type DraftSpec, type Idea } from '../application/backlog';
 import { GatewayRejectedError, RunNotFoundError } from '../application/errors';
@@ -8,10 +11,12 @@ import type { Clock, RunList, RunsGateway } from '../application/ports';
 import { RequestsBoard } from '../application/requests';
 import { FollowRun, ShowRuns, WatchSource } from '../application/usecases';
 import type { BacklogItem } from '../domain/backlog';
+import type { BudgetEntry, BudgetReading, CapReading } from '../domain/budget';
 import type { Cost, MonthCosts } from '../domain/costs';
 import type { Run, RunStatus } from '../domain/run';
 import { MercureConnection } from '../infrastructure/mercure-connection';
 import { type EventSourceLike, MercureFeed } from '../infrastructure/mercure-feed';
+import { configureBudget } from './budget-services';
 import { configureCosts } from './costs-services';
 import { configureRequests } from './requests-services';
 import { CHANGE_UNTYPED, UNTYPED_NAME } from './backlog-messages';
@@ -46,7 +51,7 @@ beforeEach(async () => {
 
 const item = (id: string, over: Partial<BacklogItem> = {}): BacklogItem => ({
   id, type: 'Task', title: id, description: '', priority: 'P2', project: 'susan', change: `feat-${id.toLowerCase().replace(/ /g, '-')}`,
-  status: 'backlog', blocked: false, runs: [], progress: null, ...over,
+  status: 'backlog', blocked: false, runs: [], progress: null, stoppedForBudget: false, ...over,
 });
 
 const run = (id: string, status: RunStatus): Run => ({
@@ -159,6 +164,30 @@ class FakeClock implements Clock {
   }
 }
 
+const unset: CapReading = { spent: 0, cap: null, remaining: 0, share: 0, state: 'unset' };
+const reading = (project: string, euros: CapReading): BudgetReading => ({
+  project, monthEnd: '2026-12-31T23:59:59Z', tokens: unset, euros, cancelledRuns: [], history: [],
+});
+/** `acme` at 52 € of a cap of 50 €. */
+const acmeOver: BudgetEntry = { project: 'acme', reading: reading('acme', { spent: 52_000_000, cap: 50_000_000, remaining: 0, share: 104, state: 'exhausted' }) };
+/** `beta` at 10 € of a cap of 50 €. */
+const betaOk: BudgetEntry = { project: 'beta', reading: reading('beta', { spent: 10_000_000, cap: 50_000_000, remaining: 40_000_000, share: 20, state: 'ok' }) };
+const acmeUnreadable: BudgetEntry = {
+  project: 'acme',
+  error: {
+    code: 'budget_unreadable',
+    title: 'La dépense du projet « acme » ne peut pas être lue',
+    hint: "Aucune nouvelle exécution du projet ne démarre tant que sa dépense reste illisible ; les exécutions en cours continuent. Réessayez dans une minute ; si l'erreur persiste, vérifiez le stockage de la consommation de l'opérateur.",
+  },
+};
+
+class InMemoryBudgets implements BudgetGateway {
+  entries: BudgetEntry[] = [];
+  list = (): Observable<readonly BudgetEntry[]> => of([...this.entries]);
+  get = (): Observable<BudgetReading> => NEVER;
+  setCaps = (): Observable<BudgetReading> => NEVER;
+}
+
 // jsdom does no layout: it has no scrollIntoView
 Element.prototype.scrollIntoView = () => undefined;
 // jsdom has no matchMedia, which the shell reads for its drawer: no query matches
@@ -189,6 +218,7 @@ class FakeEventSource implements EventSourceLike {
 let gateway: FakeBacklog;
 let runs: FakeRuns;
 let costs: InMemoryCosts;
+let budgets: InMemoryBudgets;
 let clock: FakeClock;
 let board: BacklogBoard;
 let feed: Subject<BacklogEvent>;
@@ -218,6 +248,8 @@ function configureDoubles(setup: () => void): void {
   configureCosts(costs, clock);
   forgeRepos = [forgeRepo('acme/api'), forgeRepo('heysusan/susan-dev', 'susan')];
   reposFail = false;
+  budgets = new InMemoryBudgets();
+  configureBudget(budgets);
   setup();
   configureRepositories(new RepositoryCatalog({ all: () => (reposFail ? throwError(() => new GatewayRejectedError(500, null)) : of(forgeRepos)) }));
   board = new BacklogBoard(gateway, runs, clock);
@@ -242,7 +274,10 @@ afterEach(() => {
 });
 
 const text = (node: Node | null | undefined): string => (node?.textContent ?? '').replace(/\s+/g, ' ').trim();
-const plain = (s: string): string => s.replace(/︎/g, '');
+/** Text without the variation selector U+FE0E that some glyphs carry. */
+const bare = (s: string): string => s.replace(/\uFE0E/g, '');
+/** Text with U+202F and U+00A0 (written by Intl) and runs of spaces turned into one space. */
+const plain = (s: string | null | undefined): string => (s ?? '').replace(/[\u202F\u00A0]/g, ' ').replace(/\s+/g, ' ').trim();
 /** Text with U+202F and U+00A0 (written by Intl.NumberFormat) and runs of spaces turned into one space. */
 const norm = (s: string | null | undefined): string => (s ?? '').replace(/[\u202f\u00a0\s]+/g, ' ').trim();
 
@@ -283,8 +318,8 @@ function labelled(scope: HTMLElement, name: string): HTMLElement {
 
 /** The labelled status: its glyph sits in an `aria-hidden` node, its label outside it. */
 function expectStatus(scope: HTMLElement, glyph: string, label: string): void {
-  expect(plain(text(scope))).toContain(`${plain(glyph)} ${label}`);
-  const hidden = [...scope.querySelectorAll('[aria-hidden="true"]')].find((e) => plain(text(e)) === plain(glyph));
+  expect(bare(text(scope))).toContain(`${bare(glyph)} ${label}`);
+  const hidden = [...scope.querySelectorAll('[aria-hidden="true"]')].find((e) => bare(text(e)) === bare(glyph));
   expect(hidden, `the hidden glyph ${glyph}`).toBeDefined();
   expect(text(hidden)).not.toContain(label);
 }
@@ -611,7 +646,7 @@ describe('<nexus-backlog-page>', () => {
     });
     const c = card('Audit');
     const lastRun = labelled(c, 'Dernier run');
-    expect(plain(text(lastRun))).toContain('▶ En cours');
+    expect(bare(text(lastRun))).toContain('▶ En cours');
     expect(lastRun.querySelector('a[href="runs/run-1"]') ?? c.querySelector('a[href="runs/run-1"]')).not.toBeNull();
     expect(offers(c, 'Prêt')).toBe(false);
     expect(offers(c, 'Rédiger le change')).toBe(false);
@@ -707,6 +742,51 @@ describe('<nexus-backlog-page>', () => {
       gateway.items = [item('Audit', { id: 'item-1' })];
     });
     expect(card('Audit').querySelector('nexus-cost-detail')).toBeNull();
+  });
+});
+
+/** The shadow root of the gauge of `project` on the page. */
+const gaugeOf = (project: string): ShadowRoot => {
+  const host = root.querySelector(`nexus-budget-gauge[project="${project}"]`);
+  expect(host, `the gauge of « ${project} »`).not.toBeNull();
+  expect(host!.shadowRoot, `the shadow root of the gauge of « ${project} »`).not.toBeNull();
+  return host!.shadowRoot!;
+};
+const hrefs = (scope: ParentNode): (string | null)[] => [...scope.querySelectorAll('a')].map((a) => a.getAttribute('href'));
+
+describe('Budget on the Backlog page', () => {
+  it('reads « Plafond atteint » on the gauge of acme over its cap and links to its Budget page (Backlog of a project over its cap)', async () => {
+    await mount(() => {
+      gateway.items = [item('Audit', { project: 'acme' })];
+      budgets.entries = [acmeOver];
+    });
+    const gauge = gaugeOf('acme');
+    expect(plain(gauge.textContent)).toContain('Plafond atteint');
+    expect(plain(gauge.textContent)).toContain("52,00 € sur 50,00 € · 104 % · jusqu'au 31 déc.");
+    expect(hrefs(gauge)).toContain('/budget?project=acme');
+  });
+
+  it('shows the title and hint on the gauge of acme and the figures on the gauge of beta (One unreadable project among several)', async () => {
+    await mount(() => {
+      gateway.items = [item('Audit', { project: 'acme' }), item('Badge', { project: 'beta' })];
+      budgets.entries = [acmeUnreadable, betaOk];
+    });
+    const acme = plain(gaugeOf('acme').textContent);
+    expect(acme).toContain('La dépense du projet « acme » ne peut pas être lue');
+    expect(acme).toContain('Aucune nouvelle exécution du projet ne démarre tant que sa dépense reste illisible');
+    expect(acme).not.toMatch(/€|%/);
+    expect(plain(gaugeOf('beta').textContent)).toContain("10,00 € sur 50,00 € · 20 % · jusqu'au 31 déc.");
+  });
+
+  it('reads « Prêt » with « Arrêté pour budget » and a link to the Budget page on a card stopped for budget (Card of a confirmed item stopped for budget)', async () => {
+    await mount(() => {
+      gateway.items = [item('Audit', { project: 'acme', status: 'ready', stoppedForBudget: true })];
+      budgets.entries = [acmeOver];
+    });
+    const c = card('Audit');
+    expectStatus(labelled(c, "Statut de l'idée"), '●', 'Prêt');
+    expect(bare(text(c))).toContain('⊘ Arrêté pour budget');
+    expect(hrefs(c)).toContain('/budget?project=acme');
   });
 });
 

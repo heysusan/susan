@@ -31,10 +31,10 @@ func NewRunRepository(c client.Client, log *slog.Logger) *RunRepository {
 }
 
 // scan reads every resource: the runs the model accepts, and the rejections for the others.
-func (r *RunRepository) scan(ctx context.Context) ([]*domain.Run, []application.Rejection, error) {
+func (r *RunRepository) scan(ctx context.Context, opts ...client.ListOption) ([]*domain.Run, []application.Rejection, error) {
 	items := &unstructured.UnstructuredList{}
 	items.SetGroupVersionKind(gvk.GroupVersion().WithKind(Kind + "List"))
-	if err := r.c.List(ctx, items); err != nil {
+	if err := r.c.List(ctx, items, opts...); err != nil {
 		return nil, nil, err
 	}
 	runs := make([]*domain.Run, 0, len(items.Items))
@@ -119,6 +119,15 @@ func (r *RunRepository) All(ctx context.Context) ([]*domain.Run, error) {
 	runs, err := r.list(ctx)
 	if err != nil {
 		return nil, wrap("all", err)
+	}
+	return runs, nil
+}
+
+// OfProject lists the resources of the namespace of the project only.
+func (r *RunRepository) OfProject(ctx context.Context, project domain.ProjectID) ([]*domain.Run, error) {
+	runs, _, err := r.scan(ctx, client.InNamespace(string(project)))
+	if err != nil {
+		return nil, wrap("of project", err)
 	}
 	return runs, nil
 }

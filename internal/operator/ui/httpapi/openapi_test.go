@@ -31,7 +31,7 @@ func TestTheSpecificationDocumentsEveryRouteOfTheHandlerAndNoOther(t *testing.T)
 	sort.Strings(got)
 
 	want := []string{
-		"get /v1/model-credential", "get /v1/projects", "get /v1/runs", "get /v1/runs/{id}", "get /v1/runs/{id}/events", "get /v1/usage", "post /v1/projects", "post /v1/projects/{name}/credentials", "post /v1/repositories/{owner}/{repo}/preparation", "post /v1/repositories/{owner}/{repo}/project", "post /v1/repositories/{owner}/{repo}/pulls", "post /v1/runs", "post /v1/runs/{id}/cancel", "post /v1/stacks/check", "put /v1/model-credential",
+		"get /v1/budgets", "get /v1/model-credential", "get /v1/projects", "get /v1/projects/{name}/budget", "get /v1/runs", "get /v1/runs/{id}", "get /v1/runs/{id}/events", "get /v1/usage", "post /v1/projects", "post /v1/projects/{name}/credentials", "post /v1/repositories/{owner}/{repo}/preparation", "post /v1/repositories/{owner}/{repo}/project", "post /v1/repositories/{owner}/{repo}/pulls", "post /v1/runs", "post /v1/runs/{id}/cancel", "post /v1/stacks/check", "put /v1/model-credential", "put /v1/projects/{name}/budget",
 	}
 	if len(got) != len(want) {
 		t.Fatalf("got %v, want %v", got, want)
@@ -59,7 +59,7 @@ func TestTheSpecificationRequiresTheBearerTokenAndListsTheErrorCodesOfTheContrac
 	}
 	contract := example(t, "error.json") // the example carries one code; the schema file lists them all
 	_ = contract
-	want := map[string]bool{"unauthorized": true, "project_unknown": true, "input_invalid": true, "run_unknown": true, "run_terminal": true, "stack_invalid": true, "stack_refused": true, "stack_unsupported": true, "credentials_missing": true, "image_missing": true, "image_outside_registry": true, "unreachable": true}
+	want := map[string]bool{"unauthorized": true, "project_unknown": true, "input_invalid": true, "run_unknown": true, "run_terminal": true, "stack_invalid": true, "stack_refused": true, "stack_unsupported": true, "credentials_missing": true, "image_missing": true, "image_outside_registry": true, "unreachable": true, "budget_exhausted": true, "budget_unreadable": true, "budget_invalid": true}
 	if len(codes) != len(want) {
 		t.Fatalf("got %v", codes)
 	}

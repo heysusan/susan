@@ -40,6 +40,7 @@ export const toItem = (i: Schemas['Item']): BacklogItem => ({
   blocked: i.blocked,
   runs: i.runs,
   progress: toProgress(i.progress),
+  stoppedForBudget: i.stopped_for_budget,
 });
 
 const JSON_BODY = { 'Content-Type': 'application/json' };

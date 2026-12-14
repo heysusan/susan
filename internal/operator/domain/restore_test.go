@@ -32,7 +32,7 @@ func everyState(t *testing.T) map[string]*domain.Run {
 	runs["running at a step"] = stepping
 
 	stopping := running(t)
-	_, err := stopping.Cancel(at(4))
+	_, err := stopping.Cancel(at(4), domain.CancelRequested)
 	mustDo(t, err)
 	runs["running, cancellation requested"] = stopping
 
@@ -53,12 +53,12 @@ func everyState(t *testing.T) map[string]*domain.Run {
 	runs["failed to start"] = neverStarted
 
 	dropped := queued(t)
-	_, err = dropped.Cancel(at(3))
+	_, err = dropped.Cancel(at(3), domain.CancelRequested)
 	mustDo(t, err)
 	runs["cancelled while queued"] = dropped
 
 	stopped := running(t)
-	_, err = stopped.Cancel(at(4))
+	_, err = stopped.Cancel(at(4), domain.CancelRequested)
 	mustDo(t, err)
 	mustDo(t, stopped.Finish(domain.Outcome{ExitCode: -1, Signal: "SIGTERM", Cancelled: true}, at(9)))
 	runs["cancelled while running"] = stopped
@@ -106,7 +106,7 @@ func TestARestoredTerminalRunRefusesEveryTransition(t *testing.T) {
 	restored, err := domain.Restore(everyState(t)["completed"].Snapshot())
 	mustDo(t, err)
 
-	_, cancelErr := restored.Cancel(at(10))
+	_, cancelErr := restored.Cancel(at(10), domain.CancelRequested)
 	beatErr := restored.Beat(at(10))
 
 	var invalid *domain.InvalidTransitionError

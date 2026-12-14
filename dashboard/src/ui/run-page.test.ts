@@ -127,6 +127,12 @@ describe('<nexus-run-page>', () => {
     expect(root.querySelector<HTMLAnchorElement>('a.back')!.getAttribute('href')).toBe('./');
   });
 
+  it('heads a run cancelled for budget with « Annulé · budget » (Card of an item stopped for budget)', async () => {
+    setup(() => of({ ...run, status: 'cancelled', cancelCause: 'budget' }));
+    const root = await mount('r1');
+    expect(root.querySelector('h2')!.textContent).toBe('apply-change : – Annulé · budget');
+  });
+
   it('draws the flamegraph with one focusable bar per timed step, a failed one marked by a glyph, the run on top', async () => {
     setup(() => of(run));
     const root = await mount('r1');

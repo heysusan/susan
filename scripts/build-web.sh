@@ -13,7 +13,7 @@ build() { # $1 : dossier de sortie, vidé avant
   cd "$root/dashboard"
   npx esbuild nexus-dashboard=src/ui/index.ts nexus-workflow-editor=src/ui/editor-index.ts \
     --bundle --format=esm --minify --legal-comments=none --outdir="$1"
-  cp index.html editor.html servers.html requests.html backlog.html board.html clients.html client.html costs.html run.html positronic.css prefs.js "$1/"
+  cp index.html editor.html servers.html requests.html backlog.html budget.html board.html clients.html client.html costs.html run.html positronic.css prefs.js "$1/"
 }
 
 if [[ ${1:-} == --check ]]; then

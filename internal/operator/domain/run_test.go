@@ -99,7 +99,7 @@ func TestADeathBySignalFailsTheRunAndKeepsTheSignal(t *testing.T) {
 func TestCancellingAQueuedRunIsImmediate(t *testing.T) {
 	run := queued(t)
 
-	effect, err := run.Cancel(at(1))
+	effect, err := run.Cancel(at(1), domain.CancelRequested)
 
 	if err != nil || run.State() != domain.Cancelled || effect != domain.CancelledNow {
 		t.Fatalf("attendu cancelled tout de suite, reçu %s %v %v", run.State(), effect, err)
@@ -109,7 +109,7 @@ func TestCancellingAQueuedRunIsImmediate(t *testing.T) {
 func TestCancellingAStartingRunStopsItsWorkloadAndCancelsAtOnce(t *testing.T) {
 	run := starting(t)
 
-	effect, err := run.Cancel(at(3))
+	effect, err := run.Cancel(at(3), domain.CancelRequested)
 
 	if err != nil || run.State() != domain.Cancelled || effect != domain.CancelledNowStopWorkload {
 		t.Fatalf("attendu cancelled et arrêt de la charge, reçu %s %v %v", run.State(), effect, err)
@@ -119,11 +119,11 @@ func TestCancellingAStartingRunStopsItsWorkloadAndCancelsAtOnce(t *testing.T) {
 func TestCancellingARunningRunWaitsForTheAgentConfirmation(t *testing.T) {
 	run := running(t)
 
-	effect, err := run.Cancel(at(3))
+	effect, err := run.Cancel(at(3), domain.CancelRequested)
 	if err != nil || run.State() != domain.Running || effect != domain.AskAgentToStop || !run.CancelRequested() {
 		t.Fatalf("attendu running avec demande d'arrêt, reçu %s %v %v", run.State(), effect, err)
 	}
-	if again, _ := run.Cancel(at(4)); again != domain.AskAgentToStop {
+	if again, _ := run.Cancel(at(4), domain.CancelRequested); again != domain.AskAgentToStop {
 		t.Fatalf("la demande est idempotente, reçu %v", again)
 	}
 
@@ -165,7 +165,7 @@ func TestAWorkloadThatCannotStartFailsTheRunWithoutAnExitCode(t *testing.T) {
 func TestNoTransitionLeavesATerminalState(t *testing.T) {
 	terminal := map[string]*domain.Run{}
 	c := queued(t)
-	_, _ = c.Cancel(at(1))
+	_, _ = c.Cancel(at(1), domain.CancelRequested)
 	terminal["cancelled"] = c
 	f := running(t)
 	_ = f.Finish(domain.Outcome{ExitCode: 1}, at(5))
@@ -187,7 +187,7 @@ func TestNoTransitionLeavesATerminalState(t *testing.T) {
 			run.MarkLost(at(70)),
 			run.FailToStart(at(70)),
 		}
-		_, cancelErr := run.Cancel(at(70))
+		_, cancelErr := run.Cancel(at(70), domain.CancelRequested)
 		errs = append(errs, cancelErr)
 		for i, err := range errs {
 			var invalid *domain.InvalidTransitionError
@@ -376,5 +376,96 @@ func TestReserveOnlyWhileStarting(t *testing.T) {
 				t.Fatalf("réservation enregistrée malgré le refus : %+v", run.Reserved())
 			}
 		})
+	}
+}
+
+func TestCancelCauseQueued(t *testing.T) {
+	run := queued(t)
+
+	_, err := run.Cancel(at(1), domain.CancelBudget)
+
+	if err != nil || run.State() != domain.Cancelled || run.CancelCause() != domain.CancelBudget {
+		t.Fatalf("attendu cancelled pour budget, reçu %s %q %v", run.State(), run.CancelCause(), err)
+	}
+}
+
+func TestCancelCauseRunningKeptAfterConfirmation(t *testing.T) {
+	run := running(t)
+
+	if _, err := run.Cancel(at(3), domain.CancelBudget); err != nil {
+		t.Fatal(err)
+	}
+	if run.CancelCause() != domain.CancelBudget {
+		t.Fatalf("attendu la cause budget pendant l'attente de l'agent, reçu %q", run.CancelCause())
+	}
+	_ = run.Finish(domain.Outcome{ExitCode: -1, Signal: "SIGTERM", Cancelled: true}, at(5))
+
+	if run.State() != domain.Cancelled || run.CancelCause() != domain.CancelBudget {
+		t.Fatalf("attendu cancelled avec la cause budget, reçu %s %q", run.State(), run.CancelCause())
+	}
+}
+
+func TestCancelCauseKeptWhenLost(t *testing.T) {
+	run := running(t)
+	if _, err := run.Cancel(at(3), domain.CancelBudget); err != nil {
+		t.Fatal(err)
+	}
+
+	_ = run.MarkLost(at(60))
+
+	if run.State() != domain.Lost || run.CancelCause() != domain.CancelBudget {
+		t.Fatalf("attendu lost avec la cause budget, reçu %s %q", run.State(), run.CancelCause())
+	}
+}
+
+func TestCancelCauseFirstCauseKept(t *testing.T) {
+	run := running(t)
+	if _, err := run.Cancel(at(3), domain.CancelBudget); err != nil {
+		t.Fatal(err)
+	}
+
+	effect, err := run.Cancel(at(4), domain.CancelRequested)
+
+	if err != nil || effect != domain.AskAgentToStop || run.CancelCause() != domain.CancelBudget {
+		t.Fatalf("attendu AskAgentToStop et la première cause budget, reçu %v %q %v", effect, run.CancelCause(), err)
+	}
+}
+
+func TestCancelCauseAbsentForACompletedRun(t *testing.T) {
+	run := running(t)
+
+	_ = run.Finish(domain.Outcome{}, at(5))
+
+	if run.State() != domain.Completed || run.CancelCause() != "" || run.Snapshot().CancelCause != "" {
+		t.Fatalf("attendu completed sans cause, reçu %s %q", run.State(), run.CancelCause())
+	}
+}
+
+func TestCancelCauseRestoredFromAnOldSnapshot(t *testing.T) {
+	old := running(t)
+	if _, err := old.Cancel(at(3), domain.CancelRequested); err != nil {
+		t.Fatal(err)
+	}
+	snap := old.Snapshot()
+	snap.CancelCause = "" // a run stored before the cause existed
+
+	restored, err := domain.Restore(snap)
+
+	if err != nil || restored.CancelCause() != domain.CancelRequested {
+		t.Fatalf("attendu la cause requested, reçu %q %v", restored.CancelCause(), err)
+	}
+}
+
+func TestCancelCauseSnapshotRoundTrip(t *testing.T) {
+	run := running(t)
+	if _, err := run.Cancel(at(3), domain.CancelBudget); err != nil {
+		t.Fatal(err)
+	}
+
+	snap := run.Snapshot()
+	restored, err := domain.Restore(snap)
+
+	if snap.CancelCause != domain.CancelBudget || err != nil || restored.CancelCause() != domain.CancelBudget {
+		t.Fatalf("attendu budget dans le snapshot et après Restore, reçu %q %q %v", snap.CancelCause, restored.CancelCause(), err)
 	}
 }

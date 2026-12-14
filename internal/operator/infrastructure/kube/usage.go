@@ -8,6 +8,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -93,7 +94,7 @@ func (u *UsageConfigMaps) Append(ctx context.Context, cons domain.Consumption) e
 	return nil
 }
 
-// All reads the rows of every project. A row that cannot be read is logged and left out: it does not hide the others.
+// All reads the rows of every project.
 func (u *UsageConfigMaps) All(ctx context.Context) ([]domain.Consumption, error) {
 	var maps corev1.ConfigMapList
 	if err := u.r.List(ctx, &maps, client.MatchingLabels{UsageLabel: "true"}); err != nil {
@@ -101,17 +102,46 @@ func (u *UsageConfigMaps) All(ctx context.Context) ([]domain.Consumption, error)
 	}
 	var out []domain.Consumption
 	for _, cm := range maps.Items {
-		for key, raw := range cm.Data {
-			var r row
-			if err := json.Unmarshal([]byte(raw), &r); err != nil {
-				u.log.Warn("a consumption row is left out because it cannot be read", "project", cm.Namespace, "configmap", cm.Name, "key", key)
-				continue
+		out = append(out, u.decode(&cm)...)
+	}
+	return out, nil
+}
+
+// Between reads the ConfigMap of each listed run in the namespace of the project and keeps the rows with
+// from <= At < to. A run without consumption has no ConfigMap and gives no row.
+func (u *UsageConfigMaps) Between(ctx context.Context, project domain.ProjectID, runs []domain.RunID, from, to time.Time) ([]domain.Consumption, error) {
+	var out []domain.Consumption
+	for _, run := range runs {
+		var cm corev1.ConfigMap
+		err := u.r.Get(ctx, client.ObjectKey{Namespace: string(project), Name: usageName(run)}, &cm)
+		if apierrors.IsNotFound(err) {
+			continue
+		}
+		if err != nil {
+			return nil, &UsageError{Op: "between", Err: err}
+		}
+		for _, c := range u.decode(&cm) {
+			if !c.At.Before(from) && c.At.Before(to) {
+				out = append(out, c)
 			}
-			out = append(out, domain.NewConsumption(domain.Consumption{
-				Run: domain.RunID(r.Run), Project: domain.ProjectID(r.Project), Emitter: domain.Emitter(r.Emitter), Seq: r.Seq, Step: r.Step, Provider: r.Provider, Model: r.Model,
-				Total: r.Total, Input: r.Input, Output: r.Output, Cache: r.Cache, BreakdownKnown: r.BreakdownKnown, At: r.At,
-			}))
 		}
 	}
 	return out, nil
+}
+
+// decode reads the rows of one ConfigMap. A row that cannot be read is logged and left out: it does not hide the others.
+func (u *UsageConfigMaps) decode(cm *corev1.ConfigMap) []domain.Consumption {
+	var out []domain.Consumption
+	for key, raw := range cm.Data {
+		var r row
+		if err := json.Unmarshal([]byte(raw), &r); err != nil {
+			u.log.Warn("a consumption row is left out because it cannot be read", "project", cm.Namespace, "configmap", cm.Name, "key", key)
+			continue
+		}
+		out = append(out, domain.NewConsumption(domain.Consumption{
+			Run: domain.RunID(r.Run), Project: domain.ProjectID(r.Project), Emitter: domain.Emitter(r.Emitter), Seq: r.Seq, Step: r.Step, Provider: r.Provider, Model: r.Model,
+			Total: r.Total, Input: r.Input, Output: r.Output, Cache: r.Cache, BreakdownKnown: r.BreakdownKnown, At: r.At,
+		}))
+	}
+	return out
 }

@@ -15,6 +15,7 @@ const PAGES = {
   'board.html': new URL('../../board.html', import.meta.url),
   'clients.html': new URL('../../clients.html', import.meta.url),
   'client.html': new URL('../../client.html', import.meta.url),
+  'budget.html': new URL('../../budget.html', import.meta.url),
 } as const;
 
 const SHEET_URL = new URL('../../positronic.css', import.meta.url);
@@ -23,6 +24,7 @@ const BACKLOG_STYLE_URL = new URL('./backlog-page-style.ts', import.meta.url);
 const COSTS_STYLE_URL = new URL('./costs-page-style.ts', import.meta.url);
 const BOARD_STYLE_URL = new URL('./board-page-style.ts', import.meta.url);
 const CLIENTS_STYLE_URL = new URL('./clients-page-style.ts', import.meta.url);
+const BUDGET_STYLE_URL = new URL('./budget-page-style.ts', import.meta.url);
 
 function documentOf(page: keyof typeof PAGES): Document {
   // ponytail: an absent page reads as empty, so each test fails on its assertion, not on ENOENT.
@@ -105,6 +107,7 @@ describe('HTML pages of the dashboard (Shell monté une fois)', () => {
     { page: 'board.html', current: 'board', element: 'nexus-board-page', fill: false },
     { page: 'clients.html', current: 'clients', element: 'nexus-clients-page', fill: false },
     { page: 'client.html', current: 'clients', element: 'nexus-client-page', fill: false },
+    { page: 'budget.html', current: 'backlog', element: 'nexus-budget-page', fill: false },
   ] as const;
 
   for (const { page, current, element, fill } of SHELLED_PAGES) {
@@ -119,6 +122,10 @@ describe('HTML pages of the dashboard (Shell monté une fois)', () => {
       expect(main?.querySelector(`:scope > ${element}`)).not.toBeNull();
     });
   }
+
+  it('budget.html gives crumb="Budget" to its <nexus-shell>, for the trail « Susan / Backlog / Budget » (Budget page)', () => {
+    expect(documentOf('budget.html').querySelector('nexus-shell')?.getAttribute('crumb')).toBe('Budget');
+  });
 });
 
 describe('HTML pages of the dashboard (Adresse du hub par défaut)', () => {
@@ -184,6 +191,17 @@ describe('style of the Clients page (Targets)', () => {
     expect(css).not.toMatch(/#[0-9a-f]{3,8}\b/i);
     expect(css).not.toMatch(/\b(rgba?|hsla?|hwb|lab|lch|oklab|oklch)\(/i);
     expect(css).not.toMatch(/var\(--(?!pos-)/);
+  });
+});
+
+describe('style of the Budget page (Budget pages layout and accessibility)', () => {
+  // ponytail: an absent file reads as empty, so each test fails on its assertion, not on ENOENT.
+  const budgetStyle = (): string => (existsSync(BUDGET_STYLE_URL) ? readFileSync(BUDGET_STYLE_URL, 'utf8') : '');
+
+  it('declares no min-height below 36 px (36 px targets)', () => {
+    const heights = [...budgetStyle().matchAll(/min-height:\s*(\d+)px/g)].map(([, px = '0']) => Number(px));
+    expect(heights.length).toBeGreaterThan(0);
+    expect(heights.filter((px) => px < 36)).toEqual([]);
   });
 });
 

@@ -225,3 +225,29 @@ type ProjectIDExhaustedError struct{ Attempts int }
 func (*ProjectIDExhaustedError) Error() string {
 	return "Every project id drawn for the repository was already taken."
 }
+
+// BudgetExhaustedError tells that the spend of the month of the project has reached a cap. Kind names the cap, the euro
+// cap when both are; Spent and Cap are tokens, or micros of a euro for the euro cap.
+type BudgetExhaustedError struct {
+	Project domain.ProjectID
+	Kind    domain.CapKind
+	Spent   uint64
+	Cap     uint64
+}
+
+func (*BudgetExhaustedError) Error() string {
+	return "The project has reached its monthly budget: raise or unset the cap on its Budget page."
+}
+
+// BudgetUnreadableError tells that the spend of the month of a capped project cannot be read. Unpriced is the number of
+// tokens of a model without a price under a euro cap; Err is the cause of a failed read.
+type BudgetUnreadableError struct {
+	Project  domain.ProjectID
+	Unpriced uint64
+	Err      error
+}
+
+func (*BudgetUnreadableError) Error() string {
+	return "The spend of the project cannot be read, so its budget cannot be checked."
+}
+func (e *BudgetUnreadableError) Unwrap() error { return e.Err }

@@ -33,6 +33,7 @@ type runsAPI struct {
 	workflows    runsapp.WorkflowSource // the definitions of the workflows of the runs of the operator
 	handler      http.Handler
 	bootstrapped bool
+	after        func(context.Context) // when set, called by poll after each read of the operator that succeeded
 }
 
 // wrap, when set, wraps the publisher of the runs (the eviction of the change progress).
@@ -92,6 +93,9 @@ func (r *runsAPI) poll(ctx context.Context, every time.Duration, log *slog.Logge
 			log.Info("the runs of the operator are read again")
 		}
 		failing = err != nil
+		if err == nil && r.after != nil {
+			r.after(ctx)
+		}
 		select {
 		case <-ctx.Done():
 			return

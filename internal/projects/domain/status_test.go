@@ -122,6 +122,28 @@ func TestEveryTypeCanBeBlocked(t *testing.T) {
 	}
 }
 
+func TestStatusStoppedForBudget(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		evidence domain.Evidence
+		want     domain.Status
+	}{
+		{"run of a confirmed item stopped for budget", domain.Evidence{Confirmed: true, StoppedForBudget: true}, domain.Ready},
+		{"run of an item not confirmed stopped for budget", domain.Evidence{StoppedForBudget: true}, domain.Backlog},
+		{"earlier run that started", domain.Evidence{Confirmed: true, Started: true, StoppedForBudget: true}, domain.InProgress},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got := domain.ComputeStatus(itemOf(t, domain.Task), c.evidence)
+			if got.Status != c.want {
+				t.Errorf("status: got %s, want %s", got.Status, c.want)
+			}
+			if !got.StoppedForBudget {
+				t.Error("StoppedForBudget: got false, want true")
+			}
+		})
+	}
+}
+
 func TestStatusValues(t *testing.T) {
 	for want, got := range map[string]domain.Status{
 		"backlog":         domain.Backlog,

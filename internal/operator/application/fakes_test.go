@@ -3,6 +3,7 @@ package application_test
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -55,6 +56,18 @@ func (r *memRepo) Open(context.Context) ([]*domain.Run, error) {
 	var out []*domain.Run
 	for _, run := range r.runs {
 		if !run.State().IsTerminal() {
+			out = append(out, run)
+		}
+	}
+	return out, r.fail
+}
+
+func (r *memRepo) OfProject(_ context.Context, project domain.ProjectID) ([]*domain.Run, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []*domain.Run
+	for _, run := range r.runs {
+		if run.Project() == project {
 			out = append(out, run)
 		}
 	}
@@ -213,6 +226,20 @@ func (u *memUsage) All(context.Context) ([]domain.Consumption, error) {
 	defer u.mu.Unlock()
 	return append([]domain.Consumption(nil), u.rows...), nil
 }
+func (u *memUsage) Between(_ context.Context, project domain.ProjectID, runs []domain.RunID, from, to time.Time) ([]domain.Consumption, error) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.fail != nil {
+		return nil, u.fail
+	}
+	var out []domain.Consumption
+	for _, c := range u.rows {
+		if c.Project == project && slices.Contains(runs, c.Run) && !c.At.Before(from) && c.At.Before(to) {
+			out = append(out, c)
+		}
+	}
+	return out, nil
+}
 
 // memRejections holds the resources a repository left out, until Fail marks them.
 type memRejections struct {
@@ -282,6 +309,14 @@ func (r *copyingRepo) Open(ctx context.Context) ([]*domain.Run, error) {
 		open[i] = copyOf(open[i])
 	}
 	return open, err
+}
+
+func (r *copyingRepo) OfProject(ctx context.Context, project domain.ProjectID) ([]*domain.Run, error) {
+	runs, err := r.inner.OfProject(ctx, project)
+	for i := range runs {
+		runs[i] = copyOf(runs[i])
+	}
+	return runs, err
 }
 
 // fakeWorkloads answers what the cluster says about the workload of a run.

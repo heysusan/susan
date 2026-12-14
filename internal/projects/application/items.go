@@ -20,6 +20,8 @@ type ItemView struct {
 	Status domain.Status
 	// Blocked is the indicator, not a status.
 	Blocked bool
+	// StoppedForBudget is the mark of an item whose last run was cancelled for budget; the status ignores it.
+	StoppedForBudget bool
 	// Runs are the runs linked to the item, in link order, resumptions included. Never nil.
 	Runs []domain.RunID
 	// Progress is the progress of the change of the item; nil without change, without project, or without reader.
@@ -413,7 +415,7 @@ func (s *Service) baseView(ctx context.Context, item *domain.Item) (ItemView, er
 	}
 	repository, client := s.repositoryOf(item)
 	v := ItemView{
-		Item: item, Status: c.Status, Blocked: c.Blocked, Runs: runs, Repository: repository, Client: client,
+		Item: item, Status: c.Status, Blocked: c.Blocked, StoppedForBudget: c.StoppedForBudget, Runs: runs, Repository: repository, Client: client,
 		Milestone: s.milestoneOf(item, repository),
 	}
 	if s.Branches != nil {

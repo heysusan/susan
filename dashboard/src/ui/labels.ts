@@ -1,4 +1,5 @@
 import type { ItemStatus } from '../domain/backlog';
+import type { CapState } from '../domain/budget';
 import type { BoardAction, Column } from '../domain/board';
 import type { Run, RunRequest, RunStatus, SourceEntry, StepStatus } from '../domain/run';
 import type { ConnectionState } from '../application/ports';
@@ -85,12 +86,25 @@ export const STAGE = {
 /** Le marqueur d'un élément bloqué. */
 export const BLOCKED: { glyph: string; label: string } = { glyph: '⊘', label: 'Bloqué' };
 
+/** L'état d'un plafond du budget. U+FE0E force la présentation texte de ⚠. */
+export const BUDGET_STATE: Record<CapState, { glyph: string; label: string }> = {
+  ok: { glyph: '✓', label: 'Dans le budget' },
+  warning: { glyph: '⚠︎', label: 'Attention' },
+  exhausted: { glyph: '■', label: 'Plafond atteint' },
+  unset: { glyph: '○', label: 'Aucun plafond' },
+};
+
+/** Le marqueur d'un élément arrêté parce que son projet a atteint un plafond. */
+export const STOPPED_FOR_BUDGET: { glyph: string; label: string } = { glyph: '⊘', label: 'Arrêté pour budget' };
+
 /** Le statut affiché d'un run et sa classe CSS : la demande du run passe avant son statut. */
 export function runStatus(run: Run): { glyph: string; label: string; css: string } {
   if (run.request != null) {
     return { ...REQUEST_STATUS[run.request.state], css: run.request.state === 'open' ? 'status-waiting' : 'status-answered' };
   }
-  return { ...STATUS[run.status], css: `status-${run.status}` };
+  const shown = STATUS[run.status];
+  const label = run.status === 'cancelled' && run.cancelCause === 'budget' ? `${shown.label} · budget` : shown.label;
+  return { glyph: shown.glyph, label, css: `status-${run.status}` };
 }
 
 /** Le lien vers la question d'une demande, dans la page « À traiter par vous ». Relatif, comme la navigation (shell.ts). */

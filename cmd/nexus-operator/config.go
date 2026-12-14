@@ -9,6 +9,7 @@ import (
 
 	"k8s.io/apimachinery/pkg/api/resource"
 
+	costsdomain "github.com/gplanchat/susan/internal/costs/domain"
 	"github.com/gplanchat/susan/internal/operator/application"
 )
 
@@ -43,6 +44,9 @@ type Config struct {
 	Registry, RegistryURL string
 	// Admin turns on the preparation of projects (POST /v1/projects); off without NEXUS_OPERATOR_ADMIN_TOKEN_FILE.
 	Admin AdminSettings
+	// Rates prices the cluster time of the runs in the spend of a month; nil when NEXUS_OPERATOR_CORE_HOUR_EUR and
+	// NEXUS_OPERATOR_GIB_HOUR_EUR are both unset.
+	Rates *costsdomain.Rates
 }
 
 // AdminSettings is what the preparation of projects needs: the admin token of its routes, the forge it administers with
@@ -186,6 +190,9 @@ func parse(getenv func(string) string, readFile func(string) ([]byte, error)) (C
 	if cfg.Sweep, err = interval(getenv, "NEXUS_OPERATOR_SWEEP", 10*time.Second); err != nil {
 		return Config{}, err
 	}
+	if cfg.Sweep > time.Minute {
+		return Config{}, &UsageError{Variable: "NEXUS_OPERATOR_SWEEP", Err: errSweepTooLong}
+	}
 
 	key, err := readFile(getenv("NEXUS_OPERATOR_TOKEN_KEY_FILE"))
 	if err != nil {
@@ -206,7 +213,33 @@ func parse(getenv func(string) string, readFile func(string) ([]byte, error)) (C
 	if cfg.Admin, err = parseAdmin(getenv, readFile); err != nil {
 		return Config{}, err
 	}
+	if cfg.Rates, err = clusterRates(getenv); err != nil {
+		return Config{}, err
+	}
 	return cfg, nil
+}
+
+// clusterRates reads both cluster rates, or neither: one without the other names the missing variable.
+func clusterRates(getenv func(string) string) (*costsdomain.Rates, error) {
+	const coreVar, gibVar = "NEXUS_OPERATOR_CORE_HOUR_EUR", "NEXUS_OPERATOR_GIB_HOUR_EUR"
+	core, gib := getenv(coreVar), getenv(gibVar)
+	switch {
+	case core == "" && gib == "":
+		return nil, nil
+	case gib == "":
+		return nil, &UsageError{Variable: gibVar}
+	case core == "":
+		return nil, &UsageError{Variable: coreVar}
+	}
+	var r costsdomain.Rates
+	var err error
+	if r.CoreHour, err = costsdomain.ParseEuros(core); err != nil {
+		return nil, &UsageError{Variable: coreVar, Err: err}
+	}
+	if r.GiBHour, err = costsdomain.ParseEuros(gib); err != nil {
+		return nil, &UsageError{Variable: gibVar, Err: err}
+	}
+	return &r, nil
 }
 
 func or(value, fallback string) string {

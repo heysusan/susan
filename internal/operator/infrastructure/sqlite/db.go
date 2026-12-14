@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"time"
 
 	_ "modernc.org/sqlite" // registers the "sqlite" driver
 
@@ -23,6 +25,11 @@ var migrations = []string{
 	CREATE TABLE inputs (run TEXT PRIMARY KEY, project TEXT NOT NULL, inputs TEXT NOT NULL);
 	CREATE TABLE usage (run TEXT NOT NULL, emitter TEXT NOT NULL, seq INTEGER NOT NULL, row TEXT NOT NULL, PRIMARY KEY (run, emitter, seq));`,
 	`CREATE TABLE stacks (run TEXT PRIMARY KEY, project TEXT NOT NULL, record TEXT NOT NULL);`,
+	`CREATE TABLE budgets (project TEXT PRIMARY KEY, record TEXT NOT NULL);
+	ALTER TABLE usage ADD COLUMN project TEXT NOT NULL DEFAULT '';
+	ALTER TABLE usage ADD COLUMN at INTEGER NOT NULL DEFAULT 0;
+	UPDATE usage SET project = json_extract(row, '$.Project'), at = unixepoch(json_extract(row, '$.At'));
+	CREATE INDEX usage_project_at ON usage(project, at);`,
 }
 
 // StorageError is a failure of the database: it cannot be opened, read or written. Op names the step; the cause is chained.
@@ -124,8 +131,12 @@ func (r *Runs) All(ctx context.Context) ([]*domain.Run, error) {
 	return r.list(ctx, `SELECT id, snapshot FROM runs ORDER BY id`)
 }
 
-func (r *Runs) list(ctx context.Context, query string) ([]*domain.Run, error) {
-	rows, err := r.db.sql.QueryContext(ctx, query)
+func (r *Runs) OfProject(ctx context.Context, project domain.ProjectID) ([]*domain.Run, error) {
+	return r.list(ctx, `SELECT id, snapshot FROM runs WHERE project = ? ORDER BY id`, string(project))
+}
+
+func (r *Runs) list(ctx context.Context, query string, args ...any) ([]*domain.Run, error) {
+	rows, err := r.db.sql.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, &StorageError{Op: "list the runs", Err: err}
 	}
@@ -221,8 +232,8 @@ func (u *Usage) Append(ctx context.Context, c domain.Consumption) error {
 	if err != nil {
 		return &StorageError{Op: "encode a consumption", Err: err}
 	}
-	_, err = u.db.sql.ExecContext(ctx, `INSERT INTO usage (run, emitter, seq, row) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING`,
-		string(c.Run), string(c.Emitter), c.Seq, string(raw))
+	_, err = u.db.sql.ExecContext(ctx, `INSERT INTO usage (run, emitter, seq, row, project, at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+		string(c.Run), string(c.Emitter), c.Seq, string(raw), string(c.Project), c.At.Unix())
 	if err != nil {
 		return &StorageError{Op: "keep a consumption", Err: err}
 	}
@@ -230,7 +241,31 @@ func (u *Usage) Append(ctx context.Context, c domain.Consumption) error {
 }
 
 func (u *Usage) All(ctx context.Context) ([]domain.Consumption, error) {
-	rows, err := u.db.sql.QueryContext(ctx, `SELECT row FROM usage ORDER BY rowid`)
+	return u.list(ctx, `SELECT row FROM usage ORDER BY rowid`)
+}
+
+// Between reads the rows of the project inside the bounds from the index, then keeps those of the listed runs. The
+// column at holds whole seconds, so the bounds are checked again on the exact time of each row.
+func (u *Usage) Between(ctx context.Context, project domain.ProjectID, runs []domain.RunID, from, to time.Time) ([]domain.Consumption, error) {
+	if len(runs) == 0 {
+		return nil, nil
+	}
+	rows, err := u.list(ctx, `SELECT row FROM usage WHERE project = ? AND at >= ? AND at <= ? ORDER BY rowid`,
+		string(project), from.Unix(), to.Unix())
+	if err != nil {
+		return nil, err
+	}
+	var out []domain.Consumption
+	for _, c := range rows {
+		if slices.Contains(runs, c.Run) && !c.At.Before(from) && c.At.Before(to) {
+			out = append(out, c)
+		}
+	}
+	return out, nil
+}
+
+func (u *Usage) list(ctx context.Context, query string, args ...any) ([]domain.Consumption, error) {
+	rows, err := u.db.sql.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, &StorageError{Op: "list the consumption", Err: err}
 	}

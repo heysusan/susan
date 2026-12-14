@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -36,6 +37,10 @@ func (n *Notifier) Notify(ctx context.Context, note application.Notification) er
 	if note.Overdue {
 		m.Title, m.Priority, m.Tags = "Délai dépassé, réponse attendue", 5, append(m.Tags, "warning")
 	}
+	return n.send(ctx, m)
+}
+
+func (n *Notifier) send(ctx context.Context, m message) error {
 	body, err := json.Marshal(m)
 	if err != nil {
 		return &SendError{Op: "encode the message", Err: err}
@@ -61,4 +66,18 @@ func (n *Notifier) Notify(ctx context.Context, note application.Notification) er
 		return &RejectedError{Status: resp.StatusCode}
 	}
 	return nil
+}
+
+var _ application.OverrunNotifier = (*Notifier)(nil)
+
+// NotifyOverrun publishes that a cap of a project is exhausted, with the budget page of the project as the click target.
+func (n *Notifier) NotifyOverrun(ctx context.Context, o application.OverrunNotice) error {
+	return n.send(ctx, message{
+		Topic:    n.Topic,
+		Title:    "Plafond atteint : " + o.Project,
+		Message:  fmt.Sprintf("Plafond %s : %d consommés sur %d. Relevez le plafond ou attendez la période suivante.", o.Kind, o.Spent, o.Cap),
+		Click:    o.Link,
+		Priority: 5,
+		Tags:     []string{"budget", "warning"},
+	})
 }

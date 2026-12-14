@@ -76,6 +76,8 @@ export interface Run {
   readonly resumedBy?: { readonly run: string; readonly requestedAt: Date | null };
   /** La demande déposée par le run, jointe par le cas d'usage ; absente ou `null` quand le run n'en a posé aucune. */
   readonly request?: RunRequest | null;
+  /** Ce qui a annulé le run, quand l'opérateur le dit : une demande ou le plafond du budget. */
+  readonly cancelCause?: 'requested' | 'budget';
 }
 
 export type RunEvent =

@@ -10,12 +10,13 @@ import (
 )
 
 // RunRepository holds the runs. Open returns the runs that are not terminal (queued, starting, running); All returns
-// every run.
+// every run; OfProject returns every run of one project.
 type RunRepository interface {
 	Find(ctx context.Context, id domain.RunID) (*domain.Run, bool, error)
 	Save(ctx context.Context, run *domain.Run) error
 	Open(ctx context.Context) ([]*domain.Run, error)
 	All(ctx context.Context) ([]*domain.Run, error)
+	OfProject(ctx context.Context, project domain.ProjectID) ([]*domain.Run, error)
 }
 
 // Rejection is a stored run that the repository leaves out because it contradicts the run model. Field names the
@@ -189,10 +190,12 @@ type AgentChannel interface {
 type IDs interface{ New() domain.RunID }
 
 // UsageRepository keeps the token consumption of the runs. Append is idempotent on (run, seq): a resend after a
-// reconnection, or a retry after a failed save of the run, does not count twice.
+// reconnection, or a retry after a failed save of the run, does not count twice. Between returns the consumptions of
+// the listed runs of the project with from <= At < to; an empty list of runs gives nil.
 type UsageRepository interface {
 	Append(ctx context.Context, c domain.Consumption) error
 	All(ctx context.Context) ([]domain.Consumption, error)
+	Between(ctx context.Context, project domain.ProjectID, runs []domain.RunID, from, to time.Time) ([]domain.Consumption, error)
 }
 
 // Requests hands a question of a run to the control plane of the requests, which shows it to a person. Deposit must be
@@ -215,4 +218,16 @@ type StateFiles interface {
 // operator serves, and catches up from it after an outage.
 type Reports interface {
 	Report(ctx context.Context, project domain.ProjectID, id domain.RunID, report UsageReport) error
+}
+
+// Spending gives the spend of a project in a month, counted up to now.
+type Spending interface {
+	MonthSpend(ctx context.Context, project domain.ProjectID, month domain.Month, now time.Time) (domain.Spend, error)
+}
+
+// BudgetStore keeps the budget of each project. Get returns an empty budget for a project without one.
+type BudgetStore interface {
+	Get(ctx context.Context, project domain.ProjectID) (*domain.Budget, error)
+	Save(ctx context.Context, b *domain.Budget) error
+	All(ctx context.Context) ([]*domain.Budget, error)
 }

@@ -446,6 +446,7 @@ func (c CombineFacts) Facts(ctx context.Context, item *domain.Item) (domain.Evid
 		out.PRMerged = out.PRMerged || e.PRMerged
 		out.BranchMerged = out.BranchMerged || e.BranchMerged
 		out.Closed = out.Closed || e.Closed
+		out.StoppedForBudget = out.StoppedForBudget || e.StoppedForBudget
 	}
 	return out, nil
 }

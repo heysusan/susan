@@ -1,10 +1,15 @@
 // @vitest-environment jsdom
+// Intl writes U+202F and U+00A0 before « € », before « % » and between groups of digits.
+// The helper `plain` below is written with escapes; the expected strings use plain spaces.
 import { of, throwError, type Observable } from 'rxjs';
 import { beforeEach, describe, expect, it } from 'vitest';
+import type { BudgetGateway } from '../application/budget';
 import type { CostsGateway } from '../application/costs';
 import { GatewayUnreachableError } from '../application/errors';
 import type { Clock } from '../application/ports';
+import type { BudgetEntry, BudgetReading } from '../domain/budget';
 import type { Cost, ModelLine, MonthCosts } from '../domain/costs';
+import { configureBudget } from './budget-services';
 import './index';
 
 // Loaded per test, so that a missing module fails each test instead of the whole file.
@@ -58,6 +63,22 @@ class InMemoryCostsGateway implements CostsGateway {
   };
 }
 
+/** `susan` at 10 € of a cap of 50 €; `park` has no entry. */
+const susanBudget: BudgetEntry = {
+  project: 'susan',
+  reading: {
+    project: 'susan', monthEnd: '2026-12-31T23:59:59Z', cancelledRuns: [], history: [],
+    tokens: { spent: 0, cap: null, remaining: 0, share: 0, state: 'unset' },
+    euros: { spent: 10_000_000, cap: 50_000_000, remaining: 40_000_000, share: 20, state: 'ok' },
+  },
+};
+
+class InMemoryBudgets implements BudgetGateway {
+  list = (): Observable<readonly BudgetEntry[]> => of([susanBudget]);
+  get = (): Observable<BudgetReading> => throwError(() => new GatewayUnreachableError());
+  setCaps = (): Observable<BudgetReading> => throwError(() => new GatewayUnreachableError());
+}
+
 class FakeClock implements Clock {
   now = (): Date => new Date('2026-11-24T10:00:00Z');
 }
@@ -76,13 +97,15 @@ async function mount(setup: (g: InMemoryCostsGateway) => void = () => undefined)
   gateway = new InMemoryCostsGateway();
   setup(gateway);
   S.configureCosts(gateway, new FakeClock());
+  configureBudget(new InMemoryBudgets());
   document.body.innerHTML = '<nexus-costs-page></nexus-costs-page>';
   root = document.body.firstElementChild!.shadowRoot!;
   await settle();
 }
 
-/** Text with U+202F and U+00A0 (written by Intl.NumberFormat) and runs of spaces turned into one space. */
-const norm = (s: string | null | undefined): string => (s ?? '').replace(/[  \s]+/g, ' ').trim();
+/** Text with U+202F and U+00A0 (written by Intl) and runs of spaces turned into one space. */
+const plain = (s: string | null | undefined): string => (s ?? '').replace(/[\u202F\u00A0]/g, ' ').replace(/\s+/g, ' ').trim();
+const norm = plain;
 const text = (): string => norm(root.textContent);
 const headers = (table: HTMLTableElement): string[] => [...table.querySelectorAll('thead th')].map((th) => norm(th.textContent));
 const tableWith = (columns: string[]): HTMLTableElement => {
@@ -164,5 +187,15 @@ describe('<nexus-costs-page>', () => {
       "Les coûts n'ont pas pu être lus : le tableau de bord ne répond pas. Aucun montant n'est perdu, les coûts se recalculent à partir des runs. Rechargez la page dans un instant.",
     );
     expect(root.querySelector('table')).toBeNull();
+  });
+
+  it('holds the gauge of its project in each row of the table by project, with its figures', async () => {
+    await mount();
+    const rows = bodyRows(tableWith(PROJECT_COLUMNS));
+    const gauges = rows.map((r) => r.querySelector('nexus-budget-gauge'));
+    expect(gauges.map((g) => g?.getAttribute('project'))).toEqual(['susan', 'park']);
+    expect(plain(gauges[0]!.shadowRoot?.textContent)).toContain("10,00 € sur 50,00 € · 20 % · jusqu'au 31 déc.");
+    expect(plain(gauges[1]!.shadowRoot?.textContent)).toContain('Aucun plafond');
+    expect([...gauges[0]!.shadowRoot!.querySelectorAll('a')].map((a) => a.getAttribute('href'))).toContain('/budget?project=susan');
   });
 });

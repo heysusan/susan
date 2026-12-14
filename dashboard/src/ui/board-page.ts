@@ -33,10 +33,11 @@ import { boardReadFailure, boardSummary, CORRECTIONS_REQUIRED, moreCards, VIEW_N
 import type { OpenedPullRequest } from '../application/kanban';
 import { SHEET } from './board-page-style';
 import { boardFeed, changeBoard, pageVisibility, savedViews } from './board-services';
+import { budgetHref } from './budget-gauge';
 import { h, keyed, type Child } from './dom';
 import { ItemEdits } from './item-edits';
 import { milestoneTitle, PlanEdits } from './plan-edits';
-import { ACTION, ACTION_ICON, BLOCKED, COLUMN, REQUEST_STATUS, runHref, STAGE, STATUS } from './labels';
+import { ACTION, ACTION_ICON, BLOCKED, COLUMN, REQUEST_STATUS, runHref, STAGE, STATUS, STOPPED_FOR_BUDGET } from './labels';
 import { iconLabel } from './positronic/icons';
 import { POSITRONIC_SHEET } from './positronic/sheet';
 import { fillRepositoryList, repositoryList } from './project-field';
@@ -165,6 +166,7 @@ export class BoardPageElement extends ReactiveElement<Page> {
 
   private readonly localNotice = h('div');
   private readonly summary = h('p', { class: 'summary', role: 'status' });
+  private readonly gauges = h('div', { class: 'gauges' });
   private readonly search = h('input', { type: 'search', id: 'board-search', placeholder: 'Rechercher…', autocomplete: 'off' });
   private readonly milestoneSelect = h('select', { id: 'board-milestone' });
   private readonly lanesSelect = h('select', { id: 'board-lanes' });
@@ -395,6 +397,14 @@ export class BoardPageElement extends ReactiveElement<Page> {
     this.summary.textContent = boardSummary(cards, clients);
 
     const page = { busy, launching, messages, revising };
+    const projects = [...new Set([...board.value.columns.values()].flatMap((cards) => cards.flatMap((c) => (c.item.project === null ? [] : [c.item.project]))))];
+    keyed(
+      this.gauges,
+      projects,
+      (p) => p,
+      (p) => h('nexus-budget-gauge' as 'div', { project: p }),
+      () => undefined,
+    );
     if (selection.lanes === 'none') {
       for (const [c, nodes] of this.columns) {
         this.fillColumn(nodes, c, shown.get(c)!, countOf(c), page, 'h4');
@@ -402,14 +412,14 @@ export class BoardPageElement extends ReactiveElement<Page> {
         nodes.more.hidden = hidden <= 0 || !this.board.canShowMore(c);
         nodes.more.textContent = moreCards(Math.min(hidden, CARDS_PER_STEP));
       }
-      if (this.stateSlot.firstChild !== this.boardEl) {
-        this.stateSlot.replaceChildren(this.boardEl);
+      if (this.stateSlot.firstChild !== this.gauges || this.stateSlot.lastChild !== this.boardEl) {
+        this.stateSlot.replaceChildren(this.gauges, this.boardEl);
       }
       return;
     }
     this.renderLanes(selection.lanes, shown, page);
-    if (this.stateSlot.firstChild !== this.lanesEl) {
-      this.stateSlot.replaceChildren(this.lanesEl);
+    if (this.stateSlot.firstChild !== this.gauges || this.stateSlot.lastChild !== this.lanesEl) {
+      this.stateSlot.replaceChildren(this.gauges, this.lanesEl);
     }
   }
 
@@ -658,6 +668,9 @@ export class BoardPageElement extends ReactiveElement<Page> {
     }
     if (item.blocked) {
       nodes.push(h('p', { class: 'stage' }, status(BLOCKED.glyph, BLOCKED.label, 'blocked')));
+    }
+    if (item.stoppedForBudget === true && item.project !== null) {
+      nodes.push(h('p', { class: 'stage' }, status(STOPPED_FOR_BUDGET.glyph, STOPPED_FOR_BUDGET.label, 'stopped-for-budget'), ' ', h('a', { href: budgetHref(item.project) }, 'Voir le budget')));
     }
     nodes.push(...this.stage(item, lastRun, column));
     if (p?.known === true && p.tasks !== null) {

@@ -6,9 +6,10 @@ import { projectChoice, projectLabel, UNLOADED_REPOSITORIES, type RepositoryDire
 import { backlogFailure, CHANGE_INVALID, CHANGE_TAKEN, CHANGE_UNTYPED, NO_LOCAL_WRITES, NO_PROJECT, notStarted, TITLE_REQUIRED, UNTYPED_NAME } from './backlog-messages';
 import { SHEET } from './backlog-page-style';
 import { backlogBoard, backlogFeed } from './backlog-services';
+import { budgetHref } from './budget-gauge';
 import { h, keyed, type Child } from './dom';
 import { ItemEdits } from './item-edits';
-import { ACTION, ACTION_ICON, BLOCKED, ITEM_STATUS, runHref, STATUS } from './labels';
+import { ACTION, ACTION_ICON, BLOCKED, ITEM_STATUS, runHref, STATUS, STOPPED_FOR_BUDGET } from './labels';
 import { iconLabel } from './positronic/icons';
 import { POSITRONIC_SHEET } from './positronic/sheet';
 import { problem } from './problem';
@@ -48,6 +49,7 @@ export class BacklogPageElement extends ReactiveElement<Page> {
 
   private readonly stateSlot = h('div');
   private readonly list = h('div', { class: 'cards' });
+  private readonly gauges = h('div', { class: 'gauges' });
   private readonly localNotice = h('div');
   private readonly form = h('form', { novalidate: '' });
   private readonly captureMessage = h('p', { class: 'message err', role: 'alert', hidden: '' });
@@ -149,8 +151,16 @@ export class BacklogPageElement extends ReactiveElement<Page> {
       () => h('article', { class: 'pos-card idea' }),
       (node, c) => node.replaceChildren(...this.card(c, busy.has(c.item.id), messages.get(c.item.id), repositories)),
     );
-    if (this.stateSlot.firstChild !== this.list) {
-      this.stateSlot.replaceChildren(this.list);
+    const projects = [...new Set(backlog.value.cards.flatMap((c) => (c.item.project === null ? [] : [c.item.project])))];
+    keyed(
+      this.gauges,
+      projects,
+      (p) => p,
+      (p) => h('nexus-budget-gauge' as 'div', { project: p }),
+      () => undefined,
+    );
+    if (this.stateSlot.firstChild !== this.gauges) {
+      this.stateSlot.replaceChildren(this.gauges, this.list);
     }
   }
 
@@ -160,6 +170,14 @@ export class BacklogPageElement extends ReactiveElement<Page> {
     const itemStatus = h('dd', {}, status(ITEM_STATUS[item.status].glyph, ITEM_STATUS[item.status].label));
     if (item.blocked) {
       itemStatus.append(' ', status(BLOCKED.glyph, BLOCKED.label, 'blocked'));
+    }
+    if (item.stoppedForBudget === true && item.project !== null) {
+      itemStatus.append(
+        ' ',
+        status(STOPPED_FOR_BUDGET.glyph, STOPPED_FOR_BUDGET.label, 'stopped-for-budget'),
+        ' ',
+        h('a', { href: budgetHref(item.project) }, 'Voir le budget'),
+      );
     }
     const buttons: HTMLButtonElement[] = [];
     if (actions.confirm) {

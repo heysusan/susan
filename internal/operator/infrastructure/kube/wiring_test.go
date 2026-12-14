@@ -53,6 +53,9 @@ type noUsage struct{}
 
 func (noUsage) Append(context.Context, domain.Consumption) error  { return nil }
 func (noUsage) All(context.Context) ([]domain.Consumption, error) { return nil, nil }
+func (noUsage) Between(context.Context, domain.ProjectID, []domain.RunID, time.Time, time.Time) ([]domain.Consumption, error) {
+	return nil, nil
+}
 
 type fixedIDs struct{ next []domain.RunID }
 
@@ -174,7 +177,7 @@ func (f *failingOperator) DetectLost(context.Context) ([]domain.RunID, error) {
 
 func (f *failingOperator) DiscardOrphans(context.Context) ([]domain.RunID, error) {
 	f.calls = append(f.calls, "orphans")
-	return nil, errors.New("orphans failed")
+	return nil, errOrphans
 }
 
 func TestAReconcileRunsBothPassesAndReturnsTheirErrors(t *testing.T) {
@@ -187,14 +190,113 @@ func TestAReconcileRunsBothPassesAndReturnsTheirErrors(t *testing.T) {
 	}
 }
 
-func TestASweepLooksForLostRunsThenForOrphanJournalsAndReturnsTheirErrors(t *testing.T) {
+var (
+	errOrphans = errors.New("orphans failed")
+	errBudgets = errors.New("budgets failed")
+)
+
+func (f *failingOperator) EnforceBudgets(context.Context) error {
+	f.calls = append(f.calls, "budgets")
+	return errBudgets
+}
+
+func TestASweepEnforcesTheBudgets(t *testing.T) {
 	op := &failingOperator{}
+	rec := kube.NewReconciler(op)
 
-	err := kube.NewReconciler(op).Sweep(context.Background())
+	result, reconcileErr := rec.Reconcile(context.Background(), reconcile.Request{})
+	afterReconcile := append([]string(nil), op.calls...)
+	sweepErr := rec.Sweep(context.Background())
 
-	if err == nil || len(op.calls) != 2 || op.calls[0] != "lost" || op.calls[1] != "orphans" {
-		t.Errorf("got %v after %v", err, op.calls)
+	if result != (reconcile.Result{}) || reconcileErr == nil {
+		t.Errorf("the reconcile returned %+v, %v", result, reconcileErr)
 	}
+	for _, call := range afterReconcile {
+		if call == "budgets" {
+			t.Errorf("the reconcile enforced the budgets: %v", afterReconcile)
+		}
+	}
+	sweep := op.calls[len(afterReconcile):]
+	if len(sweep) != 3 || sweep[0] != "lost" || sweep[1] != "orphans" || sweep[2] != "budgets" {
+		t.Errorf("the sweep ran %v, want lost, orphans, budgets", sweep)
+	}
+	if !errors.Is(sweepErr, errBudgets) || !errors.Is(sweepErr, errOrphans) {
+		t.Errorf("the sweep returned %v, want the errors of the orphans and of the budgets joined", sweepErr)
+	}
+}
+
+func TestWireGivesTheServedRunsToSpending(t *testing.T) {
+	api := fake.NewClientBuilder().WithObjects(projectNamespace("proj-a")).WithStatusSubresource(statusOf()).Build()
+	var given []application.RunRepository
+	kube.Wire(kube.Cluster{Reader: api, Client: api}, kube.Parts{
+		Config:   application.Config{Limits: domain.Limits{Global: 5, DefaultPerProject: 5}},
+		Executor: &recordingExecutor{}, Channel: noChannel{}, Usage: noUsage{}, IDs: &fixedIDs{next: []domain.RunID{"run-1"}},
+		Clock: func() time.Time { return t0 }, Budgets: &oneBudget{},
+		Spending: func(runs application.RunRepository) application.Spending {
+			given = append(given, runs)
+			return zeroSpend{}
+		},
+	})
+
+	if len(given) != 1 || given[0] == nil {
+		t.Errorf("Spending received %v, want one non-nil repository", given)
+	}
+}
+
+func TestWireWithoutSpendingChecksNoBudget(t *testing.T) {
+	api := fake.NewClientBuilder().WithObjects(projectNamespace("proj-a")).WithStatusSubresource(statusOf()).Build()
+	one := uint64(1)
+	capped, err := domain.RestoreBudget(domain.BudgetSnapshot{Project: "proj-a", Caps: domain.Caps{Tokens: &one}})
+	mustDo(t, err)
+	usage := spentUsage{domain.Consumption{Run: "run-0", Project: "proj-a", Total: 2, At: t0}}
+	exec := &recordingExecutor{}
+	op, _ := kube.Wire(kube.Cluster{Reader: api, Client: api}, kube.Parts{
+		Config:   application.Config{Limits: domain.Limits{Global: 5, DefaultPerProject: 5}},
+		Executor: exec, Channel: noChannel{}, Usage: usage, IDs: &fixedIDs{next: []domain.RunID{"run-1"}},
+		Clock: func() time.Time { return t0 }, Budgets: &oneBudget{budget: capped}, Spending: nil,
+	})
+
+	view, err := op.Request(context.Background(), application.RequestRun{Project: "proj-a", Workflow: "factory/apply-change"})
+
+	mustDo(t, err)
+	if view.Run.State() != domain.Starting || len(exec.started) != 1 {
+		t.Errorf("got state %s, %d started", view.Run.State(), len(exec.started))
+	}
+}
+
+// oneBudget is a BudgetStore holding at most one budget.
+type oneBudget struct{ budget *domain.Budget }
+
+func (b *oneBudget) Get(_ context.Context, project domain.ProjectID) (*domain.Budget, error) {
+	if b.budget != nil && b.budget.Project() == project {
+		return b.budget, nil
+	}
+	return domain.NewBudget(project), nil
+}
+func (b *oneBudget) Save(_ context.Context, budget *domain.Budget) error {
+	b.budget = budget
+	return nil
+}
+func (b *oneBudget) All(context.Context) ([]*domain.Budget, error) {
+	if b.budget == nil {
+		return nil, nil
+	}
+	return []*domain.Budget{b.budget}, nil
+}
+
+type zeroSpend struct{}
+
+func (zeroSpend) MonthSpend(context.Context, domain.ProjectID, domain.Month, time.Time) (domain.Spend, error) {
+	return domain.Spend{}, nil
+}
+
+// spentUsage holds the consumptions of the month.
+type spentUsage []domain.Consumption
+
+func (spentUsage) Append(context.Context, domain.Consumption) error    { return nil }
+func (u spentUsage) All(context.Context) ([]domain.Consumption, error) { return u, nil }
+func (u spentUsage) Between(context.Context, domain.ProjectID, []domain.RunID, time.Time, time.Time) ([]domain.Consumption, error) {
+	return u, nil
 }
 
 // With the Kubernetes engine every run has a journal that outlives its pod: a run whose pod is gone without its result

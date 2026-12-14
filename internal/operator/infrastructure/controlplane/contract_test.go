@@ -71,6 +71,16 @@ func (s *snapshots) Open(context.Context) ([]*domain.Run, error) {
 func (s *snapshots) All(context.Context) ([]*domain.Run, error) {
 	return s.all(func(domain.State) bool { return true })
 }
+func (s *snapshots) OfProject(ctx context.Context, project domain.ProjectID) ([]*domain.Run, error) {
+	all, err := s.All(ctx)
+	var out []*domain.Run
+	for _, run := range all {
+		if run.Project() == project {
+			out = append(out, run)
+		}
+	}
+	return out, err
+}
 
 type anyProject struct{}
 
@@ -102,6 +112,9 @@ type noUsage struct{}
 
 func (noUsage) Append(context.Context, domain.Consumption) error  { return nil }
 func (noUsage) All(context.Context) ([]domain.Consumption, error) { return nil, nil }
+func (noUsage) Between(context.Context, domain.ProjectID, []domain.RunID, time.Time, time.Time) ([]domain.Consumption, error) {
+	return nil, nil
+}
 
 type countIDs struct{ n int }
 

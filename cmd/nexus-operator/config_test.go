@@ -357,3 +357,53 @@ func TestTheManagerDoesNotCacheSecrets(t *testing.T) {
 		t.Errorf("uncached kinds = %v, want Secret and ConfigMap", uncached)
 	}
 }
+
+func TestRatesOfTheOperator(t *testing.T) {
+	t.Run("both unset give no rates", func(t *testing.T) {
+		cfg, err := parse(env(nil), key(goodKey))
+		if err != nil || cfg.Rates != nil {
+			t.Fatalf("Rates = %v, err = %v; want nil, nil", cfg.Rates, err)
+		}
+	})
+	t.Run("euros per hour are read in micros", func(t *testing.T) {
+		cfg, err := parse(env(map[string]string{"NEXUS_OPERATOR_CORE_HOUR_EUR": "0.04", "NEXUS_OPERATOR_GIB_HOUR_EUR": "0.005"}), key(goodKey))
+		if err != nil || cfg.Rates == nil || cfg.Rates.CoreHour != 40_000 || cfg.Rates.GiBHour != 5_000 {
+			t.Fatalf("Rates = %v, err = %v; want 40000 and 5000", cfg.Rates, err)
+		}
+	})
+	for _, c := range []struct{ set, missing string }{
+		{"NEXUS_OPERATOR_CORE_HOUR_EUR", "NEXUS_OPERATOR_GIB_HOUR_EUR"},
+		{"NEXUS_OPERATOR_GIB_HOUR_EUR", "NEXUS_OPERATOR_CORE_HOUR_EUR"},
+	} {
+		t.Run("only "+c.set+" names the other", func(t *testing.T) {
+			_, err := parse(env(map[string]string{c.set: "0.04"}), key(goodKey))
+			var usage *UsageError
+			if !errors.As(err, &usage) || usage.Variable != c.missing {
+				t.Fatalf("err = %v, want a UsageError naming %s", err, c.missing)
+			}
+		})
+	}
+	for _, name := range []string{"NEXUS_OPERATOR_CORE_HOUR_EUR", "NEXUS_OPERATOR_GIB_HOUR_EUR"} {
+		t.Run("a malformed "+name+" is named without its value", func(t *testing.T) {
+			_, err := parse(env(map[string]string{"NEXUS_OPERATOR_CORE_HOUR_EUR": "0.04", "NEXUS_OPERATOR_GIB_HOUR_EUR": "0.005", name: "abc"}), key(goodKey))
+			var usage *UsageError
+			if !errors.As(err, &usage) || usage.Variable != name || errors.Unwrap(err) == nil || strings.Contains(err.Error(), "abc") {
+				t.Fatalf("err = %v, want a UsageError naming %s with its cause", err, name)
+			}
+		})
+	}
+}
+
+// Spec project-budget, « Stop at the first cap reached », « Cluster cost between two passes »: the sweep interval of
+// the Kubernetes engine is at most one minute.
+func TestKubernetesSweepAboveAMinuteFails(t *testing.T) {
+	var usage *UsageError
+	_, err := parse(env(map[string]string{"NEXUS_OPERATOR_SWEEP": "2m"}), key(goodKey))
+	if !errors.As(err, &usage) || usage.Variable != "NEXUS_OPERATOR_SWEEP" {
+		t.Errorf("NEXUS_OPERATOR_SWEEP=2m : %v, want a UsageError naming NEXUS_OPERATOR_SWEEP", err)
+	}
+	cfg, err := parse(env(map[string]string{"NEXUS_OPERATOR_SWEEP": "60s"}), key(goodKey))
+	if err != nil || cfg.Sweep != time.Minute {
+		t.Errorf("NEXUS_OPERATOR_SWEEP=60s : %v, %v, want one minute accepted", cfg.Sweep, err)
+	}
+}

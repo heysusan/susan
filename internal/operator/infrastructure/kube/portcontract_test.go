@@ -2,6 +2,7 @@ package kube_test
 
 import (
 	"context"
+	"log/slog"
 	"testing"
 
 	batchv1 "k8s.io/api/batch/v1"
@@ -26,11 +27,14 @@ func kubeEngine(t *testing.T) portcontract.Subject {
 		namespace("proj-off", nil),
 	).Build()
 	namespaces := kube.NewNamespaces(c)
+	log := slog.New(slog.DiscardHandler)
 	return portcontract.Subject{
 		Runs:     kube.NewServedRuns(kube.NewRunRepository(c, nil), namespaces),
 		Vault:    kube.NewVault(kube.NewSecrets(c, c)),
 		Projects: namespaces,
 		Executor: kube.NewJobExecutor(c, c, jobConfig(), &recordingTokens{}),
+		Budgets:  kube.NewBudgetConfigMaps(c, c, log),
+		Usage:    kube.NewUsageConfigMaps(c, c, log),
 		Served:   "proj-a", Unserved: "proj-off",
 		Workload: func(r portcontract.Reporter, project domain.ProjectID, id domain.RunID) bool {
 			r.Helper()

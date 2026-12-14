@@ -16,6 +16,7 @@ type RunInfo struct {
 	ID, Project, Workflow, State string
 	Warnings                     []StackWarning // what the pod does not carry of the stack, when the run has one
 	Document                     []byte         // the body of the 201 answer of the operator to a submission, as is
+	CancelCause                  string         // why the run was asked to stop ("requested", "budget"); empty for a run never cancelled
 }
 
 // StackWarning is a feature of the stack that the pod of the run does not carry.
@@ -90,7 +91,9 @@ func (a RunActivity) Active(ctx context.Context, run projdomain.RunID) (bool, er
 
 // Facts tells whether an item has started: one of its work runs left the queue. A drafting link is skipped without asking the
 // operator. A link stored before the kind existed gets the kind of the workflow of its run the first time the operator lists
-// that run; a run the operator does not list counts as a work run that left the queue and its link keeps no kind.
+// that run; a run the operator does not list counts as a work run that left the queue and its link keeps no kind. When the last
+// work run the operator lists was cancelled for budget, the evidence carries StoppedForBudget and that run does not count as
+// started.
 type Facts struct {
 	Links projapp.RunLinks
 	Op    Operator
@@ -103,6 +106,9 @@ func (f Facts) Facts(ctx context.Context, item *projdomain.Item) (projdomain.Evi
 	if err != nil {
 		return projdomain.Evidence{}, err
 	}
+	// pending: the last counted run was cancelled for budget and left the queue; it counts as started only once a later
+	// counted run follows it.
+	var started, stopped, pending bool
 	for _, link := range links {
 		if link.Kind == projdomain.DraftingRun {
 			continue
@@ -113,7 +119,8 @@ func (f Facts) Facts(ctx context.Context, item *projdomain.Item) (projdomain.Evi
 		}
 		if link.Kind == "" {
 			if !found {
-				return projdomain.Evidence{Started: true}, nil
+				started = true
+				continue
 			}
 			kind := projdomain.KindOfWorkflow(info.Workflow)
 			if err := f.Links.Classify(ctx, link.Run, kind); err != nil {
@@ -123,11 +130,17 @@ func (f Facts) Facts(ctx context.Context, item *projdomain.Item) (projdomain.Evi
 				continue
 			}
 		}
-		if found && info.State != "queued" {
-			return projdomain.Evidence{Started: true}, nil
+		if !found {
+			continue
+		}
+		started = started || pending
+		stopped = info.CancelCause == "budget"
+		pending = stopped && info.State != "queued"
+		if !stopped && info.State != "queued" {
+			started = true
 		}
 	}
-	return projdomain.Evidence{}, nil
+	return projdomain.Evidence{Started: started, StoppedForBudget: stopped}, nil
 }
 
 // Resumer resumes a suspended run in a new run of the operator. Stacks is optional, as for Starter: the operator releases the

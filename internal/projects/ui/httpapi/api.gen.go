@@ -87,6 +87,48 @@ func (e BoardRunStatus) Valid() bool {
 	}
 }
 
+// Defines values for CapChangeKind.
+const (
+	Euros  CapChangeKind = "euros"
+	Tokens CapChangeKind = "tokens"
+)
+
+// Valid indicates whether the value is a known member of the CapChangeKind enum.
+func (e CapChangeKind) Valid() bool {
+	switch e {
+	case Euros:
+		return true
+	case Tokens:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CapReadingState.
+const (
+	Exhausted CapReadingState = "exhausted"
+	Ok        CapReadingState = "ok"
+	Unset     CapReadingState = "unset"
+	Warning   CapReadingState = "warning"
+)
+
+// Valid indicates whether the value is a known member of the CapReadingState enum.
+func (e CapReadingState) Valid() bool {
+	switch e {
+	case Exhausted:
+		return true
+	case Ok:
+		return true
+	case Unset:
+		return true
+	case Warning:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ChangeProgressReason.
 const (
 	ChangeProgressReasonForgeUnavailable ChangeProgressReason = "forge-unavailable"
@@ -316,6 +358,9 @@ func (e Priority) Valid() bool {
 const (
 	ProblemCodeAgentCapReached         ProblemCode = "agent_cap_reached"
 	ProblemCodeAgentTypeForbidden      ProblemCode = "agent_type_forbidden"
+	ProblemCodeBudgetExhausted         ProblemCode = "budget_exhausted"
+	ProblemCodeBudgetInvalid           ProblemCode = "budget_invalid"
+	ProblemCodeBudgetUnreadable        ProblemCode = "budget_unreadable"
 	ProblemCodeChangeMissing           ProblemCode = "change_missing"
 	ProblemCodeChangeNotValid          ProblemCode = "change_not_valid"
 	ProblemCodeCrossSiteRequest        ProblemCode = "cross_site_request"
@@ -339,11 +384,13 @@ const (
 	ProblemCodeMissingParameter        ProblemCode = "missing_parameter"
 	ProblemCodeNoForgeRepository       ProblemCode = "no_forge_repository"
 	ProblemCodeNotInBacklog            ProblemCode = "not_in_backlog"
+	ProblemCodeOperatorRefused         ProblemCode = "operator_refused"
 	ProblemCodeOperatorUnauthorized    ProblemCode = "operator_unauthorized"
 	ProblemCodeOperatorUnreachable     ProblemCode = "operator_unreachable"
 	ProblemCodePreparationOutdated     ProblemCode = "preparation_outdated"
 	ProblemCodePreparationRefused      ProblemCode = "preparation_refused"
 	ProblemCodeProjectAlreadySet       ProblemCode = "project_already_set"
+	ProblemCodeProjectUnknown          ProblemCode = "project_unknown"
 	ProblemCodePullRequestNotReady     ProblemCode = "pull_request_not_ready"
 	ProblemCodePullRequestRefused      ProblemCode = "pull_request_refused"
 	ProblemCodePullRequestsUnavailable ProblemCode = "pull_requests_unavailable"
@@ -377,6 +424,12 @@ func (e ProblemCode) Valid() bool {
 	case ProblemCodeAgentCapReached:
 		return true
 	case ProblemCodeAgentTypeForbidden:
+		return true
+	case ProblemCodeBudgetExhausted:
+		return true
+	case ProblemCodeBudgetInvalid:
+		return true
+	case ProblemCodeBudgetUnreadable:
 		return true
 	case ProblemCodeChangeMissing:
 		return true
@@ -424,6 +477,8 @@ func (e ProblemCode) Valid() bool {
 		return true
 	case ProblemCodeNotInBacklog:
 		return true
+	case ProblemCodeOperatorRefused:
+		return true
 	case ProblemCodeOperatorUnauthorized:
 		return true
 	case ProblemCodeOperatorUnreachable:
@@ -433,6 +488,8 @@ func (e ProblemCode) Valid() bool {
 	case ProblemCodePreparationRefused:
 		return true
 	case ProblemCodeProjectAlreadySet:
+		return true
+	case ProblemCodeProjectUnknown:
 		return true
 	case ProblemCodePullRequestNotReady:
 		return true
@@ -706,6 +763,43 @@ type BoardRunCause struct {
 	Summary *string `json:"summary"`
 }
 
+// BudgetEntry A project and either its `reading` or the `error` that prevents it.
+type BudgetEntry struct {
+	// Error What the operator said of the spend it cannot read; `title` and `hint` are for the person.
+	Error *struct {
+		// Code Code of the operator, for example `budget_unreadable`.
+		Code  string `json:"code"`
+		Hint  string `json:"hint"`
+		Title string `json:"title"`
+	} `json:"error,omitempty"`
+	Project string         `json:"project"`
+	Reading *BudgetReading `json:"reading,omitempty"`
+}
+
+// BudgetList defines model for BudgetList.
+type BudgetList struct {
+	Budgets []BudgetEntry `json:"budgets"`
+}
+
+// BudgetReading defines model for BudgetReading.
+type BudgetReading struct {
+	// CancelledRuns The runs cancelled for budget during the month.
+	CancelledRuns []string `json:"cancelled_runs"`
+
+	// Euros The reading of one cap. Amounts are tokens, or micros of a euro for `euros`.
+	Euros CapReading `json:"euros"`
+
+	// History The changes of the caps, newest first.
+	History []CapChange `json:"history"`
+
+	// MonthEnd The last second of the current month, in UTC.
+	MonthEnd time.Time `json:"month_end"`
+	Project  string    `json:"project"`
+
+	// Tokens The reading of one cap. Amounts are tokens, or micros of a euro for `euros`.
+	Tokens CapReading `json:"tokens"`
+}
+
 // BuildBranch defines model for BuildBranch.
 type BuildBranch struct {
 	// Ahead Commits of the branch that the default branch does not hold. 0 once the branch is merged, with or without a pull request.
@@ -719,6 +813,44 @@ type BuildBranch struct {
 
 	// PullRequest Number of the open pull request of the branch; null when none is open.
 	PullRequest *int `json:"pullRequest"`
+}
+
+// CapChange defines model for CapChange.
+type CapChange struct {
+	At     time.Time     `json:"at"`
+	Author string        `json:"author"`
+	Kind   CapChangeKind `json:"kind"`
+	New    *int64        `json:"new"`
+	Old    *int64        `json:"old"`
+}
+
+// CapChangeKind defines model for CapChange.Kind.
+type CapChangeKind string
+
+// CapReading The reading of one cap. Amounts are tokens, or micros of a euro for `euros`.
+type CapReading struct {
+	// Cap Null when the cap is unset.
+	Cap *int64 `json:"cap"`
+
+	// Remaining The cap minus the spend; below zero after an overrun.
+	Remaining int64 `json:"remaining"`
+
+	// Share The spend as a percentage of the cap.
+	Share int             `json:"share"`
+	Spent int64           `json:"spent"`
+	State CapReadingState `json:"state"`
+}
+
+// CapReadingState defines model for CapReading.State.
+type CapReadingState string
+
+// CapsUpdate The monthly caps of a project; null unsets a cap. The dashboard records the author itself.
+type CapsUpdate struct {
+	// EurosMicros Monthly cap in micros of a euro; null unsets it.
+	EurosMicros *int64 `json:"euros_micros,omitempty"`
+
+	// Tokens Monthly cap in tokens; null unsets it.
+	Tokens *int64 `json:"tokens,omitempty"`
 }
 
 // ChangeProgress Progress of a change as the forge holds it. When `known` is false, `reason` says why and every other field is null; when it is true, `reason` is null.
@@ -899,8 +1031,11 @@ type Item struct {
 
 	// Status Computed, never written.
 	Status ItemStatus `json:"status"`
-	Title  string     `json:"title"`
-	Type   ItemType   `json:"type"`
+
+	// StoppedForBudget True when the last run of the item, drafting runs excepted, was cancelled for budget. A mark, not a status.
+	StoppedForBudget bool     `json:"stopped_for_budget"`
+	Title            string   `json:"title"`
+	Type             ItemType `json:"type"`
 }
 
 // ItemClosure defines model for ItemClosure.
@@ -976,8 +1111,11 @@ type ItemDetail struct {
 
 	// Status Computed, never written.
 	Status ItemStatus `json:"status"`
-	Title  string     `json:"title"`
-	Type   ItemType   `json:"type"`
+
+	// StoppedForBudget True when the last run of the item, drafting runs excepted, was cancelled for budget. A mark, not a status.
+	StoppedForBudget bool     `json:"stopped_for_budget"`
+	Title            string   `json:"title"`
+	Type             ItemType `json:"type"`
 }
 
 // ItemList defines model for ItemList.
@@ -1072,7 +1210,7 @@ type Problem struct {
 	// Items Identifiers of the items that carry the change, present with the code item_ambiguous.
 	Items *[]string `json:"items,omitempty"`
 
-	// Refusal Why the run was not started, present with `run_not_started` and `resume_failed`: what the operator said in its error document, or what the dashboard found when it read the repository of the project. `title` and `hint` are for the person who starts the run. Also present with the problems of the readiness and of the preparation of a repository (`repository_not_found`, `forge_unreachable`, `readiness_unavailable`, `preparation_outdated`, `preparation_refused`) and of the opening of a pull request (`pull_request_not_ready`, `pull_request_refused`, `pull_requests_unavailable`), with the codes `repository_unreadable`, `forge_access_denied`, `forge_unreachable`, `factory_runtime_file_too_large`, `readiness_unavailable`, `preparation_outdated`, `preparation_unanswered` and those of the operator route of the preparation.
+	// Refusal Why the run was not started, present with `run_not_started` and `resume_failed`: what the operator said in its error document, or what the dashboard found when it read the repository of the project. `title` and `hint` are for the person who starts the run. Also present with the codes of the budget routes when the operator answered with its error document, with the problems of the readiness and of the preparation of a repository (`repository_not_found`, `forge_unreachable`, `readiness_unavailable`, `preparation_outdated`, `preparation_refused`) and of the opening of a pull request (`pull_request_not_ready`, `pull_request_refused`, `pull_requests_unavailable`), with the codes `repository_unreadable`, `forge_access_denied`, `forge_unreachable`, `factory_runtime_file_too_large`, `readiness_unavailable`, `preparation_outdated`, `preparation_unanswered` and those of the operator route of the preparation.
 	Refusal *struct {
 		// Code Code of the operator, for example `credentials_missing`, or of the dashboard when it reads the stack of the project: `project_directory_not_loaded` (the dashboard has not read the list of the projects yet, right after a restart: retry in a few seconds), `repository_unreadable` (the forge answers 404 for the branch: the account of the dashboard cannot read the repository, or the branch does not exist), `forge_access_denied` (401 or 403), `forge_unreachable`, `factory_runtime_missing` (no `.awf/factory.json`, no `runtime` section or no Compose file in it), `factory_runtime_invalid`, `factory_runtime_file_missing`, `factory_runtime_file_too_large` (a file larger than 1 MiB), `factory_runtime_image_without_files`. For an item whose project is a repository `owner/name` that no cluster project holds yet, the dashboard prepares its project before the run (60 s at most) and the codes of that preparation are those of the operator, `repository_unknown`, `repository_external`, `repository_invalid`, `project_not_ready` (a step failed: retry to resume it), `forge_refused`, `admin_disabled`, and those of the dashboard, `project_preparation_unanswered` (no answer of the operator in time: retry in a minute) and `project_not_listed` (the prepared project is not in the list of the projects read again: retry in a few seconds).
 		Code  string `json:"code"`
@@ -1260,6 +1398,9 @@ type UsageMessage struct {
 	TotalTokens  int     `json:"total_tokens"`
 }
 
+// BudgetUnreadable Error in the RFC 9457 format. The detail field is for the developer of the client, not for the end user.
+type BudgetUnreadable = Problem
+
 // ClientUnauthorized Error in the RFC 9457 format. The detail field is for the developer of the client, not for the end user.
 type ClientUnauthorized = Problem
 
@@ -1268,6 +1409,12 @@ type InternalError = Problem
 
 // InvalidRequest Error in the RFC 9457 format. The detail field is for the developer of the client, not for the end user.
 type InvalidRequest = Problem
+
+// OperatorRefused Error in the RFC 9457 format. The detail field is for the developer of the client, not for the end user.
+type OperatorRefused = Problem
+
+// ProjectUnknown Error in the RFC 9457 format. The detail field is for the developer of the client, not for the end user.
+type ProjectUnknown = Problem
 
 // Unauthorized Error in the RFC 9457 format. The detail field is for the developer of the client, not for the end user.
 type Unauthorized = Problem
@@ -1381,6 +1528,9 @@ type CloseItemJSONRequestBody = ItemClosure
 // StartItemRunJSONRequestBody defines body for StartItemRun for application/json ContentType.
 type StartItemRunJSONRequestBody = StartRun
 
+// SetBudgetJSONRequestBody defines body for SetBudget for application/json ContentType.
+type SetBudgetJSONRequestBody = CapsUpdate
+
 // PrepareRepositoryJSONRequestBody defines body for PrepareRepository for application/json ContentType.
 type PrepareRepositoryJSONRequestBody = RepositoryPreparationRequest
 
@@ -1401,6 +1551,9 @@ type ServerInterface interface {
 	// GetBoard Reads the kanban board, column by column
 	// (GET /board)
 	GetBoard(w http.ResponseWriter, r *http.Request, params GetBoardParams)
+	// ListBudgets Reads the budget of every project the operator serves
+	// (GET /budgets)
+	ListBudgets(w http.ResponseWriter, r *http.Request)
 	// ListClients Lists the clients, the owners of the repositories, with what waits on each
 	// (GET /clients)
 	ListClients(w http.ResponseWriter, r *http.Request, params ListClientsParams)
@@ -1437,6 +1590,12 @@ type ServerInterface interface {
 	// StartItemRun Starts a run for an item
 	// (POST /items/{id}/runs)
 	StartItemRun(w http.ResponseWriter, r *http.Request, id string)
+	// GetBudget Reads the budget of a project for the current month
+	// (GET /projects/{name}/budget)
+	GetBudget(w http.ResponseWriter, r *http.Request, name string)
+	// SetBudget Replaces the monthly caps of a project
+	// (PUT /projects/{name}/budget)
+	SetBudget(w http.ResponseWriter, r *http.Request, name string)
 	// ListRepositories Lists the repositories of the cluster forge, each usable as a project
 	// (GET /repositories)
 	ListRepositories(w http.ResponseWriter, r *http.Request, params ListRepositoriesParams)
@@ -1566,6 +1725,20 @@ func (siw *ServerInterfaceWrapper) GetBoard(w http.ResponseWriter, r *http.Reque
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetBoard(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListBudgets operation middleware
+func (siw *ServerInterfaceWrapper) ListBudgets(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListBudgets(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -2083,6 +2256,58 @@ func (siw *ServerInterfaceWrapper) StartItemRun(w http.ResponseWriter, r *http.R
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.StartItemRun(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetBudget operation middleware
+func (siw *ServerInterfaceWrapper) GetBudget(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "name" -------------
+	var name string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", r.PathValue("name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetBudget(w, r, name)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetBudget operation middleware
+func (siw *ServerInterfaceWrapper) SetBudget(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "name" -------------
+	var name string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", r.PathValue("name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetBudget(w, r, name)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -2684,15 +2909,24 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/runs/{id}/requests", wrapper.PostRunRequest)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/runs/{id}/usage", wrapper.PostRunUsage)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/estimates", wrapper.GetEstimate)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/budgets", wrapper.ListBudgets)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/projects/{name}/budget", wrapper.GetBudget)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/projects/{name}/budget", wrapper.SetBudget)
 
 	return m
 }
+
+type BudgetUnreadableApplicationProblemPlusJSONResponse Problem
 
 type ClientUnauthorizedApplicationProblemPlusJSONResponse Problem
 
 type InternalErrorApplicationProblemPlusJSONResponse Problem
 
 type InvalidRequestApplicationProblemPlusJSONResponse Problem
+
+type OperatorRefusedApplicationProblemPlusJSONResponse Problem
+
+type ProjectUnknownApplicationProblemPlusJSONResponse Problem
 
 type UnauthorizedApplicationProblemPlusJSONResponse Problem
 
@@ -2746,6 +2980,75 @@ func (response GetBoard500ApplicationProblemPlusJSONResponse) VisitGetBoardRespo
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListBudgetsRequestObject struct {
+}
+
+type ListBudgetsResponseObject interface {
+	VisitListBudgetsResponse(w http.ResponseWriter) error
+}
+
+type ListBudgets200JSONResponse BudgetList
+
+func (response ListBudgets200JSONResponse) VisitListBudgetsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListBudgets500ApplicationProblemPlusJSONResponse struct {
+	InternalErrorApplicationProblemPlusJSONResponse
+}
+
+func (response ListBudgets500ApplicationProblemPlusJSONResponse) VisitListBudgetsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListBudgets502ApplicationProblemPlusJSONResponse struct {
+	OperatorRefusedApplicationProblemPlusJSONResponse
+}
+
+func (response ListBudgets502ApplicationProblemPlusJSONResponse) VisitListBudgetsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(502)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListBudgets503ApplicationProblemPlusJSONResponse struct {
+	BudgetUnreadableApplicationProblemPlusJSONResponse
+}
+
+func (response ListBudgets503ApplicationProblemPlusJSONResponse) VisitListBudgetsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -3676,6 +3979,221 @@ func (response StartItemRun502ApplicationProblemPlusJSONResponse) VisitStartItem
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(502)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetBudgetRequestObject struct {
+	Name string `json:"name"`
+}
+
+type GetBudgetResponseObject interface {
+	VisitGetBudgetResponse(w http.ResponseWriter) error
+}
+
+type GetBudget200JSONResponse BudgetReading
+
+func (response GetBudget200JSONResponse) VisitGetBudgetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetBudget404ApplicationProblemPlusJSONResponse struct {
+	ProjectUnknownApplicationProblemPlusJSONResponse
+}
+
+func (response GetBudget404ApplicationProblemPlusJSONResponse) VisitGetBudgetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetBudget500ApplicationProblemPlusJSONResponse struct {
+	InternalErrorApplicationProblemPlusJSONResponse
+}
+
+func (response GetBudget500ApplicationProblemPlusJSONResponse) VisitGetBudgetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetBudget502ApplicationProblemPlusJSONResponse struct {
+	OperatorRefusedApplicationProblemPlusJSONResponse
+}
+
+func (response GetBudget502ApplicationProblemPlusJSONResponse) VisitGetBudgetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(502)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetBudget503ApplicationProblemPlusJSONResponse struct {
+	BudgetUnreadableApplicationProblemPlusJSONResponse
+}
+
+func (response GetBudget503ApplicationProblemPlusJSONResponse) VisitGetBudgetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetBudgetRequestObject struct {
+	Name string `json:"name"`
+	Body *SetBudgetJSONRequestBody
+}
+
+type SetBudgetResponseObject interface {
+	VisitSetBudgetResponse(w http.ResponseWriter) error
+}
+
+type SetBudget200JSONResponse BudgetReading
+
+func (response SetBudget200JSONResponse) VisitSetBudgetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetBudget400ApplicationProblemPlusJSONResponse Problem
+
+func (response SetBudget400ApplicationProblemPlusJSONResponse) VisitSetBudgetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetBudget403ApplicationProblemPlusJSONResponse Problem
+
+func (response SetBudget403ApplicationProblemPlusJSONResponse) VisitSetBudgetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetBudget404ApplicationProblemPlusJSONResponse struct {
+	ProjectUnknownApplicationProblemPlusJSONResponse
+}
+
+func (response SetBudget404ApplicationProblemPlusJSONResponse) VisitSetBudgetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetBudget422ApplicationProblemPlusJSONResponse Problem
+
+func (response SetBudget422ApplicationProblemPlusJSONResponse) VisitSetBudgetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetBudget500ApplicationProblemPlusJSONResponse struct {
+	InternalErrorApplicationProblemPlusJSONResponse
+}
+
+func (response SetBudget500ApplicationProblemPlusJSONResponse) VisitSetBudgetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetBudget502ApplicationProblemPlusJSONResponse struct {
+	OperatorRefusedApplicationProblemPlusJSONResponse
+}
+
+func (response SetBudget502ApplicationProblemPlusJSONResponse) VisitSetBudgetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(502)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetBudget503ApplicationProblemPlusJSONResponse struct {
+	BudgetUnreadableApplicationProblemPlusJSONResponse
+}
+
+func (response SetBudget503ApplicationProblemPlusJSONResponse) VisitSetBudgetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -4769,6 +5287,9 @@ type StrictServerInterface interface {
 	// GetBoard Reads the kanban board, column by column
 	// (GET /board)
 	GetBoard(ctx context.Context, request GetBoardRequestObject) (GetBoardResponseObject, error)
+	// ListBudgets Reads the budget of every project the operator serves
+	// (GET /budgets)
+	ListBudgets(ctx context.Context, request ListBudgetsRequestObject) (ListBudgetsResponseObject, error)
 	// ListClients Lists the clients, the owners of the repositories, with what waits on each
 	// (GET /clients)
 	ListClients(ctx context.Context, request ListClientsRequestObject) (ListClientsResponseObject, error)
@@ -4805,6 +5326,12 @@ type StrictServerInterface interface {
 	// StartItemRun Starts a run for an item
 	// (POST /items/{id}/runs)
 	StartItemRun(ctx context.Context, request StartItemRunRequestObject) (StartItemRunResponseObject, error)
+	// GetBudget Reads the budget of a project for the current month
+	// (GET /projects/{name}/budget)
+	GetBudget(ctx context.Context, request GetBudgetRequestObject) (GetBudgetResponseObject, error)
+	// SetBudget Replaces the monthly caps of a project
+	// (PUT /projects/{name}/budget)
+	SetBudget(ctx context.Context, request SetBudgetRequestObject) (SetBudgetResponseObject, error)
 	// ListRepositories Lists the repositories of the cluster forge, each usable as a project
 	// (GET /repositories)
 	ListRepositories(ctx context.Context, request ListRepositoriesRequestObject) (ListRepositoriesResponseObject, error)
@@ -4907,6 +5434,30 @@ func (sh *strictHandler) GetBoard(w http.ResponseWriter, r *http.Request, params
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetBoardResponseObject); ok {
 		if err := validResponse.VisitGetBoardResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListBudgets operation middleware
+func (sh *strictHandler) ListBudgets(w http.ResponseWriter, r *http.Request) {
+	var request ListBudgetsRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListBudgets(ctx, request.(ListBudgetsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListBudgets")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListBudgetsResponseObject); ok {
+		if err := validResponse.VisitListBudgetsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -5247,6 +5798,65 @@ func (sh *strictHandler) StartItemRun(w http.ResponseWriter, r *http.Request, id
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(StartItemRunResponseObject); ok {
 		if err := validResponse.VisitStartItemRunResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetBudget operation middleware
+func (sh *strictHandler) GetBudget(w http.ResponseWriter, r *http.Request, name string) {
+	var request GetBudgetRequestObject
+
+	request.Name = name
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetBudget(ctx, request.(GetBudgetRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetBudget")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetBudgetResponseObject); ok {
+		if err := validResponse.VisitGetBudgetResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetBudget operation middleware
+func (sh *strictHandler) SetBudget(w http.ResponseWriter, r *http.Request, name string) {
+	var request SetBudgetRequestObject
+
+	request.Name = name
+
+	var body SetBudgetJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetBudget(ctx, request.(SetBudgetRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetBudget")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetBudgetResponseObject); ok {
+		if err := validResponse.VisitSetBudgetResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

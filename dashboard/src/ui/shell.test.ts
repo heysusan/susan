@@ -287,6 +287,12 @@ describe('<nexus-shell>', () => {
     expect(root.querySelector('.topbar h1')?.classList.contains('subject')).toBe(false);
   });
 
+  it('reads « Susan / Backlog / Budget » in the breadcrumb of the Budget page, and « Budget » in the heading (Budget page)', async () => {
+    const root = await mount('<nexus-shell current="backlog" crumb="Budget"></nexus-shell>');
+    expect(breadcrumb(root)).toBe('Susan / Backlog / Budget');
+    expect(topbarHeading(root)).toBe('Budget');
+  });
+
   it('shows a crumb that contains < as text, without creating an element', async () => {
     const root = await mount('<nexus-shell current="dashboard"></nexus-shell>');
     host().setAttribute('crumb', '<b>x</b>');

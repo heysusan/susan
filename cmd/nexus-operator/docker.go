@@ -118,6 +118,9 @@ func parseDocker(getenv func(string) string, readFile func(string) ([]byte, erro
 	if cfg.Sweep, err = interval(getenv, "NEXUS_OPERATOR_SWEEP", 10*time.Second); err != nil {
 		return DockerConfig{}, err
 	}
+	if cfg.Sweep > time.Minute {
+		return DockerConfig{}, &UsageError{Variable: "NEXUS_OPERATOR_SWEEP", Err: errSweepTooLong}
+	}
 	if cfg.TokenKey, cfg.APIToken, err = readKeys(getenv, readFile); err != nil {
 		return DockerConfig{}, err
 	}
@@ -295,9 +298,20 @@ func reclaim(ctx context.Context, engine leftovers, runs runFinder, log *slog.Lo
 type sweeper interface {
 	Schedule(ctx context.Context) error
 	DetectLost(ctx context.Context) ([]domain.RunID, error)
+	EnforceBudgets(ctx context.Context) error
 }
 
-// sweep starts the queued runs a free place allows and marks lost the runs whose container is gone, every interval.
+type sweepTooLongError struct{}
+
+func (sweepTooLongError) Error() string {
+	return "the sweep interval is above one minute, the budget caps would be checked too late; set one minute or less"
+}
+
+// errSweepTooLong keeps the cost the cluster spends between two budget passes small.
+var errSweepTooLong error = sweepTooLongError{}
+
+// sweep starts the queued runs a free place allows, marks lost the runs whose container is gone and enforces the budget
+// caps, every interval.
 func sweep(ctx context.Context, op sweeper, every time.Duration, log *slog.Logger) {
 	ticker := time.NewTicker(every)
 	defer ticker.Stop()
@@ -311,6 +325,9 @@ func sweep(ctx context.Context, op sweeper, every time.Duration, log *slog.Logge
 			}
 			if _, err := op.DetectLost(ctx); err != nil {
 				log.Error("the sweep for lost runs failed", "cause", err)
+			}
+			if err := op.EnforceBudgets(ctx); err != nil {
+				log.Error("the budget pass failed", "cause", err)
 			}
 		}
 	}

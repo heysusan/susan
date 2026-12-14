@@ -135,6 +135,16 @@ func (f *fakeOperator) CheckStack(context.Context, domain.ProjectID, domain.Stac
 	return application.StackReport{}, f.err
 }
 
+func (*fakeOperator) Budget(context.Context, domain.ProjectID) (application.BudgetView, error) {
+	return application.BudgetView{}, nil
+}
+
+func (*fakeOperator) Budgets(context.Context) ([]application.BudgetEntry, error) { return nil, nil }
+
+func (*fakeOperator) SetCaps(context.Context, domain.ProjectID, domain.Caps, string) (application.BudgetView, error) {
+	return application.BudgetView{}, nil
+}
+
 type rig struct {
 	op   *fakeOperator
 	h    http.Handler

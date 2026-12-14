@@ -23,6 +23,14 @@ The two setups run the same dashboard, operator and workflows. Only the engine t
 | `NEXUS_DASHBOARD_REPO_DIR` | With `NEXUS_DASHBOARD_CHANGE_SOURCE=repo-dir`, the repository that holds `openspec/changes`, in which « Prêt » validates the change of an item, on the branch checked out there; `.` when empty |
 | `NEXUS_DASHBOARD_SSO` | `true` when the dashboard sits behind the Forgejo sign-in: the pages offer the actions that start or cancel a run, and the server accepts those writes off a loopback host. `false` or empty: only a loopback host can start or cancel a run. Any other value stops the dashboard at startup. The chart sets it with `sso.enabled`; set it by hand only behind an authenticating proxy, since without one any client that reaches the dashboard can start and cancel runs |
 
+## Operator settings
+
+| Setting | Content |
+|---|---|
+| `NEXUS_OPERATOR_CORE_HOUR_EUR` | Price in euros of one reserved core for one hour, read by the operator on Kubernetes to compute the cluster cost of the spend of a project under its euro cap. Same rules as `NEXUS_DASHBOARD_CORE_HOUR_EUR`: set it together with `NEXUS_OPERATOR_GIB_HOUR_EUR` or leave both unset; one without the other, or a malformed value, stops the operator at startup. The chart fills both from `dashboard.costs.coreHourEur` and `dashboard.costs.gibHourEur`, the values of the dashboard rates. The Docker engine reads no rate: its runs reserve nothing, so their cluster cost is zero |
+| `NEXUS_OPERATOR_GIB_HOUR_EUR` | Price in euros of one reserved GiB of memory for one hour; same rules as `NEXUS_OPERATOR_CORE_HOUR_EUR` |
+| `NEXUS_OPERATOR_SWEEP` | Interval of the sweep pass, which among other things compares the spend of each project to its caps; 10 s when unset. It is at most one minute on both engines: a greater value stops the operator at startup. Neither `compose.yaml` nor the chart sets it |
+
 ## Change board
 
 The board, at `/board`, reads the progress of a change on the forge repository that the operator declares for its project. On nexus, you declare it when you prepare the project, with the homelab tooling in `nexus/` of `heysusan/susan-dev`; the operator records the repository once. On Solo, you set `NEXUS_PROJECTS=<project>=<owner>/<repo>` in `compose.yaml`, then run `docker compose up -d`. A project without a repository, or with a repository on GitHub or GitLab, reads « progression inconnue », and its card stays in « Idée ».
@@ -40,6 +48,14 @@ On nexus, « Prêt » validates the change in the repository of its card on the 
 ## Model prices
 
 `internal/costs/infrastructure/prices/prices.json` holds the price of each model in euros per million tokens: input, output and cache read, as decimal strings. Each entry is dated: it applies from its `since` date (`YYYY-MM-DD`, 00:00 UTC), and a run is priced with the latest entry of its model on or before its start. To record a change of price, add a new entry for the model with its `since` and its `source` (the provider's price page and the exchange rate used), and keep the old one so that past runs keep their price. The dashboard embeds the file and reads it at startup, so a change ships with the next release. A model absent from the file shows its tokens and reads « prix inconnu », with no amount.
+
+## Budget
+
+Each project can have a monthly cap in tokens, which counts the input, output and cache tokens of its runs, and a monthly cap in euros, which counts the model cost and the cluster cost of the same runs. Either cap can stay unset; a project without a cap has no limit. The spend starts from zero on the first day of each calendar month, at 00:00 UTC.
+
+When the spend of the month reaches a cap, the operator cancels the queued, starting and running runs of the project with the cause `budget`, and every new run request of the project fails with 409 `budget_exhausted`, whichever client sends it: the dashboard, `susan` or another client of the operator. The operator compares the spend to the caps at each run request and at each pass of its sweep (`NEXUS_OPERATOR_SWEEP`, at most one minute). Between two passes, each running run of the project can cross the cap by up to one sweep interval of spend, plus the agent steps that end before its agent confirms the cancellation; the Budget page shows the spend above the cap as computed. Under a euro cap, a month that holds tokens of a model absent from `prices.json` makes a new run request fail with 503 `budget_unreadable`, whose hint gives the count of unpriced tokens: unset the euro cap, or update to a release whose price table holds the model.
+
+You change the caps of a project on `/budget?project=<name>`, which also shows the gauge of the month, the history of the changes and the runs cancelled for budget this month. A change of cap follows the same rule as the start of a run: it is accepted from the dashboard on a loopback host, on the machine that runs it or through `nexusctl port-forward` on nexus, or behind the sign-in (`NEXUS_DASHBOARD_SSO`). Any other host answers 403 `sign_in_required`. The history records who, when, the old value and the new value; the author is `local` until the sign-in gives an identity. A change holds for the current month and the next ones. A run cancelled for budget does not restart by itself after a raise of the cap: you start a new run, or retry the resumption of a suspended run.
 
 ## Repository layout
 

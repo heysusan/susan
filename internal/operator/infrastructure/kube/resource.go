@@ -75,6 +75,8 @@ type Status struct {
 	ExitCode        *int      `json:"exitCode,omitempty"`
 	Signal          string    `json:"signal,omitempty"`
 	CancelRequested bool      `json:"cancelRequested,omitempty"`
+	// CancellationCause says why the cancellation was requested (domain.CancelCause), empty for a run never cancelled.
+	CancellationCause string `json:"cancellationCause,omitempty"`
 	// Reason and Field say why the operator failed a resource it could not read as a run. Field names the field at
 	// fault, never a value. Reason and Message also say why a run failed before awf ran (domain.Cause).
 	Reason  string `json:"reason,omitempty"`
@@ -177,7 +179,7 @@ func RunFromResource(res WorkflowRun) (*domain.Run, error) {
 	return domain.Restore(domain.Snapshot{
 		ID: domain.RunID(res.Metadata.Name), Project: domain.ProjectID(res.Metadata.Namespace),
 		Workflow: res.Spec.Workflow, InputNames: res.Spec.InputNames, Resume: resumeFromSpec(res.Spec.Resume),
-		State: domain.State(st.State), ExitCode: st.ExitCode, Signal: st.Signal, CancelRequested: st.CancelRequested,
+		State: domain.State(st.State), ExitCode: st.ExitCode, Signal: st.Signal, CancelRequested: st.CancelRequested, CancelCause: domain.CancelCause(st.CancellationCause),
 		RequestedAt: requestedAt, StartedAt: st.StartedAt, FinishedAt: st.FinishedAt,
 		LastBeat: st.LastBeat, CurrentStep: st.CurrentStep, StepAt: st.StepAt, PluginAbsent: st.PluginAbsent, LastSeq: st.LastSeq,
 		Seqs: emitters(st.Seqs), Lost: lossesOf(st.Lost), LostCount: emitters(st.LostCount), Cause: causeOf(st), Steps: stepsOf(st.Steps), Push: pushOfRecord(st.Push),
@@ -282,22 +284,23 @@ func StatusOf(run *domain.Run) Status {
 		steps = append(steps, StepRecord{Name: st.Name, Status: string(st.Status), StartedAt: st.StartedAt, FinishedAt: st.FinishedAt, Output: st.Output})
 	}
 	status := Status{
-		Steps:           steps,
-		Seqs:            names(s.Seqs, domain.EmitterAgent), // the agent's number is LastSeq
-		Lost:            lost,
-		LostCount:       names(s.LostCount, ""),
-		State:           string(s.State),
-		CurrentStep:     s.CurrentStep,
-		StepAt:          s.StepAt,
-		PluginAbsent:    s.PluginAbsent,
-		LastSeq:         s.LastSeq,
-		RequestedAt:     s.RequestedAt,
-		StartedAt:       s.StartedAt,
-		FinishedAt:      s.FinishedAt,
-		LastBeat:        s.LastBeat,
-		ExitCode:        s.ExitCode,
-		Signal:          s.Signal,
-		CancelRequested: s.CancelRequested,
+		Steps:             steps,
+		Seqs:              names(s.Seqs, domain.EmitterAgent), // the agent's number is LastSeq
+		Lost:              lost,
+		LostCount:         names(s.LostCount, ""),
+		State:             string(s.State),
+		CurrentStep:       s.CurrentStep,
+		StepAt:            s.StepAt,
+		PluginAbsent:      s.PluginAbsent,
+		LastSeq:           s.LastSeq,
+		RequestedAt:       s.RequestedAt,
+		StartedAt:         s.StartedAt,
+		FinishedAt:        s.FinishedAt,
+		LastBeat:          s.LastBeat,
+		ExitCode:          s.ExitCode,
+		Signal:            s.Signal,
+		CancelRequested:   s.CancelRequested,
+		CancellationCause: string(s.CancelCause),
 	}
 	if s.Cause != nil {
 		status.Reason, status.Message = s.Cause.Reason, s.Cause.Message

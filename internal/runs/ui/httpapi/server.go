@@ -114,7 +114,7 @@ func (s *Server) GetRun(ctx context.Context, req GetRunRequestObject) (GetRunRes
 	}
 	detail := RunDetail{
 		Id: sum.Id, Workflow: sum.Workflow, Project: sum.Project, WorkflowReadable: sum.WorkflowReadable, Status: sum.Status, StartedAt: sum.StartedAt,
-		FinishedAt: sum.FinishedAt, DurationMs: sum.DurationMs, Steps: steps,
+		FinishedAt: sum.FinishedAt, DurationMs: sum.DurationMs, CancellationCause: sum.CancellationCause, Steps: steps,
 	}
 	if ws := run.Warnings(); len(ws) > 0 {
 		list := make([]StackWarning, 0, len(ws))
@@ -251,7 +251,16 @@ func summary(r *domain.Run, now time.Time) RunSummary {
 	return RunSummary{
 		Id: string(r.ID()), Workflow: r.Workflow(), Project: optionalString(r.Project()), Status: RunStatus(r.Status()), WorkflowReadable: r.WorkflowReadable(),
 		StartedAt: r.StartedAt(), FinishedAt: optional(r.FinishedAt()), DurationMs: int(r.Duration(now).Milliseconds()),
+		CancellationCause: cancellationCause(r.CancelCause()),
 	}
+}
+
+func cancellationCause(c string) *CancellationCause {
+	if c == "" {
+		return nil
+	}
+	v := CancellationCause(c)
+	return &v
 }
 
 func invalidRequest() Problem {

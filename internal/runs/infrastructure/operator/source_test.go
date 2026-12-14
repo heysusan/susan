@@ -620,3 +620,29 @@ func TestARunCarriesItsUsageByModelAndItsReservation(t *testing.T) {
 		t.Errorf("docker run = %+v, %+v", got[1].Reserved, got[1].UsageByModel)
 	}
 }
+
+func TestARunCarriesItsCancelCause(t *testing.T) {
+	end := map[string]any{"finished_at": t0.Format(time.RFC3339)}
+	with := func(cause string) map[string]any {
+		return map[string]any{"finished_at": t0.Format(time.RFC3339), "cancellation": map[string]any{"cause": cause}}
+	}
+	f := setup(t, list(
+		run("budget", "park", "cancelled", with("budget")),
+		run("requested", "park", "cancelled", with("requested")),
+		run("old", "park", "cancelled", end),
+		run("done", "park", "completed", end),
+	))
+	got, err := f.source.Snapshots(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[domain.RunID]string{"budget": "budget", "requested": "requested", "old": "", "done": ""}
+	if len(got) != len(want) {
+		t.Fatalf("got %+v", got)
+	}
+	for _, s := range got {
+		if s.CancelCause != want[s.ID] {
+			t.Errorf("%s: cancel cause %q, want %q", s.ID, s.CancelCause, want[s.ID])
+		}
+	}
+}

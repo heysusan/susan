@@ -389,3 +389,23 @@ func TestAPageIsServedWithThePublicAddressOfTheForge(t *testing.T) {
 		}
 	}
 }
+
+// Requirement "Budget page" (dashboard-ui): the dashboard serves the Budget page at /budget?project=<name>, with the
+// content of budget.html and its markers replaced like on every other page; the query stays for the page to read.
+func TestBudgetPageServed(t *testing.T) {
+	page := `<!doctype html><html lang="fr" data-edition="solo" data-mercure-hub="/.well-known/mercure" data-local-writes="false"><body><nexus-budget-page></nexus-budget-page></body></html>`
+	files := http.FileServerFS(fstest.MapFS{"budget.html": {Data: []byte(page)}})
+	handler := webui.Pages(files, webui.Nexus, "https://hub.example/.well-known/mercure", "", false)
+	r := httptest.NewRequest(http.MethodGet, "/budget?project=acme", nil)
+	r.Host = "localhost:8090"
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, r)
+	body := rec.Body.String()
+	want := `<html lang="fr" data-edition="nexus" data-mercure-hub="https://hub.example/.well-known/mercure" data-local-writes="true"><body><nexus-budget-page></nexus-budget-page>`
+	if rec.Code != http.StatusOK || !strings.Contains(body, want) {
+		t.Errorf("/budget : status %d, body %q, want %s", rec.Code, body, want)
+	}
+	if length := rec.Header().Get("Content-Length"); length != "" && length != strconv.Itoa(len(body)) {
+		t.Errorf("/budget : Content-Length %s for %d bytes", length, len(body))
+	}
+}

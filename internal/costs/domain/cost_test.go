@@ -206,3 +206,67 @@ func TestRunCostLargeDurationDoesNotOverflow(t *testing.T) {
 		t.Fatalf("Amount = %d, want 28800000", c.Cluster.Amount)
 	}
 }
+
+// PriceModels prices the table of TestRunCostKnownBreakdown at its start date.
+func TestPriceModelsOnce(t *testing.T) {
+	usage := []ModelUsage{{Model: "claude-sonnet-5-5", Total: 110_000, Input: 100_000, Output: 10_000, BreakdownKnown: true}}
+
+	p := PriceModels(usage, sonnetTable(t), started)
+
+	if p.Amount != 450_000 {
+		t.Fatalf("Amount = %d, want 450000", p.Amount)
+	}
+	if len(p.Lines) != 1 {
+		t.Fatalf("Lines = %+v, want one line", p.Lines)
+	}
+	if l := p.Lines[0]; l.Model != "claude-sonnet-5-5" || !l.Priced || l.Estimated || l.Amount != 450_000 || l.Tokens != 110_000 {
+		t.Fatalf("line = %+v, want claude-sonnet-5-5 priced at 450000 for 110000 tokens", l)
+	}
+	if p.Tokens != 110_000 || p.Unpriced != 0 || p.Estimated {
+		t.Fatalf("ModelPrice = %+v, want 110000 tokens, none unpriced, not estimated", p)
+	}
+}
+
+func TestPriceModelsCountsUnpricedTokens(t *testing.T) {
+	usage := []ModelUsage{
+		{Model: "claude-sonnet-5-5", Total: 110_000, Input: 100_000, Output: 10_000, BreakdownKnown: true},
+		{Model: "unknown", Total: 40_000},
+	}
+
+	p := PriceModels(usage, sonnetTable(t), started)
+
+	if p.Tokens != 150_000 {
+		t.Fatalf("Tokens = %d, want 150000", p.Tokens)
+	}
+	if p.Unpriced != 40_000 {
+		t.Fatalf("Unpriced = %d, want 40000", p.Unpriced)
+	}
+	if p.Amount != 450_000 {
+		t.Fatalf("Amount = %d, want 450000 (claude-sonnet-5-5 only)", p.Amount)
+	}
+}
+
+func TestPriceClusterOfAnHour(t *testing.T) {
+	c := PriceCluster(&Reservation{CPUMilli: 1_000}, &Rates{CoreHour: 40_000, GiBHour: 5_000}, 3_600)
+
+	if c.Status != ClusterPriced {
+		t.Fatalf("Status = %q, want %q", c.Status, ClusterPriced)
+	}
+	if c.Amount != 40_000 {
+		t.Fatalf("Amount = %d, want 40000", c.Amount)
+	}
+	if c.Seconds != 3_600 || c.CPUMilli != 1_000 || c.MemoryBytes != 0 || c.Ongoing {
+		t.Fatalf("Cluster = %+v, want 3600 s, 1000 m, 0 bytes, not ongoing", c)
+	}
+}
+
+func TestPriceClusterWithoutReservation(t *testing.T) {
+	c := PriceCluster(nil, &Rates{CoreHour: 40_000, GiBHour: 5_000}, 3_600)
+
+	if c.Status != ClusterNoReservation {
+		t.Fatalf("Status = %q, want %q", c.Status, ClusterNoReservation)
+	}
+	if c.Amount != 0 {
+		t.Fatalf("Amount = %d, want 0", c.Amount)
+	}
+}

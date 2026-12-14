@@ -4,7 +4,7 @@ import { type Cost, clusterLine, formatEuros, formatTokens, modelLine, type Mont
 import { failedCosts, EMPTY_MONTH } from './costs-messages';
 import { SHEET } from './costs-page-style';
 import { costsReport } from './costs-services';
-import { h } from './dom';
+import { type Child, h } from './dom';
 import { POSITRONIC_SHEET } from './positronic/sheet';
 import { ReactiveElement } from './reactive-element';
 
@@ -23,7 +23,7 @@ function clusterCell(c: Cost): string {
   return c.cluster.status === 'priced' ? formatEuros(c.cluster.amountMicros) : clusterLine(c);
 }
 
-function table(caption: string, columns: readonly string[], rows: readonly (readonly string[])[]): HTMLElement {
+function table(caption: string, columns: readonly string[], rows: readonly (readonly Child[])[]): HTMLElement {
   return h(
     'table',
     {},
@@ -79,7 +79,7 @@ export class CostsPageElement extends ReactiveElement<View<MonthCosts>> {
         { class: 'tables' },
         section(
           'Par projet',
-          table('Coûts par projet', ['Projet', 'Modèle', 'Cluster', 'Total', 'Jetons'], m.projects.map((p) => [p.project, formatEuros(p.cost.modelMicros), clusterCell(p.cost), formatEuros(p.cost.totalMicros), formatTokens(p.cost.tokens)])),
+          table('Coûts par projet', ['Projet', 'Modèle', 'Cluster', 'Total', 'Jetons'], m.projects.map((p) => [h('span', {}, p.project, ' ', h('nexus-budget-gauge' as 'div', { project: p.project })), formatEuros(p.cost.modelMicros), clusterCell(p.cost), formatEuros(p.cost.totalMicros), formatTokens(p.cost.tokens)])),
         ),
         section(
           'Par modèle',

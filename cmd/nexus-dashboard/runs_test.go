@@ -10,10 +10,14 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	opapp "github.com/gplanchat/susan/internal/operator/application"
 	opdomain "github.com/gplanchat/susan/internal/operator/domain"
 	opapi "github.com/gplanchat/susan/internal/operator/ui/httpapi"
+	runsapp "github.com/gplanchat/susan/internal/runs/application"
+	runsdomain "github.com/gplanchat/susan/internal/runs/domain"
+	runsmemory "github.com/gplanchat/susan/internal/runs/infrastructure/memory"
 )
 
 // listing is an operator that lists one run. The rest of the operator is not used by these tests.
@@ -234,5 +238,47 @@ func TestWithoutFoldersTheWorkflowOfAnOperatorRunStaysUnreadable(t *testing.T) {
 	}
 	if status, _ := d.call(t, "GET", "/api/runs/run-1/workflow", nil, ""); status != 409 {
 		t.Fatalf("GET /api/runs/run-1/workflow: %d, want 409", status)
+	}
+}
+
+// errOperatorDown is the failure of steppedSource.
+type errOperatorDown struct{}
+
+func (errOperatorDown) Error() string { return "operator down" }
+
+// steppedSource answers one read, with no run or with a failure, then ends the poll by cancelling its context.
+type steppedSource struct {
+	fail   bool
+	cancel context.CancelFunc
+}
+
+func (s steppedSource) Snapshots(context.Context) ([]runsdomain.Snapshot, error) {
+	defer s.cancel()
+	if s.fail {
+		return nil, errOperatorDown{}
+	}
+	return nil, nil
+}
+
+func TestPollThenWatch(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		fail  bool
+		calls int
+	}{
+		{"after runs after a successful read", false, 1},
+		{"after is skipped after a failed read", true, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			sync := runsapp.NewSyncRuns(steppedSource{fail: tc.fail, cancel: cancel}, runsmemory.NewRepository(), silentPublisher{}, time.Now)
+			calls := 0
+			r := &runsAPI{sync: sync, after: func(context.Context) { calls++ }}
+			r.poll(ctx, time.Hour, slog.New(slog.DiscardHandler))
+			if calls != tc.calls {
+				t.Fatalf("after called %d times, want %d", calls, tc.calls)
+			}
+		})
 	}
 }

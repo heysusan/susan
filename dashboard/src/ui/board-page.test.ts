@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
+// Intl writes U+202F and U+00A0 before « € », before « % » and between groups of digits.
+// The helper `plain` below is written with escapes; the expected strings use plain spaces.
 import { BehaviorSubject, NEVER, of, Subject, throwError, type Observable } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BacklogEvent, BacklogGateway, DraftSpec, Idea } from '../application/backlog';
+import type { BudgetGateway } from '../application/budget';
 import { ChangeBoard, type Estimate, type PageVisibility } from '../application/board';
 import type { CostsGateway } from '../application/costs';
 import { GatewayRejectedError, GatewayUnreachableError, RunNotFoundError } from '../application/errors';
@@ -11,6 +14,7 @@ import { FollowRun, ShowRuns, WatchSource } from '../application/usecases';
 import type { BacklogItem } from '../domain/backlog';
 import type { KanbanItem, Milestone, RunCause, RunProgress, SavedView } from '../domain/kanban';
 import { InMemoryKanban } from '../application/in-memory-kanban';
+import type { BudgetEntry, BudgetReading, CapReading } from '../domain/budget';
 import { cardOffers, COLUMNS, type ChangeProgress, type Column, type DisabledReason } from '../domain/board';
 import type { Run, RunStatus } from '../domain/run';
 import { MercureConnection } from '../infrastructure/mercure-connection';
@@ -18,6 +22,7 @@ import { type EventSourceLike, MercureFeed } from '../infrastructure/mercure-fee
 import { NO_LOCAL_WRITES, UNTYPED_NAME } from './backlog-messages';
 import { CORRECTIONS_REQUIRED, disabledReason, EMPTY_COLUMN, launchNotStarted, milestonesUnread, NO_ESTIMATE, NO_REPOSITORY_MILESTONES, planFailure, PREPARING_PROJECT, progressReason, RUN_ACTIVE, stageLine } from './board-messages';
 import { STYLE } from './board-page-style';
+import { configureBudget } from './budget-services';
 import { configureCosts } from './costs-services';
 import { ACTION, ACTION_ICON, COLUMN } from './labels';
 import { configureRequests } from './requests-services';
@@ -164,6 +169,30 @@ class FakeClock implements Clock {
   now = (): Date => this.at;
 }
 
+const unset: CapReading = { spent: 0, cap: null, remaining: 0, share: 0, state: 'unset' };
+const reading = (project: string, euros: CapReading): BudgetReading => ({
+  project, monthEnd: '2026-12-31T23:59:59Z', tokens: unset, euros, cancelledRuns: [], history: [],
+});
+/** `acme` at 52 € of a cap of 50 €. */
+const acmeOver: BudgetEntry = { project: 'acme', reading: reading('acme', { spent: 52_000_000, cap: 50_000_000, remaining: 0, share: 104, state: 'exhausted' }) };
+/** `beta` at 10 € of a cap of 50 €. */
+const betaOk: BudgetEntry = { project: 'beta', reading: reading('beta', { spent: 10_000_000, cap: 50_000_000, remaining: 40_000_000, share: 20, state: 'ok' }) };
+const acmeUnreadable: BudgetEntry = {
+  project: 'acme',
+  error: {
+    code: 'budget_unreadable',
+    title: 'La dépense du projet « acme » ne peut pas être lue',
+    hint: "Aucune nouvelle exécution du projet ne démarre tant que sa dépense reste illisible ; les exécutions en cours continuent. Réessayez dans une minute ; si l'erreur persiste, vérifiez le stockage de la consommation de l'opérateur.",
+  },
+};
+
+class InMemoryBudgets implements BudgetGateway {
+  entries: BudgetEntry[] = [];
+  list = (): Observable<readonly BudgetEntry[]> => of([...this.entries]);
+  get = (): Observable<BudgetReading> => NEVER;
+  setCaps = (): Observable<BudgetReading> => NEVER;
+}
+
 const noCosts: CostsGateway = { run: () => NEVER, item: () => NEVER, month: () => NEVER };
 
 // jsdom does no layout: it has no scrollIntoView
@@ -198,6 +227,7 @@ let runs: InMemoryRuns;
 let causes: Map<string, RunCause>;
 let progresses: Map<string, RunProgress>;
 let estimates: InMemoryEstimates;
+let budgets: InMemoryBudgets;
 let clock: FakeClock;
 let board: ChangeBoard;
 let kanban: InMemoryKanban;
@@ -221,6 +251,8 @@ function configureDoubles(setup: () => void): void {
   });
   configureRequests(new RequestsBoard({ listOpen: () => of([]), answer: () => NEVER, resume: () => NEVER }), { changes: () => NEVER });
   configureCosts(noCosts, clock);
+  budgets = new InMemoryBudgets();
+  configureBudget(budgets);
   gateway = new InMemoryBacklog();
   runs = new InMemoryRuns();
   causes = new Map();
@@ -268,7 +300,10 @@ afterEach(() => {
 });
 
 const text = (node: Node | null | undefined): string => (node?.textContent ?? '').replace(/\s+/g, ' ').trim();
-const plain = (s: string): string => s.replace(/︎/g, '');
+/** Text without the variation selector U+FE0E that some glyphs carry. */
+const bare = (s: string): string => s.replace(/\uFE0E/g, '');
+/** Text with U+202F and U+00A0 (written by Intl) and runs of spaces turned into one space. */
+const plain = (s: string | null | undefined): string => (s ?? '').replace(/[\u202F\u00A0]/g, ' ').replace(/\s+/g, ' ').trim();
 
 const PAGE = { localWrites: true };
 const LAUNCHING = (['draft', 'review', 'accept', 'revise', 'apply', 'sync', 'archive'] as const).map((a) => ACTION[a]);
@@ -278,7 +313,7 @@ const headingOf = (section: Element): HTMLElement | null => section.querySelecto
 /** The column sections, in the order of the page. */
 const sections = (): HTMLElement[] => [...root.querySelectorAll<HTMLElement>('section.column')].filter((s) => headingOf(s) !== null);
 const column = (c: Column): HTMLElement => {
-  const found = sections().find((s) => plain(text(headingOf(s))).includes(COLUMN[c].label));
+  const found = sections().find((s) => bare(text(headingOf(s))).includes(COLUMN[c].label));
   expect(found, `the column « ${COLUMN[c].label} »`).toBeDefined();
   return found!;
 };
@@ -347,12 +382,12 @@ describe('<nexus-board-page>', () => {
     });
     const expected: Record<Column, number> = { idea: 2, design: 0, ready: 1, 'in-progress': 0, 'awaiting-answer': 0, 'in-review': 0, done: 1 };
     const found = sections();
-    expect(found.map((s) => COLUMNS.find((c) => plain(text(headingOf(s))).includes(COLUMN[c].label)))).toEqual([...COLUMNS]);
+    expect(found.map((s) => COLUMNS.find((c) => bare(text(headingOf(s))).includes(COLUMN[c].label)))).toEqual([...COLUMNS]);
     found.forEach((s, i) => {
       const c = COLUMNS[i]!;
       const heading = headingOf(s)!;
-      expect(plain(text(heading))).toMatch(new RegExp(`${COLUMN[c].label}\\D*\\b${expected[c]}\\b`));
-      const glyph = [...heading.querySelectorAll('[aria-hidden="true"]')].find((e) => plain(text(e)) === plain(COLUMN[c].glyph));
+      expect(bare(text(heading))).toMatch(new RegExp(`${COLUMN[c].label}\\D*\\b${expected[c]}\\b`));
+      const glyph = [...heading.querySelectorAll('[aria-hidden="true"]')].find((e) => bare(text(e)) === bare(COLUMN[c].glyph));
       expect(glyph, `the hidden glyph of « ${COLUMN[c].label} »`).toBeDefined();
       expect(s.querySelectorAll('article')).toHaveLength(expected[c]);
     });
@@ -791,6 +826,57 @@ describe('<nexus-board-page>', () => {
     await afterDebounce();
 
     expect(gateway.reads).toBe(before + 1);
+  });
+});
+
+/** The shadow root of the gauge of `project` on the page. */
+const gaugeOf = (project: string): ShadowRoot => {
+  const host = root.querySelector(`nexus-budget-gauge[project="${project}"]`);
+  expect(host, `the gauge of « ${project} »`).not.toBeNull();
+  expect(host!.shadowRoot, `the shadow root of the gauge of « ${project} »`).not.toBeNull();
+  return host!.shadowRoot!;
+};
+const hrefs = (scope: ParentNode): (string | null)[] => [...scope.querySelectorAll('a')].map((a) => a.getAttribute('href'));
+
+describe('Budget on the board of changes', () => {
+  it('reads « Plafond atteint » on the gauge of acme over its cap and links to its Budget page (Board of a project over its cap)', async () => {
+    await mount(() => {
+      gateway.items = [item('Audit', { project: 'acme' })];
+      budgets.entries = [acmeOver];
+    });
+    const gauge = gaugeOf('acme');
+    expect(plain(gauge.textContent)).toContain('Plafond atteint');
+    expect(plain(gauge.textContent)).toContain("52,00 € sur 50,00 € · 104 % · jusqu'au 31 déc.");
+    expect(hrefs(gauge)).toContain('/budget?project=acme');
+  });
+
+  it('shows the title and hint on the gauge of acme and the figures on the gauge of beta (Board with an unreadable project)', async () => {
+    await mount(() => {
+      gateway.items = [item('Audit', { project: 'acme' }), item('Badge', { project: 'beta' })];
+      budgets.entries = [acmeUnreadable, betaOk];
+    });
+    const acme = plain(gaugeOf('acme').textContent);
+    expect(acme).toContain('La dépense du projet « acme » ne peut pas être lue');
+    expect(acme).toContain('Aucune nouvelle exécution du projet ne démarre tant que sa dépense reste illisible');
+    expect(acme).not.toMatch(/€|%/);
+    expect(plain(gaugeOf('beta').textContent)).toContain("10,00 € sur 50,00 € · 20 % · jusqu'au 31 déc.");
+  });
+
+  it('shows « Arrêté pour budget » and a link to the Budget page on a card stopped for budget, and neither on another card (Board card of an item stopped for budget)', async () => {
+    await mount(() => {
+      gateway.items = [
+        item('Audit', { project: 'acme', status: 'in-progress', progress: known({ tasks: { done: 5, total: 12 } }), stoppedForBudget: true }),
+        item('Badge', { project: 'acme', status: 'in-progress', progress: known({ tasks: { done: 2, total: 12 } }), stoppedForBudget: false }),
+      ];
+      budgets.entries = [acmeOver];
+    });
+    const stopped = card('Audit', column('in-progress'));
+    expect(bare(text(stopped))).toContain('⊘ Arrêté pour budget');
+    expect(visibleText(stopped)).toContain('Arrêté pour budget');
+    expect(hrefs(stopped)).toContain('/budget?project=acme');
+    const other = card('Badge', column('in-progress'));
+    expect(text(other)).not.toContain('Arrêté pour budget');
+    expect(hrefs(other)).not.toContain('/budget?project=acme');
   });
 });
 

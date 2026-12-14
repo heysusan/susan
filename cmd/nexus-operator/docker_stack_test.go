@@ -113,7 +113,7 @@ func TestTheLeftoversOfClosedRunsAreRemovedAtTheStart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := closed.Cancel(now); err != nil {
+	if _, err := closed.Cancel(now, domain.CancelRequested); err != nil {
 		t.Fatal(err)
 	}
 	for _, run := range []*domain.Run{open, closed} {

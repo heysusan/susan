@@ -498,3 +498,25 @@ func TestTheFactsOfAnItemComeFromThePullRequestOfItsOwnRepository(t *testing.T) 
 		t.Fatalf("evidence %+v, error %v", e, err)
 	}
 }
+
+// evidenceSource is a FactSource that gives the same evidence for every item.
+type evidenceSource domain.Evidence
+
+func (e evidenceSource) Facts(context.Context, *domain.Item) (domain.Evidence, error) {
+	return domain.Evidence(e), nil
+}
+
+func TestCombineFactsKeepsStoppedForBudget(t *testing.T) {
+	combined := application.CombineFacts{evidenceSource{Confirmed: true}, evidenceSource{StoppedForBudget: true}}
+
+	got, err := combined.Facts(context.Background(), nil)
+	if err != nil {
+		t.Fatalf("Facts: %v", err)
+	}
+	if !got.StoppedForBudget {
+		t.Errorf("StoppedForBudget = false, want true: the mark of one source is dropped by the merge")
+	}
+	if !got.Confirmed {
+		t.Errorf("Confirmed = false, want true")
+	}
+}

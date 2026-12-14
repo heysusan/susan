@@ -63,6 +63,8 @@ type Snapshot struct {
 	UsageByModel []ModelUsage
 	// Reserved is the CPU and memory the pod of the run requests, nil when the source does not say (Docker, older runs).
 	Reserved *Reservation
+	// CancelCause is why a cancelled run was cancelled, "requested" or "budget"; empty when the source does not say.
+	CancelCause string
 }
 
 // ModelUsage is the tokens a run spent with one model.
@@ -107,6 +109,7 @@ type Run struct {
 	requested  time.Time
 	resumes    *Resume
 	push       *Push
+	cause      string
 	byModel    []ModelUsage
 	reserved   *Reservation
 }
@@ -145,9 +148,12 @@ func (r *Run) Warnings() []StackWarning { return append([]StackWarning(nil), r.w
 func (r *Run) Failure() *Failure        { return r.failure }
 
 // Push is what the workspace did with the branch of the clone, nil when no source says it.
-func (r *Run) Push() *Push    { return r.push }
-func (r *Run) ExitCode() *int { return r.exitCode }
-func (r *Run) Usage() *Usage  { return r.usage }
+func (r *Run) Push() *Push { return r.push }
+
+// CancelCause is why the run was cancelled, "requested" or "budget"; empty when no source said.
+func (r *Run) CancelCause() string { return r.cause }
+func (r *Run) ExitCode() *int      { return r.exitCode }
+func (r *Run) Usage() *Usage       { return r.usage }
 
 // UsageByModel returns a copy of the tokens of the run per model.
 func (r *Run) UsageByModel() []ModelUsage { return append([]ModelUsage(nil), r.byModel...) }
@@ -287,6 +293,9 @@ func (r *Run) Sync(s Snapshot) error {
 	if s.Push != nil {
 		v := *s.Push
 		r.push = &v
+	}
+	if s.CancelCause != "" {
+		r.cause = s.CancelCause
 	}
 	if len(s.UsageByModel) > 0 {
 		r.byModel = append([]ModelUsage(nil), s.UsageByModel...)

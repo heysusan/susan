@@ -152,6 +152,10 @@ spec:
                   type: string
                 cancelRequested:
                   type: boolean
+                cancellationCause:
+                  description: Why the cancellation was requested, `requested` (a client) or `budget` (the project went over its cap).
+                  type: string
+                  enum: [requested, budget]
                 reason:
                   type: string
                 field:

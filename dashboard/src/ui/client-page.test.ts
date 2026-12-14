@@ -17,6 +17,7 @@ import type { ForgeRepository } from '../domain/repositories';
 import { MercureConnection } from '../infrastructure/mercure-connection';
 import { type EventSourceLike, MercureFeed } from '../infrastructure/mercure-feed';
 import { configureBoard } from './board-services';
+import { configureBudget } from './budget-services';
 import { configureRepositories } from './repositories-services';
 import { configure } from './services';
 import './index';
@@ -88,6 +89,7 @@ async function mount(search: string, setup: (f: Fakes) => void = () => undefined
   const backlog = { list: (): Observable<readonly BacklogItem[]> => of(f.items) } as unknown as BacklogGateway;
   const kanban = new InMemoryKanban(backlog.list, () => null);
   configureBoard(new ChangeBoard(backlog, kanban, { estimate: () => NEVER }, clock), { changes: () => NEVER }, { visible$: of(false) }, { load: () => [], save: () => true });
+  configureBudget({ list: () => of([]), get: () => NEVER, setCaps: () => NEVER });
   configureRepositories(new RepositoryCatalog({ all: () => of(f.owned.repositories) }));
   S.configureClient(
     new ClientProfile(

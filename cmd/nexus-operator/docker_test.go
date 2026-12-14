@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -200,5 +201,97 @@ func TestDockerAPIOptionsCarryTheConfiguredProjects(t *testing.T) {
 	}
 	if want := []application.ProjectRepository{{Name: "local"}, {Name: "park", Repository: "gplanchat/park-app"}}; !reflect.DeepEqual(got, want) {
 		t.Errorf("Projects = %v, want %v", got, want)
+	}
+}
+
+// recordingSweeper records the passes the sweep timer calls, in order. Its EnforceBudgets fails on its first call. It
+// cancels the sweep when the third tick starts, so that the test sees two whole ticks.
+type recordingSweeper struct {
+	mu      sync.Mutex
+	calls   []string
+	ticks   int
+	enforce error
+	stop    context.CancelFunc
+}
+
+func (s *recordingSweeper) record(name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.calls = append(s.calls, name)
+}
+
+func (s *recordingSweeper) Schedule(context.Context) error {
+	s.mu.Lock()
+	s.ticks++
+	third := s.ticks == 3
+	s.mu.Unlock()
+	s.record("Schedule")
+	if third {
+		s.stop()
+	}
+	return nil
+}
+
+func (s *recordingSweeper) DetectLost(context.Context) ([]domain.RunID, error) {
+	s.record("DetectLost")
+	return nil, nil
+}
+
+func (s *recordingSweeper) EnforceBudgets(context.Context) error {
+	s.mu.Lock()
+	first := !slices.Contains(s.calls, "EnforceBudgets")
+	s.mu.Unlock()
+	s.record("EnforceBudgets")
+	if first {
+		return s.enforce
+	}
+	return nil
+}
+
+func (s *recordingSweeper) recorded() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.calls)
+}
+
+var errBudgetPassFailed = errors.New("the budget pass failed in the test")
+
+// Spec project-budget, « Stop at the first cap reached », « Cluster cost between two passes »: each sweep tick of the
+// docker engine runs the budget pass after the detection of lost runs; a failed pass is logged and the next tick runs.
+func TestSweepEnforcesBudgets(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	op := &recordingSweeper{enforce: errBudgetPassFailed, stop: cancel}
+	logs := &syncBuffer{}
+	done := make(chan struct{})
+	go func() {
+		sweep(ctx, op, time.Millisecond, slog.New(slog.NewTextHandler(logs, nil)))
+		close(done)
+	}()
+	<-done
+	if ctx.Err() == context.DeadlineExceeded {
+		t.Fatalf("the sweep did not reach its third tick : %v", op.recorded())
+	}
+	got := op.recorded()
+	want := []string{"Schedule", "DetectLost", "EnforceBudgets", "Schedule", "DetectLost", "EnforceBudgets", "Schedule"}
+	if len(got) < len(want) || !reflect.DeepEqual(got[:len(want)], want) {
+		t.Errorf("passes of the sweep = %v, want %v first", got, want)
+	}
+	if !strings.Contains(logs.String(), errBudgetPassFailed.Error()) {
+		t.Errorf("the failed budget pass is not logged : %s", logs.String())
+	}
+}
+
+// Spec project-budget, « Stop at the first cap reached », « Cluster cost between two passes »: the sweep interval of
+// the docker engine is at most one minute.
+func TestSweepAboveAMinuteFails(t *testing.T) {
+	var usage *UsageError
+	_, err := parseDocker(only(dockerSettings(t.TempDir(), map[string]string{"NEXUS_OPERATOR_SWEEP": "2m"})), files)
+	if !errors.As(err, &usage) || usage.Variable != "NEXUS_OPERATOR_SWEEP" {
+		t.Errorf("NEXUS_OPERATOR_SWEEP=2m : %v, want a UsageError naming NEXUS_OPERATOR_SWEEP", err)
+	}
+	cfg, err := parseDocker(only(dockerSettings(t.TempDir(), map[string]string{"NEXUS_OPERATOR_SWEEP": "60s"})), files)
+	if err != nil || cfg.Sweep != time.Minute {
+		t.Errorf("NEXUS_OPERATOR_SWEEP=60s : %v, %v, want one minute accepted", cfg.Sweep, err)
 	}
 }

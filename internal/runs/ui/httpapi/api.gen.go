@@ -17,10 +17,31 @@ import (
 	"github.com/oapi-codegen/runtime"
 )
 
+// Defines values for CancellationCause.
+const (
+	Budget    CancellationCause = "budget"
+	Requested CancellationCause = "requested"
+)
+
+// Valid indicates whether the value is a known member of the CancellationCause enum.
+func (e CancellationCause) Valid() bool {
+	switch e {
+	case Budget:
+		return true
+	case Requested:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ProblemCode.
 const (
 	ProblemCodeAgentCapReached         ProblemCode = "agent_cap_reached"
 	ProblemCodeAgentTypeForbidden      ProblemCode = "agent_type_forbidden"
+	ProblemCodeBudgetExhausted         ProblemCode = "budget_exhausted"
+	ProblemCodeBudgetInvalid           ProblemCode = "budget_invalid"
+	ProblemCodeBudgetUnreadable        ProblemCode = "budget_unreadable"
 	ProblemCodeChangeMissing           ProblemCode = "change_missing"
 	ProblemCodeChangeNotValid          ProblemCode = "change_not_valid"
 	ProblemCodeCrossSiteRequest        ProblemCode = "cross_site_request"
@@ -44,11 +65,13 @@ const (
 	ProblemCodeMissingParameter        ProblemCode = "missing_parameter"
 	ProblemCodeNoForgeRepository       ProblemCode = "no_forge_repository"
 	ProblemCodeNotInBacklog            ProblemCode = "not_in_backlog"
+	ProblemCodeOperatorRefused         ProblemCode = "operator_refused"
 	ProblemCodeOperatorUnauthorized    ProblemCode = "operator_unauthorized"
 	ProblemCodeOperatorUnreachable     ProblemCode = "operator_unreachable"
 	ProblemCodePreparationOutdated     ProblemCode = "preparation_outdated"
 	ProblemCodePreparationRefused      ProblemCode = "preparation_refused"
 	ProblemCodeProjectAlreadySet       ProblemCode = "project_already_set"
+	ProblemCodeProjectUnknown          ProblemCode = "project_unknown"
 	ProblemCodePullRequestNotReady     ProblemCode = "pull_request_not_ready"
 	ProblemCodePullRequestRefused      ProblemCode = "pull_request_refused"
 	ProblemCodePullRequestsUnavailable ProblemCode = "pull_requests_unavailable"
@@ -82,6 +105,12 @@ func (e ProblemCode) Valid() bool {
 	case ProblemCodeAgentCapReached:
 		return true
 	case ProblemCodeAgentTypeForbidden:
+		return true
+	case ProblemCodeBudgetExhausted:
+		return true
+	case ProblemCodeBudgetInvalid:
+		return true
+	case ProblemCodeBudgetUnreadable:
 		return true
 	case ProblemCodeChangeMissing:
 		return true
@@ -129,6 +158,8 @@ func (e ProblemCode) Valid() bool {
 		return true
 	case ProblemCodeNotInBacklog:
 		return true
+	case ProblemCodeOperatorRefused:
+		return true
 	case ProblemCodeOperatorUnauthorized:
 		return true
 	case ProblemCodeOperatorUnreachable:
@@ -138,6 +169,8 @@ func (e ProblemCode) Valid() bool {
 	case ProblemCodePreparationRefused:
 		return true
 	case ProblemCodeProjectAlreadySet:
+		return true
+	case ProblemCodeProjectUnknown:
 		return true
 	case ProblemCodePullRequestNotReady:
 		return true
@@ -347,6 +380,9 @@ func (e StepStatus) Valid() bool {
 	}
 }
 
+// CancellationCause Why a cancelled run was cancelled, when the source gives it (the operator): `requested` for a cancellation asked from the dashboard, `budget` when the budget cap of the project stopped it. Absent otherwise.
+type CancellationCause string
+
 // Problem Error in the RFC 9457 format. The detail field is for the developer of the client, not for the end user.
 type Problem struct {
 	// Cap Agent ticket cap of the sprint, present with the code agent_cap_reached.
@@ -359,7 +395,7 @@ type Problem struct {
 	// Items Identifiers of the items that carry the change, present with the code item_ambiguous.
 	Items *[]string `json:"items,omitempty"`
 
-	// Refusal Why the run was not started, present with `run_not_started` and `resume_failed`: what the operator said in its error document, or what the dashboard found when it read the repository of the project. `title` and `hint` are for the person who starts the run. Also present with the problems of the readiness and of the preparation of a repository (`repository_not_found`, `forge_unreachable`, `readiness_unavailable`, `preparation_outdated`, `preparation_refused`) and of the opening of a pull request (`pull_request_not_ready`, `pull_request_refused`, `pull_requests_unavailable`), with the codes `repository_unreadable`, `forge_access_denied`, `forge_unreachable`, `factory_runtime_file_too_large`, `readiness_unavailable`, `preparation_outdated`, `preparation_unanswered` and those of the operator route of the preparation.
+	// Refusal Why the run was not started, present with `run_not_started` and `resume_failed`: what the operator said in its error document, or what the dashboard found when it read the repository of the project. `title` and `hint` are for the person who starts the run. Also present with the codes of the budget routes when the operator answered with its error document, with the problems of the readiness and of the preparation of a repository (`repository_not_found`, `forge_unreachable`, `readiness_unavailable`, `preparation_outdated`, `preparation_refused`) and of the opening of a pull request (`pull_request_not_ready`, `pull_request_refused`, `pull_requests_unavailable`), with the codes `repository_unreadable`, `forge_access_denied`, `forge_unreachable`, `factory_runtime_file_too_large`, `readiness_unavailable`, `preparation_outdated`, `preparation_unanswered` and those of the operator route of the preparation.
 	Refusal *struct {
 		// Code Code of the operator, for example `credentials_missing`, or of the dashboard when it reads the stack of the project: `project_directory_not_loaded` (the dashboard has not read the list of the projects yet, right after a restart: retry in a few seconds), `repository_unreadable` (the forge answers 404 for the branch: the account of the dashboard cannot read the repository, or the branch does not exist), `forge_access_denied` (401 or 403), `forge_unreachable`, `factory_runtime_missing` (no `.awf/factory.json`, no `runtime` section or no Compose file in it), `factory_runtime_invalid`, `factory_runtime_file_missing`, `factory_runtime_file_too_large` (a file larger than 1 MiB), `factory_runtime_image_without_files`. For an item whose project is a repository `owner/name` that no cluster project holds yet, the dashboard prepares its project before the run (60 s at most) and the codes of that preparation are those of the operator, `repository_unknown`, `repository_external`, `repository_invalid`, `project_not_ready` (a step failed: retry to resume it), `forge_refused`, `admin_disabled`, and those of the dashboard, `project_preparation_unanswered` (no answer of the operator in time: retry in a minute) and `project_not_listed` (the prepared project is not in the list of the projects read again: retry in a few seconds).
 		Code  string `json:"code"`
@@ -379,6 +415,9 @@ type ProblemCode string
 
 // RunDetail defines model for RunDetail.
 type RunDetail struct {
+	// CancellationCause Why a cancelled run was cancelled, when the source gives it (the operator): `requested` for a cancellation asked from the dashboard, `budget` when the budget cap of the project stopped it. Absent otherwise.
+	CancellationCause *CancellationCause `json:"cancellation_cause,omitempty"`
+
 	// DurationMs Duration of the run, computed up to the time of the response while it is not finished.
 	DurationMs int `json:"durationMs"`
 
@@ -465,6 +504,9 @@ type RunStatus string
 
 // RunSummary defines model for RunSummary.
 type RunSummary struct {
+	// CancellationCause Why a cancelled run was cancelled, when the source gives it (the operator): `requested` for a cancellation asked from the dashboard, `budget` when the budget cap of the project stopped it. Absent otherwise.
+	CancellationCause *CancellationCause `json:"cancellation_cause,omitempty"`
+
 	// DurationMs Duration of the run, computed up to the time of the response while it is not finished.
 	DurationMs int        `json:"durationMs"`
 	FinishedAt *time.Time `json:"finishedAt"`

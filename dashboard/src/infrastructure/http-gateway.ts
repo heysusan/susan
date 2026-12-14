@@ -26,6 +26,7 @@ const toRun = (r: Schemas['RunSummary'] & Partial<Pick<Schemas['RunDetail'], 'st
   ...(r.requestedAt === undefined ? {} : { requestedAt: new Date(r.requestedAt) }),
   ...(r.resumes === undefined ? {} : { resumes: r.resumes }),
   ...(r.resumedBy === undefined ? {} : { resumedBy: { run: r.resumedBy.run, requestedAt: date(r.resumedBy.requestedAt ?? null) } }),
+  ...(r.cancellation_cause === undefined ? {} : { cancelCause: r.cancellation_cause }),
 });
 
 /** Driven Adapter : lit l'API décrite par api/openapi.yaml. */

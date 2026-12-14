@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { COLUMNS } from '../domain/board';
-import { ACTION, BLOCKED, COLUMN, formatRelative, ITEM_STATUS } from './labels';
+import type { Run } from '../domain/run';
+import { ACTION, BLOCKED, BUDGET_STATE, COLUMN, formatRelative, ITEM_STATUS, runStatus, STOPPED_FOR_BUDGET } from './labels';
 
 const shown = (s: { glyph: string; label: string }): string => `${s.glyph} ${s.label}`;
 
@@ -72,5 +73,36 @@ describe('Relative time', () => {
     expect(formatRelative(before(10 * 86_400_000), now)).toBe('il y a 10 jours');
     expect(formatRelative(before(60 * 86_400_000), now)).toBe('il y a 2 mois');
     expect(formatRelative(before(400 * 86_400_000), now)).toBe("l’année dernière");
+  });
+});
+
+describe('Budget labels', () => {
+  it('gives each budget state a glyph and a French label', () => {
+    expect(Object.fromEntries(Object.entries(BUDGET_STATE).map(([state, s]) => [state, s.label]))).toEqual({
+      ok: 'Dans le budget',
+      warning: 'Attention',
+      exhausted: 'Plafond atteint',
+      unset: 'Aucun plafond',
+    });
+    for (const s of Object.values(BUDGET_STATE)) {
+      expect(s.glyph.trim()).not.toBe('');
+    }
+  });
+
+  it('marks an item stopped for budget as « Arrêté pour budget » with a glyph', () => {
+    expect(STOPPED_FOR_BUDGET.label).toBe('Arrêté pour budget');
+    expect(STOPPED_FOR_BUDGET.glyph.trim()).not.toBe('');
+  });
+});
+
+describe('runStatus', () => {
+  const run = (over: Partial<Run>): Run => ({
+    id: 'r1', workflow: 'apply-change', project: 'acme', workflowReadable: false, status: 'cancelled',
+    startedAt: new Date(0), finishedAt: new Date(1), steps: [], ...over,
+  });
+
+  it('reads « Annulé · budget » for a run cancelled for budget (scenario « Run list »)', () => {
+    expect(runStatus(run({ cancelCause: 'budget' }))).toEqual({ glyph: '–', label: 'Annulé · budget', css: 'status-cancelled' });
+    expect(runStatus(run({ cancelCause: 'requested' })).label).toBe('Annulé');
   });
 });

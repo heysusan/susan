@@ -185,8 +185,8 @@ const REQUESTS_INDEX = PAGES.findIndex((p) => p.id === 'requests');
  * <nexus-shell current="dashboard|editor|requests|backlog|board|clients|costs|servers" crumb="…"> : la structure commune des pages, c'est-à-dire la barre
  * latérale (logo, navigation), la barre du haut (fil d'Ariane, titre) et la zone de contenu.
  *
- * Le contenu par défaut est le corps de la page (un `<main>` y prend la hauteur restante). `crumb` désigne un run : le fil
- * d'Ariane et le titre finissent par « Run » suivi de sa valeur.
+ * Le contenu par défaut est le corps de la page (un `<main>` y prend la hauteur restante). Sur le tableau de bord, `crumb` désigne un run :
+ * le fil d'Ariane et le titre finissent par « Run » suivi de sa valeur. Sur toute autre page, ils finissent par `crumb` tel quel.
  *
  * `subject` names what a page of the section shows, such as a client: the segment of the section links to its page, and the
  * trail and the heading end with the subject, in mono.
@@ -509,7 +509,7 @@ export class AppShellElement extends ReactiveElement<ShellState> {
     const trail: { text: string; href?: string }[] = [
       { text: this.crumbRoot },
       ...(page ? [named ? { text: page.title, href: page.href } : { text: page.title }] : []),
-      ...(crumb !== null ? [{ text: `Run ${crumb}` }] : []),
+      ...(crumb !== null ? [{ text: current === 'dashboard' ? `Run ${crumb}` : crumb }] : []),
       ...(named ? [{ text: subject }] : []),
     ];
     // the counter renders too: the trail nodes stay in place while their text and links do not change

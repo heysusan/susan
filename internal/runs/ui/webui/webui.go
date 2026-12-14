@@ -26,7 +26,7 @@ const (
 )
 
 // pages are the addresses of the pages other than the dashboard, with the file that holds each of them.
-var pages = map[string]string{"/editor": "/editor.html", "/servers": "/servers.html", "/requests": "/requests.html", "/backlog": "/backlog.html", "/costs": "/costs.html", "/board": "/board.html", "/clients": "/clients.html", "/client": "/client.html"}
+var pages = map[string]string{"/editor": "/editor.html", "/servers": "/servers.html", "/requests": "/requests.html", "/backlog": "/backlog.html", "/costs": "/costs.html", "/board": "/board.html", "/clients": "/clients.html", "/client": "/client.html", "/budget": "/budget.html"}
 
 // runPage holds the page of one run, served at "/runs/<id>" for an identifier of one segment.
 const runPage = "/run.html"
@@ -44,7 +44,7 @@ var forgeMarker = []byte(`data-forge-url=""`)
 // localWritesMarker is the attribute the HTML sources carry on <html>; Pages sets it to true on a loopback host.
 var localWritesMarker = []byte(`data-local-writes="false"`)
 
-// Handler serves the frontend: the dashboard at "/", the workflow editor at "/editor" and the AWF servers at "/servers", the requests to answer at "/requests", the backlog at "/backlog", the costs at "/costs", the change board at "/board", the clients at "/clients" and the page of a client at "/client".
+// Handler serves the frontend: the dashboard at "/", the workflow editor at "/editor" and the AWF servers at "/servers", the requests to answer at "/requests", the backlog at "/backlog", the costs at "/costs", the change board at "/board", the clients at "/clients", the page of a client at "/client" and the budget at "/budget".
 // It serves the Solo edition: the Caddy module has no edition setting.
 func Handler() (http.Handler, error) {
 	files, err := fs.Sub(dist, "dist")
@@ -54,7 +54,7 @@ func Handler() (http.Handler, error) {
 	return Pages(http.FileServerFS(files), Solo, "", "", false), nil
 }
 
-// Pages answers the short address of each page ("/editor", "/servers", "/requests", "/backlog", "/costs", "/board", "/clients", "/client", "/runs/<id>") with its file, and passes every other
+// Pages answers the short address of each page ("/editor", "/servers", "/requests", "/backlog", "/costs", "/board", "/clients", "/client", "/budget", "/runs/<id>") with its file, and passes every other
 // request to files. It lets a binary that serves the built frontend from a folder have the same addresses as the one that embeds it.
 // Each page ("/" included) is served with the data-edition attribute of edition, so that its first paint has the right colours,
 // and with the data-mercure-hub attribute of hubURL, escaped for HTML; an empty hubURL leaves the default address. Its

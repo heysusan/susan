@@ -149,6 +149,7 @@ type factsRun struct {
 	kind            projdomain.RunKind
 	workflow, state string
 	missing         bool
+	cause           string // the cause of its cancellation at the operator
 }
 
 // factsOf links the runs to item-1, each its own root, and computes the facts of item-1.
@@ -158,6 +159,9 @@ func factsOf(t *testing.T, op *fakeOp, runs []factsRun) (projdomain.Evidence, er
 	for _, r := range runs {
 		if !r.missing {
 			op.add(r.id, "p", r.workflow, r.state)
+			info := op.runs[r.id]
+			info.CancelCause = r.cause
+			op.runs[r.id] = info
 		}
 		if err := store.Links().Link(context.Background(), projdomain.RunID(r.id), "item-1", projdomain.RunID(r.id), r.kind); err != nil {
 			t.Fatal(err)
@@ -278,6 +282,86 @@ func TestFactsOldLinks(t *testing.T) {
 			t.Errorf("kind of the link = %q, want empty", kind)
 		}
 	})
+}
+
+const (
+	applyFlow   = "openspec-tdd/flow-apply"
+	proposeFlow = "openspec-tdd/flow-propose"
+)
+
+// wantFacts runs the facts of item-1 over runs and compares the mark and Started.
+func wantFacts(t *testing.T, runs []factsRun, stopped, started bool) {
+	t.Helper()
+	got, err := factsOf(t, newOp(), runs)
+	if err != nil {
+		t.Fatalf("err = %v, want none", err)
+	}
+	if got.StoppedForBudget != stopped || got.Started != started {
+		t.Errorf("StoppedForBudget = %v, Started = %v; want %v, %v", got.StoppedForBudget, got.Started, stopped, started)
+	}
+}
+
+// Spec project-items, requirement "Item of a run stopped for budget", scenarios "Run of a confirmed item stopped for budget"
+// and "Run of an item not confirmed stopped for budget".
+func TestFactsStoppedForBudgetLastRun(t *testing.T) {
+	wantFacts(t, []factsRun{{id: "r1", kind: projdomain.WorkRun, workflow: applyFlow, state: "cancelled", cause: "budget"}}, true, false)
+}
+
+// Scenario "Agent that never confirms": a run cancelled for budget that ends lost keeps the mark.
+func TestFactsStoppedForBudgetLostRun(t *testing.T) {
+	wantFacts(t, []factsRun{{id: "r1", kind: projdomain.WorkRun, workflow: applyFlow, state: "lost", cause: "budget"}}, true, false)
+}
+
+// Scenario "Run cancelled by a person": the status is computed as before, without the mark.
+func TestFactsStoppedForBudgetNotForARequestedCancel(t *testing.T) {
+	wantFacts(t, []factsRun{{id: "r1", kind: projdomain.WorkRun, workflow: applyFlow, state: "cancelled", cause: "requested"}}, false, true)
+}
+
+// Scenario "New run after a change of the cap".
+func TestFactsStoppedForBudgetThenANewRun(t *testing.T) {
+	wantFacts(t, []factsRun{
+		{id: "r1", kind: projdomain.WorkRun, workflow: applyFlow, state: "cancelled", cause: "budget"},
+		{id: "r2", kind: projdomain.WorkRun, workflow: applyFlow, state: "running"},
+	}, false, true)
+}
+
+// Scenario "Earlier run that started".
+func TestFactsStoppedForBudgetKeepsAnEarlierStart(t *testing.T) {
+	wantFacts(t, []factsRun{
+		{id: "r1", kind: projdomain.WorkRun, workflow: applyFlow, state: "completed"},
+		{id: "r2", kind: projdomain.WorkRun, workflow: applyFlow, state: "cancelled", cause: "budget"},
+	}, true, true)
+}
+
+// Scenario "Drafting run after a run stopped for budget".
+func TestFactsStoppedForBudgetIgnoresDraftingLinks(t *testing.T) {
+	t.Run("a drafting run that left the queue after a run stopped for budget keeps the mark and does not start the item", func(t *testing.T) {
+		wantFacts(t, []factsRun{
+			{id: "r1", kind: projdomain.WorkRun, workflow: applyFlow, state: "cancelled", cause: "budget"},
+			{id: "r2", kind: projdomain.DraftingRun, workflow: proposeFlow, state: "completed"},
+		}, true, false)
+	})
+	t.Run("a drafting run cancelled for budget alone gives no mark and does not start the item", func(t *testing.T) {
+		wantFacts(t, []factsRun{{id: "r1", kind: projdomain.DraftingRun, workflow: proposeFlow, state: "cancelled", cause: "budget"}}, false, false)
+	})
+}
+
+// Scenario "Drafting run after a run stopped for budget", with a link stored before the kind: it is classified as a drafting
+// run and ignored.
+func TestFactsStoppedForBudgetUnclassifiedLink(t *testing.T) {
+	wantFacts(t, []factsRun{
+		{id: "r1", kind: projdomain.WorkRun, workflow: applyFlow, state: "cancelled", cause: "budget"},
+		{id: "r2", workflow: proposeFlow, state: "running"},
+	}, true, false)
+}
+
+// Scenario "Earlier run that started", with an old link the operator does not list: it counts as started and never as the
+// last run.
+func TestFactsStoppedForBudgetLegacyLinkNotFound(t *testing.T) {
+	wantFacts(t, []factsRun{
+		{id: "r1", missing: true},
+		{id: "r2", kind: projdomain.WorkRun, workflow: applyFlow, state: "cancelled", cause: "budget"},
+	}, true, true)
 }
 
 // oldLink links run to item-1 with an empty kind, as a link stored before the migration, and lists it at the operator unless

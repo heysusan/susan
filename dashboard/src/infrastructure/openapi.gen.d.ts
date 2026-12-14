@@ -746,6 +746,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/budgets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Reads the budget of every project the operator serves
+         * @description One entry per project, as the operator gives it: its `reading`, or the `error` that prevents it (`budget_unreadable`). One unreadable project does not hide the others.
+         */
+        get: operations["listBudgets"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{name}/budget": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Reads the budget of a project for the current month */
+        get: operations["getBudget"];
+        /**
+         * Replaces the monthly caps of a project
+         * @description Sends the caps to the operator, which records each changed cap in the history. A cap already reached stops the open runs of the project.
+         */
+        put: operations["setBudget"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -778,7 +819,13 @@ export interface components {
             finishedAt: string | null;
             /** @description Duration of the run, computed up to the time of the response while it is not finished. */
             durationMs: number;
+            cancellation_cause?: components["schemas"]["CancellationCause"];
         };
+        /**
+         * @description Why a cancelled run was cancelled, when the source gives it (the operator): `requested` for a cancellation asked from the dashboard, `budget` when the budget cap of the project stopped it. Absent otherwise.
+         * @enum {string}
+         */
+        CancellationCause: "requested" | "budget";
         RunDetail: components["schemas"]["RunSummary"] & {
             /** @description Steps in execution order. */
             steps: components["schemas"]["Step"][];
@@ -1003,7 +1050,7 @@ export interface components {
              * @description Stable machine-readable code.
              * @enum {string}
              */
-            code: "run_not_found" | "invalid_request" | "internal_error" | "server_not_found" | "invalid_server_name" | "invalid_server_url" | "server_name_taken" | "server_url_taken" | "workflow_not_found" | "run_has_no_server" | "server_not_registered" | "server_unreachable" | "item_not_found" | "invalid_item" | "request_not_found" | "invalid_ask" | "request_already_answered" | "resume_failed" | "request_not_answered" | "not_in_backlog" | "change_not_valid" | "change_missing" | "no_forge_repository" | "human_only" | "agent_type_forbidden" | "agent_cap_reached" | "unauthorized" | "invalid_webhook" | "state_not_found" | "run_not_started" | "unknown_status" | "cross_site_request" | "sign_in_required" | "route_not_relayed" | "operator_unreachable" | "operator_unauthorized" | "item_ambiguous" | "item_mismatch" | "invalid_month" | "run_finished" | "missing_parameter" | "run_active" | "project_already_set" | "item_closed" | "invalid_cursor" | "invalid_filter" | "milestone_unknown" | "repository_not_found" | "forge_unreachable" | "readiness_unavailable" | "preparation_outdated" | "preparation_refused" | "pull_request_not_ready" | "pull_request_refused" | "pull_requests_unavailable";
+            code: "run_not_found" | "invalid_request" | "internal_error" | "server_not_found" | "invalid_server_name" | "invalid_server_url" | "server_name_taken" | "server_url_taken" | "workflow_not_found" | "run_has_no_server" | "server_not_registered" | "server_unreachable" | "item_not_found" | "invalid_item" | "request_not_found" | "invalid_ask" | "request_already_answered" | "resume_failed" | "request_not_answered" | "not_in_backlog" | "change_not_valid" | "change_missing" | "no_forge_repository" | "human_only" | "agent_type_forbidden" | "agent_cap_reached" | "unauthorized" | "invalid_webhook" | "state_not_found" | "run_not_started" | "unknown_status" | "cross_site_request" | "sign_in_required" | "route_not_relayed" | "operator_unreachable" | "operator_unauthorized" | "item_ambiguous" | "item_mismatch" | "invalid_month" | "run_finished" | "missing_parameter" | "run_active" | "project_already_set" | "item_closed" | "invalid_cursor" | "invalid_filter" | "milestone_unknown" | "repository_not_found" | "forge_unreachable" | "readiness_unavailable" | "preparation_outdated" | "preparation_refused" | "pull_request_not_ready" | "pull_request_refused" | "pull_requests_unavailable" | "budget_exhausted" | "budget_unreadable" | "budget_invalid" | "project_unknown" | "operator_refused";
             detail?: string;
             /** @description Identifiers of the items that carry the change, present with the code item_ambiguous. */
             items?: string[];
@@ -1011,7 +1058,7 @@ export interface components {
             run?: string;
             /** @description Agent ticket cap of the sprint, present with the code agent_cap_reached. */
             cap?: number;
-            /** @description Why the run was not started, present with `run_not_started` and `resume_failed`: what the operator said in its error document, or what the dashboard found when it read the repository of the project. `title` and `hint` are for the person who starts the run. Also present with the problems of the readiness and of the preparation of a repository (`repository_not_found`, `forge_unreachable`, `readiness_unavailable`, `preparation_outdated`, `preparation_refused`) and of the opening of a pull request (`pull_request_not_ready`, `pull_request_refused`, `pull_requests_unavailable`), with the codes `repository_unreadable`, `forge_access_denied`, `forge_unreachable`, `factory_runtime_file_too_large`, `readiness_unavailable`, `preparation_outdated`, `preparation_unanswered` and those of the operator route of the preparation. */
+            /** @description Why the run was not started, present with `run_not_started` and `resume_failed`: what the operator said in its error document, or what the dashboard found when it read the repository of the project. `title` and `hint` are for the person who starts the run. Also present with the codes of the budget routes when the operator answered with its error document, with the problems of the readiness and of the preparation of a repository (`repository_not_found`, `forge_unreachable`, `readiness_unavailable`, `preparation_outdated`, `preparation_refused`) and of the opening of a pull request (`pull_request_not_ready`, `pull_request_refused`, `pull_requests_unavailable`), with the codes `repository_unreadable`, `forge_access_denied`, `forge_unreachable`, `factory_runtime_file_too_large`, `readiness_unavailable`, `preparation_outdated`, `preparation_unanswered` and those of the operator route of the preparation. */
             refusal?: {
                 /** @description Code of the operator, for example `credentials_missing`, or of the dashboard when it reads the stack of the project: `project_directory_not_loaded` (the dashboard has not read the list of the projects yet, right after a restart: retry in a few seconds), `repository_unreadable` (the forge answers 404 for the branch: the account of the dashboard cannot read the repository, or the branch does not exist), `forge_access_denied` (401 or 403), `forge_unreachable`, `factory_runtime_missing` (no `.awf/factory.json`, no `runtime` section or no Compose file in it), `factory_runtime_invalid`, `factory_runtime_file_missing`, `factory_runtime_file_too_large` (a file larger than 1 MiB), `factory_runtime_image_without_files`. For an item whose project is a repository `owner/name` that no cluster project holds yet, the dashboard prepares its project before the run (60 s at most) and the codes of that preparation are those of the operator, `repository_unknown`, `repository_external`, `repository_invalid`, `project_not_ready` (a step failed: retry to resume it), `forge_refused`, `admin_disabled`, and those of the dashboard, `project_preparation_unanswered` (no answer of the operator in time: retry in a minute) and `project_not_listed` (the prepared project is not in the list of the projects read again: retry in a few seconds). */
                 code: string;
@@ -1060,6 +1107,8 @@ export interface components {
             status: components["schemas"]["ItemStatus"];
             /** @description True while an item that blocks this one is not finished. A flag, not a status. */
             blocked: boolean;
+            /** @description True when the last run of the item, drafting runs excepted, was cancelled for budget. A mark, not a status. */
+            stopped_for_budget: boolean;
             /** @description Runs linked to the item, in link order, resumptions included. Empty when no run has started. */
             runs: string[];
             /** @description Progress of the change read on the forge; absent for an item without change or without project. */
@@ -1284,6 +1333,78 @@ export interface components {
                 /** Format: int64 */
                 tokens: number;
             } | null;
+        };
+        BudgetList: {
+            budgets: components["schemas"]["BudgetEntry"][];
+        };
+        /** @description A project and either its `reading` or the `error` that prevents it. */
+        BudgetEntry: {
+            project: string;
+            reading?: components["schemas"]["BudgetReading"];
+            /** @description What the operator said of the spend it cannot read; `title` and `hint` are for the person. */
+            error?: {
+                /** @description Code of the operator, for example `budget_unreadable`. */
+                code: string;
+                title: string;
+                hint: string;
+            };
+        };
+        BudgetReading: {
+            project: string;
+            /**
+             * Format: date-time
+             * @description The last second of the current month, in UTC.
+             */
+            month_end: string;
+            tokens: components["schemas"]["CapReading"];
+            euros: components["schemas"]["CapReading"];
+            /** @description The runs cancelled for budget during the month. */
+            cancelled_runs: string[];
+            /** @description The changes of the caps, newest first. */
+            history: components["schemas"]["CapChange"][];
+        };
+        /** @description The reading of one cap. Amounts are tokens, or micros of a euro for `euros`. */
+        CapReading: {
+            /** Format: int64 */
+            spent: number;
+            /**
+             * Format: int64
+             * @description Null when the cap is unset.
+             */
+            cap: number | null;
+            /**
+             * Format: int64
+             * @description The cap minus the spend; below zero after an overrun.
+             */
+            remaining: number;
+            /** @description The spend as a percentage of the cap. */
+            share: number;
+            /** @enum {string} */
+            state: "unset" | "ok" | "warning" | "exhausted";
+        };
+        /** @description The monthly caps of a project; null unsets a cap. The dashboard records the author itself. */
+        CapsUpdate: {
+            /**
+             * Format: int64
+             * @description Monthly cap in tokens; null unsets it.
+             */
+            tokens?: number | null;
+            /**
+             * Format: int64
+             * @description Monthly cap in micros of a euro; null unsets it.
+             */
+            euros_micros?: number | null;
+        };
+        CapChange: {
+            /** Format: date-time */
+            at: string;
+            author: string;
+            /** @enum {string} */
+            kind: "tokens" | "euros";
+            /** Format: int64 */
+            old: number | null;
+            /** Format: int64 */
+            new: number | null;
         };
         ItemCreation: {
             type: components["schemas"]["ItemType"];
@@ -1513,6 +1634,33 @@ export interface components {
         };
         /** @description The server could not process the request; the cause is in its logs. */
         InternalError: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description The operator serves no project of this name (`project_unknown`). */
+        ProjectUnknown: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description The operator answered the budget request with another error (`operator_refused`); `refusal` gives it. */
+        OperatorRefused: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description The operator cannot read the spend of the project (`budget_unreadable`). */
+        BudgetUnreadable: {
             headers: {
                 [name: string]: unknown;
             };
@@ -3359,6 +3507,112 @@ export interface operations {
                 };
             };
             500: components["responses"]["InternalError"];
+        };
+    };
+    listBudgets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The budgets of the projects. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BudgetList"];
+                };
+            };
+            500: components["responses"]["InternalError"];
+            502: components["responses"]["OperatorRefused"];
+            503: components["responses"]["BudgetUnreadable"];
+        };
+    };
+    getBudget: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The reading of the caps, the runs cancelled for budget this month and the history of the changes. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BudgetReading"];
+                };
+            };
+            404: components["responses"]["ProjectUnknown"];
+            500: components["responses"]["InternalError"];
+            502: components["responses"]["OperatorRefused"];
+            503: components["responses"]["BudgetUnreadable"];
+        };
+    };
+    setBudget: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CapsUpdate"];
+            };
+        };
+        responses: {
+            /** @description The budget after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BudgetReading"];
+                };
+            };
+            /** @description The body is missing or malformed. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A browser sends the request from another site (`cross_site_request`), or the request is off a loopback host while the dashboard is not behind the sign-in (`sign_in_required`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            404: components["responses"]["ProjectUnknown"];
+            /** @description A cap is zero or less (`budget_invalid`); nothing changes. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            500: components["responses"]["InternalError"];
+            502: components["responses"]["OperatorRefused"];
+            503: components["responses"]["BudgetUnreadable"];
         };
     };
 }

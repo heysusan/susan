@@ -642,3 +642,59 @@ func TestTheDetailOfARunShowsItsPushAndTheOutputOfItsFailedSteps(t *testing.T) {
 		t.Errorf("push = %+v", got.Push)
 	}
 }
+
+// Spec dashboard-ui « Card of an item stopped for budget », scenario « Run list »: the runs routes carry the cause
+// of a cancellation, so the dashboard can read « Annulé · budget ».
+func TestRunReadCarriesTheCancelCause(t *testing.T) {
+	repo := memory.NewRepository()
+	for _, s := range []domain.Snapshot{
+		{ID: "budget", Project: "park", FromOperator: true, Status: domain.RunCancelled, StartedAt: t0, FinishedAt: t0.Add(time.Minute), CancelCause: "budget"},
+		{ID: "asked", Project: "park", FromOperator: true, Status: domain.RunCancelled, StartedAt: t0, FinishedAt: t0.Add(time.Minute), CancelCause: "requested"},
+		{ID: "done", Project: "park", FromOperator: true, Status: domain.RunCompleted, StartedAt: t0, FinishedAt: t0.Add(time.Minute)},
+	} {
+		run, err := domain.Open(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = repo.Save(context.Background(), run)
+	}
+	f := setup(t, repo, application.SourceStatus{})
+
+	for id, cause := range map[string]string{"budget": "budget", "asked": "requested"} {
+		want := `"cancellation_cause":"` + cause + `"`
+		t.Run("the detail of a run cancelled with the cause "+cause, func(t *testing.T) {
+			_, _, body := get(t, f.handler, "/runs/"+id)
+			assertMatches(t, runDetail, body)
+			if !strings.Contains(string(body), want) {
+				t.Errorf("%s misses %s", body, want)
+			}
+		})
+	}
+	t.Run("the list of runs shows a run cancelled for budget with its cause", func(t *testing.T) {
+		_, _, body := get(t, f.handler, "/runs?status=cancelled")
+		var got struct {
+			Items []struct {
+				ID    string  `json:"id"`
+				Cause *string `json:"cancellation_cause"`
+			} `json:"items"`
+		}
+		if err := json.Unmarshal(body, &got); err != nil {
+			t.Fatal(err)
+		}
+		causes := map[string]string{}
+		for _, it := range got.Items {
+			if it.Cause != nil {
+				causes[it.ID] = *it.Cause
+			}
+		}
+		if causes["budget"] != "budget" || causes["asked"] != "requested" {
+			t.Errorf("causes = %v in %s", causes, body)
+		}
+	})
+	t.Run("a run never cancelled carries no cause", func(t *testing.T) {
+		_, _, body := get(t, f.handler, "/runs/done")
+		if strings.Contains(string(body), "cancellation_cause") {
+			t.Errorf("a completed run shows %s", body)
+		}
+	})
+}

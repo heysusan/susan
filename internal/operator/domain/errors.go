@@ -31,3 +31,17 @@ type InvalidSnapshotError struct{ Field string }
 func (*InvalidSnapshotError) Error() string {
 	return "The stored run contradicts its state, so the operator does not restore it."
 }
+
+// InvalidCapError means a monthly cap is set to zero. Kind names the cap.
+type InvalidCapError struct{ Kind CapKind }
+
+func (*InvalidCapError) Error() string {
+	return "A monthly cap must be greater than zero, or unset."
+}
+
+// InvalidBudgetError reports a stored budget that contradicts the model. Field names the first field that does.
+type InvalidBudgetError struct{ Field string }
+
+func (*InvalidBudgetError) Error() string {
+	return "The stored budget contradicts the model, so the operator does not restore it."
+}

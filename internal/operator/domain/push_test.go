@@ -47,7 +47,7 @@ func TestAPushThatSentNothingOrACancelledRunKeepsItsState(t *testing.T) {
 		}
 	}
 	r := running(t)
-	if _, err := r.Cancel(time.Now()); err != nil {
+	if _, err := r.Cancel(time.Now(), domain.CancelRequested); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.Finish(domain.Outcome{ExitCode: -1, Cancelled: true, Push: &domain.Push{Status: domain.PushRejected, Branch: "feature/y"}}, time.Now()); err != nil {

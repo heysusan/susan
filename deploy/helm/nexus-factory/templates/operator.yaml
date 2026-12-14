@@ -282,6 +282,14 @@ spec:
             - { name: NEXUS_OPERATOR_REGISTRY, value: {{ .name | quote }} }
             - { name: NEXUS_OPERATOR_REGISTRY_URL, value: {{ .url | quote }} }
             {{- end }}{{ end }}
+            {{- with .Values.dashboard.costs }}
+            {{- if hasKey . "coreHourEur" }}
+            - { name: NEXUS_OPERATOR_CORE_HOUR_EUR, value: {{ .coreHourEur | toString | quote }} }
+            {{- end }}
+            {{- if hasKey . "gibHourEur" }}
+            - { name: NEXUS_OPERATOR_GIB_HOUR_EUR, value: {{ .gibHourEur | toString | quote }} }
+            {{- end }}
+            {{- end }}
           securityContext:
             runAsNonRoot: true
             readOnlyRootFilesystem: true
