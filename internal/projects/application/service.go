@@ -122,9 +122,11 @@ func (s *Service) Deposit(ctx context.Context, c DepositCommand) (request *domai
 	if err != nil {
 		return nil, false, &StorageError{Op: "deposit a request", Err: err}
 	}
+	asked := s.Now()
 	request, err = domain.NewRequest(domain.RequestSpec{
 		ID: id, Item: c.Item, Run: c.Run, QuestionID: c.QuestionID, Kind: c.Kind, Question: c.Question, Options: c.Options,
-		Recommended: c.Recommended, ResumeStep: c.ResumeStep, Sequence: len(previous) + 1, Deadline: s.Now().Add(delay),
+		Recommended: c.Recommended, ResumeStep: c.ResumeStep, Sequence: len(previous) + 1, Deadline: asked.Add(delay),
+		AskedAt: asked,
 	})
 	if err != nil {
 		return nil, false, err
@@ -219,7 +221,7 @@ func (s *Service) Answer(ctx context.Context, id domain.RequestID, response stri
 	s.answering.Lock()
 	request, found, err := s.Requests.Find(ctx, id)
 	if err == nil && found {
-		if err = request.Answer(response); err == nil {
+		if err = request.Answer(response, s.Now()); err == nil {
 			err = s.Requests.Save(ctx, request)
 			if err != nil {
 				err = &StorageError{Op: "answer a request", Err: err}

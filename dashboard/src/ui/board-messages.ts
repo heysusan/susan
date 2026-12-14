@@ -7,7 +7,7 @@ import { WORKFLOW_OF, type ActionOffer, type BoardAction, type Column, type Disa
 import { formatEuros, formatTokens } from '../domain/costs';
 import { backlogFailure, UNTYPED_NAME } from './backlog-messages';
 import type { RunCause, RunProgress } from '../domain/kanban';
-import { ACTION, STATUS } from './labels';
+import { ACTION, actionLabel, STATUS } from './labels';
 
 /** What brings a card into each column, shown when the column is empty. */
 export const EMPTY_COLUMN: Record<Column, string> = {
@@ -28,13 +28,13 @@ const openTasks = (count: number): string => (count === 1 ? '1 tâche encore ouv
 export function disabledReason(reason: DisabledReason, offer: ActionOffer, item: BacklogItem): string {
   switch (reason) {
     case 'no-project':
-      return `Cette idée n'a pas de projet : le run ne sait pas dans quel dépôt travailler. Attribuez-lui un projet ci-dessous, puis cliquez sur « ${ACTION[offer.action]} ».`;
+      return `Cette idée n'a pas de projet : le run ne sait pas dans quel dépôt travailler. Attribuez-lui un projet ci-dessous, puis cliquez sur « ${actionLabel(offer.action)} ».`;
     case 'open-tasks':
-      return `Le change a ${openTasks(offer.openTasks)} dans tasks.md. Terminez-les avec « Tout réaliser », puis cliquez sur « ${ACTION[offer.action]} ».`;
+      return `Le change a ${openTasks(offer.openTasks)} dans tasks.md. Terminez-les avec « Tout réaliser », puis cliquez sur « ${actionLabel(offer.action)} ».`;
     case 'no-tasks':
       return "Aucune tâche numérotée n'a été lue dans le tasks.md du change. Vérifiez que tasks.md existe sur la branche du change et que ses tâches sont numérotées.";
     case 'drafting-branch-left':
-      return `La branche ${branch(item)} existe encore alors que l'acceptation est sur main. Si elle porte une mise à jour des spécifications, fusionnez-la sur la forge ; supprimez-la ensuite, puis cliquez de nouveau sur « ${ACTION[offer.action]} ».`;
+      return `La branche ${branch(item)} existe encore alors que l'acceptation est sur main. Si elle porte une mise à jour des spécifications, fusionnez-la sur la forge ; supprimez-la ensuite, puis cliquez de nouveau sur « ${actionLabel(offer.action)} ».`;
     case 'review-not-in-runs':
       return `La relecture ne se lance pas encore depuis le tableau : elle vous pose ses remarques bloquantes, et le tableau ne les affiche pas encore. Lancez /flow:review ${item.change ?? ''} depuis Claude Code, puis cliquez sur « Accepter ».`;
     case 'untyped-name':
@@ -95,7 +95,7 @@ export const RUN_ACTIVE =
 /** The refusal of the operator for a launch: its title, then what to do. */
 export function launchNotStarted(action: BoardAction, refusal: OperatorRefusal | null): string {
   return refusal === null
-    ? `Le run n'a pas démarré : l'opérateur l'a refusé sans en donner la raison. Consultez ses journaux, puis cliquez de nouveau sur « ${ACTION[action]} ».`
+    ? `Le run n'a pas démarré : l'opérateur l'a refusé sans en donner la raison. Consultez ses journaux, puis cliquez de nouveau sur « ${actionLabel(action)} ».`
     : `Le run n'a pas démarré. ${refusal.title.replace(/\.$/, '')}. ${refusal.hint}`;
 }
 
@@ -239,3 +239,23 @@ export const tasksLine = (done: number, total: number): string => `${done} ${don
 /** The value of the bar of the steps of a run, read by a screen reader. */
 export const stepsDoneText = (done: number, total: number): string =>
   `${done} ${done <= 1 ? 'étape terminée' : 'étapes terminées'} sur ${total}`;
+/** The texts of the answer mode of the discussion panel (design D6 of run-conversation). */
+export const ANSWER_RECORDED = 'Votre réponse est enregistrée. Le run reprend.';
+
+export const NO_OPEN_QUESTION = 'La question de ce run a une réponse. Le run reprend ou a déjà repris : suivez-le depuis sa carte.';
+
+export const answerRequired = (question: string): string => `Répondez à « ${question} » avant d'envoyer.`;
+
+/** Why the answer to `question` is not recorded, and what to do. */
+export function answerNotRecorded(question: string, reason: 'unreachable' | 'rejected'): string {
+  return reason === 'unreachable'
+    ? `Votre réponse à « ${question} » n'est pas enregistrée : le serveur du tableau de bord ne répond pas. Votre réponse reste dans le formulaire ; vérifiez que le serveur tourne, puis envoyez de nouveau.`
+    : `Votre réponse à « ${question} » n'est pas enregistrée : le serveur a refusé la réponse. Rechargez la page, la question a peut-être changé ; votre réponse reste dans le formulaire.`;
+}
+
+/** Why the panel could not read the conversation of the run, and what to do. */
+export function conversationReadFailure(reason: 'unreachable' | 'rejected'): string {
+  return reason === 'unreachable'
+    ? "Le serveur du tableau de bord ne répond pas : la question du run n'a pas pu être lue. Vérifiez que le serveur tourne, puis rechargez la page."
+    : 'Le serveur du tableau de bord a refusé la lecture de la question du run. Rechargez la page dans un instant.';
+}

@@ -106,7 +106,15 @@ export const STYLE = `
   [aria-invalid="true"] { border-color: var(--pos-err); }
   .error { font-size: var(--pos-fs-sm); font-weight: 500; color: var(--pos-err); }
 
-  .notice { padding: var(--pos-s3) var(--pos-s4); border-left: 3px solid var(--pos-accent); border-radius: var(--pos-radius-control); background: var(--pos-surface); }
+  /* the discussion panel: full width below 960 px, a side panel above */
+  .discussion { position: fixed; top: 0; bottom: 0; right: 0; z-index: 10; width: 100%; overflow-y: auto; display: grid; align-content: start; gap: var(--pos-s3);
+                padding: var(--pos-s4); background: var(--pos-paper); border-left: 1px solid var(--pos-line-strong); }
+  @media (min-width: 960px) { .discussion { width: 480px; } }
+  .discussion-head { display: flex; align-items: center; justify-content: space-between; gap: var(--pos-s3); }
+  .discussion-head h2 { margin: 0; overflow-wrap: anywhere; }
+  .discussion form { margin-top: 0; }
+
+  .notice { margin-top: var(--pos-s3); padding: var(--pos-s3) var(--pos-s4); border-left: 3px solid var(--pos-accent); border-radius: var(--pos-radius-control); background: var(--pos-surface); }
   .problem { padding: var(--pos-s3) var(--pos-s4); border-left: 3px solid var(--pos-err); border-radius: var(--pos-radius-control); background: var(--pos-err-tint); }
   @media (hover: hover) and (pointer: fine) {
     .pos-chip:hover:not(:disabled), .client-chip .remove:hover { background: var(--pos-surface); }
