@@ -2,7 +2,11 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"net"
+	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -11,6 +15,7 @@ import (
 
 	costsdomain "github.com/gplanchat/susan/internal/costs/domain"
 	"github.com/gplanchat/susan/internal/operator/application"
+	"github.com/gplanchat/susan/internal/operator/infrastructure/forgejo"
 )
 
 // UsageError reports a setting that is missing or malformed. The variable is a property; the message never repeats a value.
@@ -47,6 +52,8 @@ type Config struct {
 	// Rates prices the cluster time of the runs in the spend of a month; nil when NEXUS_OPERATOR_CORE_HOUR_EUR and
 	// NEXUS_OPERATOR_GIB_HOUR_EUR are both unset.
 	Rates *costsdomain.Rates
+	// Forge is where the operator reaches the forge for the merge requests.
+	Forge ForgeSettings
 }
 
 // AdminSettings is what the preparation of projects needs: the admin token of its routes, the forge it administers with
@@ -216,6 +223,7 @@ func parse(getenv func(string) string, readFile func(string) ([]byte, error)) (C
 	if cfg.Rates, err = clusterRates(getenv); err != nil {
 		return Config{}, err
 	}
+	cfg.Forge = parseForge(getenv)
 	return cfg, nil
 }
 
@@ -329,4 +337,61 @@ func quantity(getenv func(string) string, name, fallback string) (resource.Quant
 		return resource.Quantity{}, &UsageError{Variable: name, Err: err}
 	}
 	return q, nil
+}
+
+// ForgeSettings is where the operator reaches the forge for the merge requests of the projects, on both engines and apart
+// from the preparation of projects: NEXUS_OPERATOR_FORGE_URL and NEXUS_OPERATOR_FORGE_CA_FILE.
+type ForgeSettings struct {
+	URL, CAFile string
+}
+
+func parseForge(getenv func(string) string) ForgeSettings {
+	return ForgeSettings{URL: strings.TrimSpace(getenv("NEXUS_OPERATOR_FORGE_URL")), CAFile: strings.TrimSpace(getenv("NEXUS_OPERATOR_FORGE_CA_FILE"))}
+}
+
+// forgeAdapter builds the client of the merge requests; an empty URL gives none, and the merge routes answer forge_unavailable.
+func forgeAdapter(s ForgeSettings, readFile func(string) ([]byte, error)) (*forgejo.Merger, error) {
+	if s.URL == "" {
+		return nil, nil
+	}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	if s.CAFile != "" {
+		pem, err := readFile(s.CAFile)
+		if err != nil {
+			return nil, &UsageError{Variable: "NEXUS_OPERATOR_FORGE_CA_FILE", Err: err}
+		}
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(pem) {
+			return nil, &UsageError{Variable: "NEXUS_OPERATOR_FORGE_CA_FILE", Err: &noCertificateError{}}
+		}
+		transport.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+	}
+	return &forgejo.Merger{BaseURL: s.URL, Client: &http.Client{Transport: transport, Timeout: 10 * time.Second}}, nil
+}
+
+// noCertificateError tells that a CA file holds no PEM certificate.
+type noCertificateError struct{}
+
+func (*noCertificateError) Error() string {
+	return "the file must hold at least one PEM certificate of the authority of the forge"
+}
+
+// mergeService is the service of the merge requests, or nil without a forge so that the routes answer forge_unavailable.
+func mergeService(forge *forgejo.Merger, tokens application.ForgeTokens, projects application.ProjectSource) *application.Service {
+	if forge == nil {
+		return nil
+	}
+	return &application.Service{Forge: forge, Tokens: tokens, Projects: projects, Clock: time.Now, Sleep: sleep}
+}
+
+// sleep waits d, or less when ctx ends first.
+func sleep(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }

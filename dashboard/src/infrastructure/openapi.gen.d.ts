@@ -245,6 +245,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/items/{id}/merge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Merges the branch of an item that waits for a merge
+         * @description Starts a `merge-change` run on the branch of the item that waits for a merge, at the head the forge gives for that branch, and links the run to the item with the kind `merge`. The branch is `change/<change>` for an item with every task done that is `in-progress` or `in-review`, and `docs/propose-<change>` for a `backlog` item with acceptance `branch` or a `done` item with archive `branch`.
+         */
+        post: operations["mergeItem"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/items/{id}/confirmation": {
         parameters: {
             query?: never;
@@ -1070,7 +1090,7 @@ export interface components {
              * @description Stable machine-readable code.
              * @enum {string}
              */
-            code: "run_not_found" | "invalid_request" | "internal_error" | "server_not_found" | "invalid_server_name" | "invalid_server_url" | "server_name_taken" | "server_url_taken" | "workflow_not_found" | "run_has_no_server" | "server_not_registered" | "server_unreachable" | "item_not_found" | "invalid_item" | "request_not_found" | "invalid_ask" | "request_already_answered" | "resume_failed" | "request_not_answered" | "not_in_backlog" | "change_not_valid" | "change_missing" | "no_forge_repository" | "human_only" | "agent_type_forbidden" | "agent_cap_reached" | "unauthorized" | "invalid_webhook" | "state_not_found" | "run_not_started" | "unknown_status" | "cross_site_request" | "sign_in_required" | "route_not_relayed" | "operator_unreachable" | "operator_unauthorized" | "item_ambiguous" | "item_mismatch" | "invalid_month" | "run_finished" | "missing_parameter" | "run_active" | "project_already_set" | "item_closed" | "invalid_cursor" | "invalid_filter" | "milestone_unknown" | "repository_not_found" | "forge_unreachable" | "readiness_unavailable" | "preparation_outdated" | "preparation_refused" | "pull_request_not_ready" | "pull_request_refused" | "pull_requests_unavailable" | "budget_exhausted" | "budget_unreadable" | "budget_invalid" | "project_unknown" | "operator_refused";
+            code: "run_not_found" | "invalid_request" | "internal_error" | "server_not_found" | "invalid_server_name" | "invalid_server_url" | "server_name_taken" | "server_url_taken" | "workflow_not_found" | "run_has_no_server" | "server_not_registered" | "server_unreachable" | "item_not_found" | "invalid_item" | "request_not_found" | "invalid_ask" | "request_already_answered" | "resume_failed" | "request_not_answered" | "not_in_backlog" | "change_not_valid" | "change_missing" | "no_forge_repository" | "human_only" | "agent_type_forbidden" | "agent_cap_reached" | "unauthorized" | "invalid_webhook" | "state_not_found" | "run_not_started" | "unknown_status" | "cross_site_request" | "sign_in_required" | "route_not_relayed" | "operator_unreachable" | "operator_unauthorized" | "item_ambiguous" | "item_mismatch" | "invalid_month" | "run_finished" | "missing_parameter" | "run_active" | "project_already_set" | "item_closed" | "invalid_cursor" | "invalid_filter" | "milestone_unknown" | "repository_not_found" | "forge_unreachable" | "readiness_unavailable" | "preparation_outdated" | "preparation_refused" | "pull_request_not_ready" | "pull_request_refused" | "pull_requests_unavailable" | "budget_exhausted" | "budget_unreadable" | "budget_invalid" | "project_unknown" | "operator_refused" | "nothing_to_merge" | "forge_unavailable";
             detail?: string;
             /** @description Identifiers of the items that carry the change, present with the code item_ambiguous. */
             items?: string[];
@@ -1141,6 +1161,8 @@ export interface components {
             milestone?: components["schemas"]["Milestone"];
             /** @description Build branch of the change of the item as the last read of the forge found it; absent when the forge holds none, or the item has no repository on the cluster forge. */
             buildBranch?: components["schemas"]["BuildBranch"];
+            /** @description Last merge run linked to the item; absent without a merge link. */
+            lastMerge?: components["schemas"]["LastMerge"];
         };
         BuildBranch: {
             /** @description Name of the build branch, as ChangeProgress.changeBranch names it. */
@@ -1151,6 +1173,19 @@ export interface components {
             ahead: number;
             /** @description Number of the open pull request of the branch; null when none is open. */
             pullRequest: number | null;
+        };
+        /** @description Merge run linked to an item, with the branch it checks and its recorded end. */
+        LastMerge: {
+            run: string;
+            /** @description Branch that the merge run checks. */
+            branch: string;
+            /**
+             * @description Recorded end of the merge run; null while none is recorded.
+             * @enum {string|null}
+             */
+            outcome: "merged" | "conflict" | "tests_failed" | "branch_moved" | "main_moved" | "forge_refused" | "run_failed" | null;
+            /** @description HTTP status of the forge for `forge_refused`; null otherwise. */
+            forgeStatus: number | null;
         };
         /**
          * @description Where a folder of a change is; null when the progress is not known.
@@ -2529,6 +2564,65 @@ export interface operations {
             };
             500: components["responses"]["InternalError"];
             /** @description The operator did not answer (`operator_unreachable`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    mergeItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The merge run is requested and attached to the item. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StartedRun"];
+                };
+            };
+            /** @description A browser sends the request from another site (`cross_site_request`), or the request is off a loopback host while the dashboard is not behind the sign-in (`sign_in_required`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No item has this identifier. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No branch of the item waits for a merge, or the forge does not list it (`nothing_to_merge`), or the last run of the item is still active (`run_active`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            500: components["responses"]["InternalError"];
+            /** @description The forge could not be read (`forge_unavailable`), the operator did not start the run (`run_not_started`), or the operator did not answer when asked for the state of the last run (`operator_unreachable`). */
             502: {
                 headers: {
                     [name: string]: unknown;

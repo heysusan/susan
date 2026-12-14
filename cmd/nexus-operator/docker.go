@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -52,6 +53,8 @@ type DockerConfig struct {
 	GlobalLimit, ProjectLimit int
 	ProjectLimits             map[string]int
 	Heartbeat, Sweep          time.Duration
+	// Forge is where the operator reaches the forge for the merge requests.
+	Forge ForgeSettings
 }
 
 // parseDocker reads the settings of the docker engine. The required ones are named by the UsageError when one is missing.
@@ -64,6 +67,7 @@ func parseDocker(getenv func(string) string, readFile func(string) ([]byte, erro
 		GRPCAddr: or(getenv("NEXUS_OPERATOR_GRPC_ADDR"), ":7443"), APIAddr: or(getenv("NEXUS_OPERATOR_API_ADDR"), ":8443"),
 		CredentialsDir: strings.TrimSpace(getenv("NEXUS_OPERATOR_CREDENTIALS_DIR")),
 	}
+	cfg.Forge = parseForge(getenv)
 	cfg.ExecAddr = or(getenv("NEXUS_OPERATOR_EXEC_ADDR"), ":7444")
 	if _, port, err := net.SplitHostPort(cfg.ExecAddr); err == nil {
 		if host, _, err := net.SplitHostPort(cfg.Endpoint); err == nil {
@@ -149,9 +153,16 @@ func readKeys(getenv func(string) string, readFile func(string) ([]byte, error))
 	return key, apiToken, nil
 }
 
-// dockerAPIOptions are the options of the API on the docker engine: the list of the configured projects.
-func dockerAPIOptions(cfg DockerConfig, log *slog.Logger) httpapi.Options {
-	return httpapi.Options{Log: log, ProjectList: docker.ConfiguredProjects(cfg.ProjectList)}
+// dockerAPIOptions are the options of the API on the docker engine: the list of the configured projects and, with a
+// forge URL, the merge requests.
+func dockerAPIOptions(cfg DockerConfig, log *slog.Logger) (httpapi.Options, error) {
+	opts := httpapi.Options{Log: log, ProjectList: docker.ConfiguredProjects(cfg.ProjectList)}
+	forge, err := forgeAdapter(cfg.Forge, os.ReadFile)
+	if err != nil {
+		return httpapi.Options{}, err
+	}
+	opts.Merges = mergeService(forge, docker.CredentialFiles{Dir: cfg.CredentialsDir}, opts.ProjectList)
+	return opts, nil
 }
 
 // runDocker runs the operator on the docker engine until ctx ends. It builds no Kubernetes client and reads no Kubernetes
@@ -218,8 +229,12 @@ func runDocker(ctx context.Context, cfg DockerConfig, log *slog.Logger) error {
 	relay := &http.Server{Addr: cfg.ExecAddr, Handler: docker.NewExecRelay(executor, tokens), ReadHeaderTimeout: 10 * time.Second}
 	grpcServer := grpc.NewServer()
 	agentv1.RegisterControlPlaneServer(grpcServer, plane)
+	apiOpts, err := dockerAPIOptions(cfg, log)
+	if err != nil {
+		return err
+	}
 	api := &http.Server{
-		Addr: cfg.APIAddr, Handler: httpapi.NewHandler(op, httpapi.BearerToken(string(cfg.APIToken)), dockerAPIOptions(cfg, log)),
+		Addr: cfg.APIAddr, Handler: httpapi.NewHandler(op, httpapi.BearerToken(string(cfg.APIToken)), apiOpts),
 		ReadHeaderTimeout: 10 * time.Second, ReadTimeout: time.Minute, IdleTimeout: 2 * time.Minute,
 	}
 	failed := make(chan error, 3)

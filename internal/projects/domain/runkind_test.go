@@ -7,7 +7,8 @@ import (
 )
 
 // Spec project-items, requirement "Kind of a run link": the drafting workflows of the pack give a drafting link,
-// any other name gives a work link.
+// any other name gives a work link. Spec project-items, requirement "Merge run kind": the workflow merge-change gives a
+// merge link, matched on the exact name.
 func TestKindOfWorkflow(t *testing.T) {
 	cases := []struct {
 		name     string
@@ -25,6 +26,9 @@ func TestKindOfWorkflow(t *testing.T) {
 		{"name that only starts with a drafting workflow", "openspec-tdd/flow-propose-x", domain.WorkRun},
 		{"drafting name under another pack", "other/flow-accept", domain.WorkRun},
 		{"empty workflow", "", domain.WorkRun},
+		{"merge workflow merge-change", "merge-change", domain.MergeRun},
+		{"workflow of another pack: factory/merge-change", "factory/merge-change", domain.WorkRun},
+		{"workflow of another pack: merge-change-x", "merge-change-x", domain.WorkRun},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

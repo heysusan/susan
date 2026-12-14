@@ -53,7 +53,7 @@ func build(cfg Config, forge application.Forge, log *slog.Logger) (*app, error) 
 	if err != nil {
 		return nil, err
 	}
-	httpClient := &http.Client{Timeout: 15 * time.Second}
+	httpClient := &http.Client{} // no Timeout: each call of operatorclient sets its own deadline (MergeAt waits 75 s)
 	if operatorTLSConfig != nil {
 		httpClient.Transport = &http.Transport{TLSClientConfig: operatorTLSConfig}
 	}
@@ -90,7 +90,7 @@ func build(cfg Config, forge application.Forge, log *slog.Logger) (*app, error) 
 			forgeFacts,
 		},
 		Branches: forgeFacts,
-		Runs:     wiring.Starter{Op: op, Stacks: stacks, Projects: directory, Preparer: op, Log: log}, Canceller: op, Links: links,
+		Runs:     wiring.Starter{Op: op, Stacks: stacks, Projects: directory, Preparer: op, Log: log}, Canceller: op, MergeRequests: op, Links: links,
 		Resumer: wiring.Resumer{Links: links, Op: op, Stacks: stacks}, Activity: wiring.RunActivity{Op: op}, Budgets: op, Notifier: notifier(cfg, log),
 		Validator: validator, IDs: randomIDs{}, Log: log, Now: time.Now,
 		Settings:  application.Settings{BaseURL: cfg.BaseURL, Delays: cfg.Delays, AgentTickets: cfg.AgentTickets},

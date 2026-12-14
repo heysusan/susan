@@ -621,6 +621,54 @@ paths:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
         '500': { $ref: '#/components/responses/InternalError' }
+  /items/{id}/merge:
+    post:
+      operationId: mergeItem
+      tags: [items]
+      summary: Merges the branch of an item that waits for a merge
+      description: >-
+        Starts a `merge-change` run on the branch of the item that waits for a merge, at the head the forge gives for that
+        branch, and links the run to the item with the kind `merge`. The branch is `change/<change>` for an item with every
+        task done that is `in-progress` or `in-review`, and `docs/propose-<change>` for a `backlog` item with acceptance
+        `branch` or a `done` item with archive `branch`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, minLength: 1 }
+      responses:
+        '201':
+          description: The merge run is requested and attached to the item.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StartedRun' }
+        '403':
+          description: >-
+            A browser sends the request from another site (`cross_site_request`), or the request is off a loopback
+            host while the dashboard is not behind the sign-in (`sign_in_required`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '404':
+          description: No item has this identifier.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '409':
+          description: >-
+            No branch of the item waits for a merge, or the forge does not list it (`nothing_to_merge`), or the last run of
+            the item is still active (`run_active`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '502':
+          description: >-
+            The forge could not be read (`forge_unavailable`), the operator did not start the run (`run_not_started`), or
+            the operator did not answer when asked for the state of the last run (`operator_unreachable`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '500': { $ref: '#/components/responses/InternalError' }
   /items/{id}/confirmation:
     post:
       operationId: confirmItem
@@ -1993,7 +2041,7 @@ components:
         code:
           type: string
           description: Stable machine-readable code.
-          enum: [run_not_found, invalid_request, internal_error, server_not_found, invalid_server_name, invalid_server_url, server_name_taken, server_url_taken, workflow_not_found, run_has_no_server, server_not_registered, server_unreachable, item_not_found, invalid_item, request_not_found, invalid_ask, request_already_answered, resume_failed, request_not_answered, not_in_backlog, change_not_valid, change_missing, no_forge_repository, human_only, agent_type_forbidden, agent_cap_reached, unauthorized, invalid_webhook, state_not_found, run_not_started, unknown_status, cross_site_request, sign_in_required, route_not_relayed, operator_unreachable, operator_unauthorized, item_ambiguous, item_mismatch, invalid_month, run_finished, missing_parameter, run_active, project_already_set, item_closed, invalid_cursor, invalid_filter, milestone_unknown, repository_not_found, forge_unreachable, readiness_unavailable, preparation_outdated, preparation_refused, pull_request_not_ready, pull_request_refused, pull_requests_unavailable, budget_exhausted, budget_unreadable, budget_invalid, project_unknown, operator_refused]
+          enum: [run_not_found, invalid_request, internal_error, server_not_found, invalid_server_name, invalid_server_url, server_name_taken, server_url_taken, workflow_not_found, run_has_no_server, server_not_registered, server_unreachable, item_not_found, invalid_item, request_not_found, invalid_ask, request_already_answered, resume_failed, request_not_answered, not_in_backlog, change_not_valid, change_missing, no_forge_repository, human_only, agent_type_forbidden, agent_cap_reached, unauthorized, invalid_webhook, state_not_found, run_not_started, unknown_status, cross_site_request, sign_in_required, route_not_relayed, operator_unreachable, operator_unauthorized, item_ambiguous, item_mismatch, invalid_month, run_finished, missing_parameter, run_active, project_already_set, item_closed, invalid_cursor, invalid_filter, milestone_unknown, repository_not_found, forge_unreachable, readiness_unavailable, preparation_outdated, preparation_refused, pull_request_not_ready, pull_request_refused, pull_requests_unavailable, budget_exhausted, budget_unreadable, budget_invalid, project_unknown, operator_refused, nothing_to_merge, forge_unavailable]
         detail: { type: string }
         items:
           type: array
@@ -2107,6 +2155,9 @@ components:
           description: >-
             Build branch of the change of the item as the last read of the forge found it; absent when the forge holds
             none, or the item has no repository on the cluster forge.
+        lastMerge:
+          $ref: '#/components/schemas/LastMerge'
+          description: Last merge run linked to the item; absent without a merge link.
     BuildBranch:
       type: object
       required: [name, defaultBranch, ahead, pullRequest]
@@ -2122,6 +2173,20 @@ components:
         pullRequest:
           type: [integer, 'null']
           description: Number of the open pull request of the branch; null when none is open.
+    LastMerge:
+      type: object
+      description: Merge run linked to an item, with the branch it checks and its recorded end.
+      required: [run, branch, outcome, forgeStatus]
+      properties:
+        run: { type: string }
+        branch: { type: string, description: Branch that the merge run checks. }
+        outcome:
+          type: [string, 'null']
+          description: Recorded end of the merge run; null while none is recorded.
+          enum: [merged, conflict, tests_failed, branch_moved, main_moved, forge_refused, run_failed, null]
+        forgeStatus:
+          type: [integer, 'null']
+          description: HTTP status of the forge for `forge_refused`; null otherwise.
     Place:
       type: [string, 'null']
       description: Where a folder of a change is; null when the progress is not known.

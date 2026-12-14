@@ -46,6 +46,7 @@ const (
 	ProblemCodeChangeMissing           ProblemCode = "change_missing"
 	ProblemCodeChangeNotValid          ProblemCode = "change_not_valid"
 	ProblemCodeCrossSiteRequest        ProblemCode = "cross_site_request"
+	ProblemCodeForgeUnavailable        ProblemCode = "forge_unavailable"
 	ProblemCodeForgeUnreachable        ProblemCode = "forge_unreachable"
 	ProblemCodeHumanOnly               ProblemCode = "human_only"
 	ProblemCodeInternalError           ProblemCode = "internal_error"
@@ -66,6 +67,7 @@ const (
 	ProblemCodeMissingParameter        ProblemCode = "missing_parameter"
 	ProblemCodeNoForgeRepository       ProblemCode = "no_forge_repository"
 	ProblemCodeNotInBacklog            ProblemCode = "not_in_backlog"
+	ProblemCodeNothingToMerge          ProblemCode = "nothing_to_merge"
 	ProblemCodeOperatorRefused         ProblemCode = "operator_refused"
 	ProblemCodeOperatorUnauthorized    ProblemCode = "operator_unauthorized"
 	ProblemCodeOperatorUnreachable     ProblemCode = "operator_unreachable"
@@ -119,6 +121,8 @@ func (e ProblemCode) Valid() bool {
 		return true
 	case ProblemCodeCrossSiteRequest:
 		return true
+	case ProblemCodeForgeUnavailable:
+		return true
 	case ProblemCodeForgeUnreachable:
 		return true
 	case ProblemCodeHumanOnly:
@@ -158,6 +162,8 @@ func (e ProblemCode) Valid() bool {
 	case ProblemCodeNoForgeRepository:
 		return true
 	case ProblemCodeNotInBacklog:
+		return true
+	case ProblemCodeNothingToMerge:
 		return true
 	case ProblemCodeOperatorRefused:
 		return true

@@ -1,12 +1,19 @@
 package main
 
 import (
+	"encoding/pem"
 	"errors"
 	corev1 "k8s.io/api/core/v1"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/gplanchat/susan/internal/operator/application"
 	"github.com/gplanchat/susan/internal/operator/infrastructure/kube"
@@ -394,6 +401,68 @@ func TestRatesOfTheOperator(t *testing.T) {
 	}
 }
 
+// Scenario « Forge merge by the operator »: the forge of the merge requests is read on the docker engine without the admin
+// token of the preparation; an empty URL leaves the forge adapter out.
+func TestForgeSettings(t *testing.T) {
+	t.Run("the docker engine reads the forge URL without the admin token", func(t *testing.T) {
+		cfg, err := parseDocker(only(dockerSettings(t.TempDir(), map[string]string{"NEXUS_OPERATOR_FORGE_URL": "http://forgejo:3000"})), files)
+		if err != nil || cfg.Forge.URL != "http://forgejo:3000" {
+			t.Fatalf("parseDocker = %+v, %v; want the URL http://forgejo:3000", cfg.Forge, err)
+		}
+		merger, err := forgeAdapter(cfg.Forge, files)
+		if err != nil || merger == nil || merger.BaseURL != "http://forgejo:3000" {
+			t.Fatalf("forgeAdapter = %+v, %v; want a merger on http://forgejo:3000", merger, err)
+		}
+	})
+	t.Run("an empty URL gives no forge adapter", func(t *testing.T) {
+		cfg, err := parseDocker(only(dockerSettings(t.TempDir(), nil)), files)
+		if err != nil || cfg.Forge.URL != "" {
+			t.Fatalf("parseDocker = %+v, %v; want no URL", cfg.Forge, err)
+		}
+		if merger, err := forgeAdapter(cfg.Forge, files); err != nil || merger != nil {
+			t.Fatalf("forgeAdapter = %+v, %v; want no merger and no error", merger, err)
+		}
+	})
+}
+
+// Scenario « Forge merge by the operator »: the client of the merge requests trusts the authority named by
+// NEXUS_OPERATOR_FORGE_CA_FILE and gives up after 10 s; a CA file that cannot be read or holds no certificate stops the start.
+func TestForgeAdapterTrustsTheForgeCA(t *testing.T) {
+	t.Run("the client reaches a forge signed by the CA and times out after 10 s", func(t *testing.T) {
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+		defer srv.Close()
+		caFile := filepath.Join(t.TempDir(), "ca.crt")
+		ca := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})
+		if err := os.WriteFile(caFile, ca, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		merger, err := forgeAdapter(ForgeSettings{URL: srv.URL, CAFile: caFile}, os.ReadFile)
+		if err != nil || merger == nil || merger.Client == nil {
+			t.Fatalf("forgeAdapter = %+v, %v; want a merger with a client", merger, err)
+		}
+		if merger.Client.Timeout != 10*time.Second {
+			t.Errorf("Timeout = %v, want 10s", merger.Client.Timeout)
+		}
+		resp, err := merger.Client.Get(srv.URL)
+		if err != nil {
+			t.Fatalf("GET on the forge signed by the CA: %v", err)
+		}
+		_ = resp.Body.Close()
+	})
+	for name, readFile := range map[string]func(string) ([]byte, error){
+		"an unreadable CA file":               func(string) ([]byte, error) { return nil, os.ErrPermission },
+		"a CA file that holds no certificate": func(string) ([]byte, error) { return []byte("not a certificate\n"), nil },
+	} {
+		t.Run(name+" names NEXUS_OPERATOR_FORGE_CA_FILE", func(t *testing.T) {
+			_, err := forgeAdapter(ForgeSettings{URL: "https://forgejo.example.test", CAFile: "/run/nexus/forge/ca.crt"}, readFile)
+			var usage *UsageError
+			if !errors.As(err, &usage) || usage.Variable != "NEXUS_OPERATOR_FORGE_CA_FILE" {
+				t.Fatalf("forgeAdapter error = %v, want a *UsageError on NEXUS_OPERATOR_FORGE_CA_FILE", err)
+			}
+		})
+	}
+}
+
 // Spec project-budget, « Stop at the first cap reached », « Cluster cost between two passes »: the sweep interval of
 // the Kubernetes engine is at most one minute.
 func TestKubernetesSweepAboveAMinuteFails(t *testing.T) {
@@ -405,5 +474,39 @@ func TestKubernetesSweepAboveAMinuteFails(t *testing.T) {
 	cfg, err := parse(env(map[string]string{"NEXUS_OPERATOR_SWEEP": "60s"}), key(goodKey))
 	if err != nil || cfg.Sweep != time.Minute {
 		t.Errorf("NEXUS_OPERATOR_SWEEP=60s : %v, %v, want one minute accepted", cfg.Sweep, err)
+	}
+}
+
+// Scenario « Forge merge by the operator »: both engines wire the merge routes when NEXUS_OPERATOR_FORGE_URL is set, and
+// leave them out when it is empty, so that the routes answer forge_unavailable.
+func TestTheMergeRoutesAreWiredOnlyWithAForgeURL(t *testing.T) {
+	log := slog.New(slog.DiscardHandler)
+	preparer := func() (*application.Preparer, error) { return &application.Preparer{}, nil }
+	for _, c := range []struct {
+		name, url string
+		wired     bool
+	}{{"with a forge URL", "http://forgejo:3000", true}, {"without a forge URL", "", false}} {
+		t.Run("kubernetes engine "+c.name, func(t *testing.T) {
+			opts, err := apiOptions(Config{Forge: ForgeSettings{URL: c.url}}, fake.NewClientBuilder().Build(), &kube.ClusterModelCredential{}, preparer, log)
+			if err != nil {
+				t.Fatalf("apiOptions: %v", err)
+			}
+			if (opts.Merges != nil) != c.wired {
+				t.Errorf("Merges = %v, want wired %v", opts.Merges, c.wired)
+			}
+		})
+		t.Run("docker engine "+c.name, func(t *testing.T) {
+			cfg, err := parseDocker(only(dockerSettings(t.TempDir(), map[string]string{"NEXUS_OPERATOR_FORGE_URL": c.url})), files)
+			if err != nil {
+				t.Fatal(err)
+			}
+			opts, err := dockerAPIOptions(cfg, log)
+			if err != nil {
+				t.Fatalf("dockerAPIOptions: %v", err)
+			}
+			if (opts.Merges != nil) != c.wired {
+				t.Errorf("Merges = %v, want wired %v", opts.Merges, c.wired)
+			}
+		})
 	}
 }

@@ -2,6 +2,7 @@ package docker_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -58,6 +59,43 @@ func TestTheStackOfSusanStartsARunWithItsRepositoryAndItsImage(t *testing.T) {
 	workspace := engine.container(docker.WorkspaceName(view.Run.ID()))
 	if agent == nil || workspace == nil || agent.Config["Image"] != "localhost:5000/nexus/nexus-runner-flow:1" || envOf(workspace.Config)["REPO_REF"] != "abc123" {
 		t.Fatalf("containers: agent %+v, workspace %+v", agent, workspace)
+	}
+}
+
+// A merge-change run of susan starts its agent in runtime.image of .awf/factory.json, like any run of the project: the
+// image comes from the stack, never from the workflow (spec branch-merge « Merge check run in the project image »).
+func TestMergeRunImage(t *testing.T) {
+	root := filepath.Join("..", "..", "..", "..", "..") // the root of the monorepo, above susan/
+	raw, err := os.ReadFile(filepath.Join(root, ".awf", "factory.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var factory struct {
+		Runtime struct {
+			Image string `json:"image"`
+		} `json:"runtime"`
+	}
+	if err := json.Unmarshal(raw, &factory); err != nil {
+		t.Fatal(err)
+	}
+	image := factory.Runtime.Image
+	if !strings.HasPrefix(image, "localhost:32000/nexus/nexus-runner-flow-go:") {
+		t.Fatalf("runtime.image = %q, want an image of nexus-runner-flow-go", image)
+	}
+	file, err := os.ReadFile(filepath.Join(root, ".awf", "stack.compose.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stack := susanStack(t, string(file))
+	stack.Image = image
+	engine := newEngine(t)
+	engine.images = []string{image}
+	view, err := stackOperator(t, engine).Request(context.Background(), application.RequestRun{Project: "susan", Workflow: "factory/merge-change", Stack: stack})
+	if err != nil {
+		t.Fatalf("Request = %v", err)
+	}
+	if agent := engine.container(docker.ContainerName(view.Run.ID())); agent == nil || agent.Config["Image"] != image {
+		t.Fatalf("agent container: %+v, want the image %s", agent, image)
 	}
 }
 

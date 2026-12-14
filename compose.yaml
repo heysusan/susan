@@ -73,6 +73,8 @@ services:
       # Dossier des identifiants des projets, et autorité de la forge : vides quand les variables du poste ne sont pas posées.
       NEXUS_OPERATOR_CREDENTIALS_DIR: ${NEXUS_CREDENTIALS_DIR:+/credentials}
       NEXUS_OPERATOR_FORGE_CA_FILE: ${NEXUS_FORGE_CA_FILE:+/etc/nexus/forge-ca.crt}
+      # Forge that the operator merges pull requests on; empty without FORGEJO_URL, and the merge routes answer 502.
+      NEXUS_OPERATOR_FORGE_URL: ${FORGEJO_URL:-}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - keys:/keys:ro

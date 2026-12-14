@@ -83,3 +83,65 @@ func (l *RunLinks) LinksOf(ctx context.Context, item domain.ItemID) ([]applicati
 	}
 	return out, nil
 }
+
+// BeginMerge writes the branch and the head that the merge run checks.
+func (l *RunLinks) BeginMerge(ctx context.Context, run domain.RunID, branch, head string) error {
+	if _, err := l.db.ExecContext(ctx, `UPDATE run_links SET merge_branch = ?, merge_head = ? WHERE run = ?`, branch, head, run); err != nil {
+		return &StorageError{Op: "begin a merge record", Err: err}
+	}
+	return nil
+}
+
+// RecordMerge writes the outcome of r on a merge record that has none yet.
+func (l *RunLinks) RecordMerge(ctx context.Context, run domain.RunID, r application.MergeRecord) (bool, error) {
+	res, err := l.db.ExecContext(ctx, `UPDATE run_links SET merge_outcome = ?, merge_pull_request = ?, merge_commit = ?, merge_forge_status = ?
+		WHERE run = ? AND merge_branch <> '' AND merge_outcome = ''`, r.Outcome, r.PullRequest, r.Commit, r.ForgeStatus, run)
+	if err != nil {
+		return false, &StorageError{Op: "record a merge outcome", Err: err}
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, &StorageError{Op: "record a merge outcome", Err: err}
+	}
+	return n > 0, nil
+}
+
+const mergeColumns = `run, item, merge_branch, merge_head, merge_outcome, merge_pull_request, merge_commit, merge_forge_status`
+
+func scanMerge(row interface{ Scan(...any) error }) (application.MergeRecord, error) {
+	var r application.MergeRecord
+	err := row.Scan(&r.Run, &r.Item, &r.Branch, &r.Head, &r.Outcome, &r.PullRequest, &r.Commit, &r.ForgeStatus)
+	return r, err
+}
+
+func (l *RunLinks) MergeOf(ctx context.Context, run domain.RunID) (application.MergeRecord, bool, error) {
+	r, err := scanMerge(l.db.QueryRowContext(ctx, `SELECT `+mergeColumns+` FROM run_links WHERE run = ? AND merge_branch <> ''`, run))
+	if errors.Is(err, sql.ErrNoRows) {
+		return application.MergeRecord{}, false, nil
+	}
+	if err != nil {
+		return application.MergeRecord{}, false, &StorageError{Op: "read a merge record", Err: err}
+	}
+	return r, true, nil
+}
+
+// PendingMerges lists the merge records without outcome in link order.
+func (l *RunLinks) PendingMerges(ctx context.Context) ([]application.MergeRecord, error) {
+	rows, err := l.db.QueryContext(ctx, `SELECT `+mergeColumns+` FROM run_links WHERE merge_branch <> '' AND merge_outcome = '' ORDER BY seq`)
+	if err != nil {
+		return nil, &StorageError{Op: "list the pending merges", Err: err}
+	}
+	defer rows.Close()
+	out := []application.MergeRecord{}
+	for rows.Next() {
+		r, err := scanMerge(rows)
+		if err != nil {
+			return nil, &StorageError{Op: "list the pending merges", Err: err}
+		}
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, &StorageError{Op: "list the pending merges", Err: err}
+	}
+	return out, nil
+}

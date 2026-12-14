@@ -35,6 +35,8 @@ type ItemView struct {
 	Milestone *MilestoneView
 	// Branch is the build branch of the item on the forge; nil when the forge holds none or the service has no Branches.
 	Branch *BuildBranch
+	// LastMerge is the record of the last merge link of the item; nil without merge link or without MergeRecords.
+	LastMerge *MergeRecord
 }
 
 // ItemFilter narrows ListItems. Empty fields match everything; a list field matches any of its values.
@@ -404,6 +406,7 @@ func (s *Service) baseView(ctx context.Context, item *domain.Item) (ItemView, er
 		return ItemView{}, err
 	}
 	runs := []domain.RunID{}
+	var last *MergeRecord
 	if s.Links != nil {
 		linked, err := s.Links.LinksOf(ctx, item.ID())
 		if err != nil {
@@ -412,11 +415,14 @@ func (s *Service) baseView(ctx context.Context, item *domain.Item) (ItemView, er
 		for _, l := range linked {
 			runs = append(runs, l.Run)
 		}
+		if last, err = s.lastMerge(ctx, linked); err != nil {
+			return ItemView{}, err
+		}
 	}
 	repository, client := s.repositoryOf(item)
 	v := ItemView{
 		Item: item, Status: c.Status, Blocked: c.Blocked, StoppedForBudget: c.StoppedForBudget, Runs: runs, Repository: repository, Client: client,
-		Milestone: s.milestoneOf(item, repository),
+		Milestone: s.milestoneOf(item, repository), LastMerge: last,
 	}
 	if s.Branches != nil {
 		if b, ok := s.Branches.BuildBranch(item); ok {

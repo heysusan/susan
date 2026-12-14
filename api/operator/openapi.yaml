@@ -299,6 +299,98 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+  /v1/projects/{name}/merge-requests/state:
+    get:
+      operationId: readMergeState
+      summary: Tells whether a tested commit of a branch is already on the default branch
+      description: |
+        The operator asks the forge, with the forge token of the project, whether `commit` is an ancestor of the default
+        branch of the repository. It writes nothing on the forge. `branch` matches
+        `^(change/|docs/propose-)[a-z0-9][a-z0-9-]*$`.
+      parameters:
+        - { name: name, in: path, required: true, schema: { type: string } }
+        - { name: branch, in: query, required: true, schema: { type: string } }
+        - { name: commit, in: query, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The state of the merge of `commit`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MergeState" }
+        "400": { $ref: "#/components/responses/MergeBadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/MergeNotFound" }
+        "409": { $ref: "#/components/responses/MergeConflict" }
+        "502": { $ref: "#/components/responses/MergeForgeError" }
+  /v1/projects/{name}/merge-requests:
+    post:
+      operationId: openMergeRequest
+      summary: Opens the merge request of a branch into the default branch, or returns the one already open
+      description: |
+        The operator opens the pull request with the forge token of the project, never with the admin token of the forge.
+        `branch` matches `^(change/|docs/propose-)[a-z0-9][a-z0-9-]*$`; any other branch answers `branch_not_mergeable`
+        and the operator writes nothing on the forge.
+      parameters:
+        - { name: name, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [branch]
+              additionalProperties: false
+              properties:
+                branch: { type: string }
+      responses:
+        "200":
+          description: The open merge request of the branch.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MergeRequest" }
+        "400": { $ref: "#/components/responses/MergeBadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/MergeNotFound" }
+        "409": { $ref: "#/components/responses/MergeConflict" }
+        "502": { $ref: "#/components/responses/MergeForgeError" }
+  /v1/projects/{name}/merge-requests/{number}/merge:
+    post:
+      operationId: mergeMergeRequest
+      summary: Merges a merge request by fast-forward at the tested commit
+      description: |
+        The operator reads the merge request every 2 seconds, for 60 seconds at most, until its head is `commit` and its
+        mergeability is settled, then merges it by fast-forward only, with `commit` as expected head. The head branch of
+        the request matches `^(change/|docs/propose-)[a-z0-9][a-z0-9-]*$` and its base is the default branch, otherwise
+        the answer is `branch_not_mergeable`. After the merge of a `docs/propose-<change>` branch, the forge deletes that
+        branch. When the request ends before the merge call, nothing is merged and the answer is `merge_pending`.
+      parameters:
+        - { name: name, in: path, required: true, schema: { type: string } }
+        - { name: number, in: path, required: true, schema: { type: integer, minimum: 1 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [commit]
+              additionalProperties: false
+              properties:
+                commit: { type: string, description: The tested commit. }
+      responses:
+        "200":
+          description: The merge is done.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [mergedCommit]
+                properties:
+                  mergedCommit: { type: string, description: The commit now at the head of the default branch. }
+        "400": { $ref: "#/components/responses/MergeBadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/MergeNotFound" }
+        "409": { $ref: "#/components/responses/MergeConflict" }
+        "502": { $ref: "#/components/responses/MergeForgeError" }
   /v1/repositories/{owner}/{repo}/project:
     post:
       operationId: prepareRepositoryProject
@@ -619,7 +711,46 @@ components:
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
+    MergeBadRequest:
+      description: >-
+        The branch is not `change/<change>` or `docs/propose-<change>`, or the merge request does not go into the default
+        branch (`branch_not_mergeable`); or the body or the number is malformed (`input_invalid`).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    MergeNotFound:
+      description: The forge has no such merge request (`merge_request_not_found`), or the project is unknown (`project_unknown`).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    MergeConflict:
+      description: >-
+        Nothing is merged, and the answer is final. The default branch moved since the test (`not_fast_forward`), or the
+        forge reports another head for the merge request (`head_moved`).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    MergeForgeError:
+      description: >-
+        Nothing is merged. The forge answered with an unexpected status (`forge_refused`, with that status in `status`);
+        the operator has no forge or cannot reach it (`forge_unavailable`); or the head or the mergeability of the merge
+        request did not settle within 60 seconds (`merge_pending`), and the merge can be asked again.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
   schemas:
+    MergeState:
+      type: object
+      required: [merged, mergedCommit]
+      properties:
+        merged: { type: boolean, description: "`commit` is already an ancestor of the default branch." }
+        mergedCommit: { type: string, description: "`commit` when `merged` is true, empty otherwise." }
+    MergeRequest:
+      type: object
+      required: [number, head]
+      properties:
+        number: { type: integer, minimum: 1 }
+        head: { type: string, description: The commit at the head of the merge request. }
     ModelCredential:
       type: object
       additionalProperties: false
@@ -1077,7 +1208,7 @@ components:
           properties:
             code:
               type: string
-              enum: [unauthorized, project_unknown, input_invalid, run_unknown, run_terminal, stack_invalid, stack_refused, stack_unsupported, credentials_missing, image_missing, image_outside_registry, unreachable, budget_exhausted, budget_unreadable, budget_invalid]
+              enum: [unauthorized, project_unknown, input_invalid, run_unknown, run_terminal, stack_invalid, stack_refused, stack_unsupported, credentials_missing, image_missing, image_outside_registry, unreachable, budget_exhausted, budget_unreadable, budget_invalid, branch_not_mergeable, merge_request_not_found, not_fast_forward, head_moved, forge_refused, forge_unavailable, merge_pending]
             title: { type: string, description: Ce qui s'est passé. }
             hint: { type: string, description: Quoi faire. }
             problem:
@@ -1088,3 +1219,4 @@ components:
             project: { type: string, description: "Le projet dont la préparation a échoué, pour `project_not_ready`. Absent sinon." }
             step: { type: string, description: "L'étape en échec, pour `project_not_ready`. Absent sinon." }
             cause: { type: string, description: "La cause de l'échec de l'étape, pour `project_not_ready`. Ne contient aucun secret. Absent sinon." }
+            status: { type: integer, description: "The HTTP status the forge answered, for `forge_refused` only. Absent otherwise." }

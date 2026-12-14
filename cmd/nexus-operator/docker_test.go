@@ -195,7 +195,10 @@ func TestDockerAPIOptionsCarryTheConfiguredProjects(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	opts := dockerAPIOptions(cfg, slog.New(slog.DiscardHandler))
+	opts, err := dockerAPIOptions(cfg, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
 	if opts.ProjectList == nil {
 		t.Fatal("ProjectList is nil, want the configured projects")
 	}

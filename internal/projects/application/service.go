@@ -54,9 +54,12 @@ type Service struct {
 	Branches interface {
 		BuildBranch(item *domain.Item) (BuildBranch, bool)
 	}
-	Costs    RunCosts    // nil until usage-costing provides a source
-	Budgets  Budgets     // optional: the budget routes answer 500 internal_error without it
-	Activity RunActivity // nil: no check of an active run
+	Costs         RunCosts         // nil until usage-costing provides a source
+	Budgets       Budgets          // optional: the budget routes answer 500 internal_error without it
+	Activity      RunActivity      // nil: no check of an active run
+	MergeRequests MergeRequests    // needed by FinishMerge
+	MergeRecords  MergeRecords     // needed by StartMerge and FinishMerge; nil: ItemView.LastMerge stays nil
+	BranchHeads   BranchHeadReader // needed by StartMerge
 	// Directory gives the repository of a registered project, for the client of an item. Nil: only a project named
 	// "owner/name" has a repository.
 	Directory *ProjectDirectory

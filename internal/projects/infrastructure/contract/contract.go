@@ -17,9 +17,12 @@ type Repositories struct {
 	Items         application.ItemRepository
 	Requests      application.RequestRepository
 	Confirmations application.Confirmations
-	Links         application.RunLinks
-	Favorites     application.FavoriteClients
-	States        interface {
+	Links         interface {
+		application.RunLinks
+		application.MergeRecords
+	}
+	Favorites application.FavoriteClients
+	States    interface {
 		application.StateStore
 		Purge(ctx context.Context, now time.Time) (int64, error)
 	}
@@ -519,6 +522,75 @@ func Run(t *testing.T, fresh func(t *testing.T) Repositories) {
 		}
 	})
 
+	t.Run("MergeRecord: BeginMerge then MergeOf give the branch and the head", func(t *testing.T) {
+		r := fresh(t)
+		beginMerge(t, r, "run-m", "a", "change/export-csv", "h1")
+
+		got, found, err := r.Links.MergeOf(ctx, "run-m")
+
+		want := application.MergeRecord{Run: "run-m", Item: "a", Branch: "change/export-csv", Head: "h1"}
+		if err != nil || !found || got != want {
+			t.Fatalf("MergeOf(run-m) = %+v, %v, %v, want %+v, true, nil", got, found, err, want)
+		}
+	})
+
+	t.Run("MergeRecord: a second RecordMerge returns false and keeps the first", func(t *testing.T) {
+		r := fresh(t)
+		beginMerge(t, r, "run-m", "a", "change/export-csv", "h1")
+		first := application.MergeRecord{Outcome: domain.MergeMerged, PullRequest: 12, Commit: "m1"}
+		second := application.MergeRecord{Outcome: domain.MergeForgeRefused, ForgeStatus: 405}
+
+		ok1, err1 := r.Links.RecordMerge(ctx, "run-m", first)
+		ok2, err2 := r.Links.RecordMerge(ctx, "run-m", second)
+
+		if !ok1 || err1 != nil || ok2 || err2 != nil {
+			t.Fatalf("RecordMerge: first %v (%v), second %v (%v), want true then false", ok1, err1, ok2, err2)
+		}
+		got, _, err := r.Links.MergeOf(ctx, "run-m")
+		want := application.MergeRecord{Run: "run-m", Item: "a", Branch: "change/export-csv", Head: "h1", Outcome: domain.MergeMerged, PullRequest: 12, Commit: "m1"}
+		if err != nil || got != want {
+			t.Fatalf("MergeOf(run-m) = %+v (%v), want %+v", got, err, want)
+		}
+	})
+
+	t.Run("MergeRecord: PendingMerges lists only the links without outcome", func(t *testing.T) {
+		r := fresh(t)
+		beginMerge(t, r, "run-done", "a", "change/export-csv", "h1")
+		beginMerge(t, r, "run-open", "b", "docs/propose-export-csv", "h2")
+		if _, err := r.Links.RecordMerge(ctx, "run-done", application.MergeRecord{Outcome: domain.MergeConflict}); err != nil {
+			t.Fatal(err)
+		}
+
+		got, err := r.Links.PendingMerges(ctx)
+
+		want := []application.MergeRecord{{Run: "run-open", Item: "b", Branch: "docs/propose-export-csv", Head: "h2"}}
+		if err != nil || !slices.Equal(got, want) {
+			t.Fatalf("PendingMerges = %+v (%v), want %+v", got, err, want)
+		}
+	})
+
+	t.Run("MergeRecord: a link never passed to BeginMerge has no record", func(t *testing.T) {
+		r := fresh(t)
+		if err := r.Links.Link(ctx, "run-w", "a", "run-w", domain.WorkRun); err != nil {
+			t.Fatal(err)
+		}
+		beginMerge(t, r, "run-m", "a", "change/export-csv", "h1")
+
+		_, found, err := r.Links.MergeOf(ctx, "run-w")
+		pending, perr := r.Links.PendingMerges(ctx)
+		recorded, rerr := r.Links.RecordMerge(ctx, "run-w", application.MergeRecord{Outcome: domain.MergeMerged})
+
+		if found || err != nil {
+			t.Errorf("MergeOf(run-w) found %v (%v), want false", found, err)
+		}
+		if perr != nil || len(pending) != 1 || pending[0].Run != "run-m" {
+			t.Errorf("PendingMerges = %+v (%v), want run-m only", pending, perr)
+		}
+		if recorded || rerr != nil {
+			t.Errorf("RecordMerge(run-w) = %v (%v), want false", recorded, rerr)
+		}
+	})
+
 	t.Run("the state file of an unknown run is not found", func(t *testing.T) {
 		if _, found, err := fresh(t).States.State(ctx, "run-9"); found || err != nil {
 			t.Fatalf("trouvé %v, erreur %v", found, err)
@@ -538,6 +610,17 @@ func changeOf(i *domain.Item) string {
 		return ""
 	}
 	return i.Change()
+}
+
+func beginMerge(t *testing.T, r Repositories, run domain.RunID, item domain.ItemID, branch, head string) {
+	t.Helper()
+	ctx := context.Background()
+	if err := r.Links.Link(ctx, run, item, run, domain.MergeRun); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Links.BeginMerge(ctx, run, branch, head); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func deposit(t *testing.T, r Repositories, q *domain.Request, state []byte) {

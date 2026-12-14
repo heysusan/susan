@@ -17,7 +17,12 @@ type RunInfo struct {
 	Warnings                     []StackWarning // what the pod does not carry of the stack, when the run has one
 	Document                     []byte         // the body of the 201 answer of the operator to a submission, as is
 	CancelCause                  string         // why the run was asked to stop ("requested", "budget"); empty for a run never cancelled
+	Push                         Push           // what the workspace did of the branch of the clone, once the run ended
+	FailedStep                   string         // the name of the last step whose status is failed, empty when none failed
 }
+
+// Push is what the workspace did of the current branch of the clone at the end of a run, and the commit it pushed.
+type Push struct{ Status, Commit string }
 
 // StackWarning is a feature of the stack that the pod of the run does not carry.
 type StackWarning struct{ Severity, Service, Feature, Reason, Detail string }
@@ -93,10 +98,14 @@ func (a RunActivity) Active(ctx context.Context, run projdomain.RunID) (bool, er
 // operator. A link stored before the kind existed gets the kind of the workflow of its run the first time the operator lists
 // that run; a run the operator does not list counts as a work run that left the queue and its link keeps no kind. When the last
 // work run the operator lists was cancelled for budget, the evidence carries StoppedForBudget and that run does not count as
-// started.
+// started. A merge link never starts the item and is read without the operator: only a merged outcome of change/<change>
+// gives a merged pull request (design D5).
 type Facts struct {
-	Links projapp.RunLinks
-	Op    Operator
+	Links interface {
+		projapp.RunLinks
+		projapp.MergeRecords
+	}
+	Op Operator
 }
 
 var _ projapp.FactSource = Facts{}
@@ -107,12 +116,25 @@ func (f Facts) Facts(ctx context.Context, item *projdomain.Item) (projdomain.Evi
 		return projdomain.Evidence{}, err
 	}
 	// The links are read from the last: the last counted run the operator lists decides StoppedForBudget, and an earlier run
-	// that left the queue starts the item. Once both are known, no other run is read: each read is a call to the operator.
-	var started, stopped, last bool
+	// that left the queue starts the item. Once both are known, no other work run is read: each read is a call to the
+	// operator. The merge links are all read, without the operator.
+	var out projdomain.Evidence
+	var last bool
 	for i := len(links) - 1; i >= 0; i-- {
 		link := links[i]
 		if link.Kind == projdomain.DraftingRun {
 			continue
+		}
+		if link.Kind == projdomain.MergeRun {
+			merge, found, err := f.Links.MergeOf(ctx, link.Run)
+			if err != nil {
+				return projdomain.Evidence{}, err
+			}
+			out.PRMerged = out.PRMerged || found && merge.Outcome == projdomain.MergeMerged && merge.Branch == "change/"+item.Change()
+			continue
+		}
+		if out.Started && last {
+			continue // ponytail: started and the last run are known, only the merge links that remain are still read
 		}
 		info, found, err := f.Op.Run(ctx, string(link.Run))
 		if err != nil {
@@ -120,17 +142,14 @@ func (f Facts) Facts(ctx context.Context, item *projdomain.Item) (projdomain.Evi
 		}
 		if link.Kind == "" {
 			if !found {
-				started = true
-				if last {
-					break
-				}
+				out.Started = true
 				continue
 			}
 			kind := projdomain.KindOfWorkflow(info.Workflow)
 			if err := f.Links.Classify(ctx, link.Run, kind); err != nil {
 				return projdomain.Evidence{}, err
 			}
-			if kind == projdomain.DraftingRun {
+			if kind == projdomain.DraftingRun || kind == projdomain.MergeRun {
 				continue
 			}
 		}
@@ -141,21 +160,17 @@ func (f Facts) Facts(ctx context.Context, item *projdomain.Item) (projdomain.Evi
 		if last {
 			// A run before the last counted one: leaving the queue starts the item, even when it was cancelled for budget.
 			if left {
-				started = true
-				break
+				out.Started = true
 			}
 			continue
 		}
 		last = true
-		stopped = info.CancelCause == "budget"
-		if left && !stopped {
-			started = true
-		}
-		if started {
-			break
+		out.StoppedForBudget = info.CancelCause == "budget"
+		if left && !out.StoppedForBudget {
+			out.Started = true
 		}
 	}
-	return projdomain.Evidence{Started: started, StoppedForBudget: stopped}, nil
+	return out, nil
 }
 
 // Resumer resumes a suspended run in a new run of the operator. Stacks is optional, as for Starter: the operator releases the

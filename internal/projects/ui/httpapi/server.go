@@ -228,7 +228,7 @@ func (s *Server) GetItem(ctx context.Context, req GetItemRequestObject) (GetItem
 	detail.Id, detail.Type, detail.Title, detail.Description, detail.Priority = base.Id, base.Type, base.Title, base.Description, base.Priority
 	detail.Parent, detail.Change, detail.BlockedBy, detail.Creator, detail.ExternalRef = base.Parent, base.Change, base.BlockedBy, base.Creator, base.ExternalRef
 	detail.Status, detail.Blocked, detail.Project, detail.Runs, detail.Progress = base.Status, base.Blocked, base.Project, base.Runs, base.Progress
-	detail.ClosedAt, detail.CloseReason, detail.StoppedForBudget = base.ClosedAt, base.CloseReason, base.StoppedForBudget
+	detail.ClosedAt, detail.CloseReason, detail.StoppedForBudget, detail.LastMerge = base.ClosedAt, base.CloseReason, base.StoppedForBudget, base.LastMerge
 	detail.Client, detail.Repository, detail.Milestone, detail.BuildBranch = base.Client, base.Repository, base.Milestone, base.BuildBranch
 	for _, q := range requests {
 		detail.Requests = append(detail.Requests, s.requestOf(q))
@@ -292,6 +292,15 @@ func (s *Server) StartItemRun(ctx context.Context, req StartItemRunRequestObject
 		return nil, err
 	}
 	return StartItemRun201JSONResponse(StartedRun{RunId: string(run)}), nil
+}
+
+// MergeItem starts the merge run of the branch of an item that waits for a merge.
+func (s *Server) MergeItem(ctx context.Context, req MergeItemRequestObject) (MergeItemResponseObject, error) {
+	v, err := s.svc.StartMerge(ctx, domain.ItemID(req.Id))
+	if err != nil {
+		return nil, err
+	}
+	return MergeItem201JSONResponse(StartedRun{RunId: string(v.Run.ID)}), nil
 }
 
 // StartRun starts a run for the order of a client and links it to its item. Only the client token opens it.
@@ -635,6 +644,8 @@ func problemFor(err error) (Problem, bool) {
 		projectSet   *domain.ProjectAlreadySetError
 		closed       *domain.ItemClosedError
 		budget       *application.BudgetRefusedError
+		nothing      *application.NothingToMergeError
+		forgeDown    *application.ForgeUnavailableError
 	)
 	switch {
 	case errors.As(err, &budget):
@@ -665,6 +676,10 @@ func problemFor(err error) (Problem, bool) {
 		return problem(409, "run-finished", "Run already ended", ProblemCodeRunFinished, "The run ended before the cancellation. Nothing was stopped."), true
 	case errors.As(err, &active):
 		return problem(409, "run-active", "Run still active", ProblemCodeRunActive, "A run of this item is still active. Wait for its end, or cancel it from its page."), true
+	case errors.As(err, &nothing):
+		return problem(409, "nothing-to-merge", "Nothing to merge", ProblemCodeNothingToMerge, "No branch of this item waits for a merge, or the forge does not list it. No run was started. Check the progress of the change on its card."), true
+	case errors.As(err, &forgeDown):
+		return problem(502, "forge-unavailable", "Forge unavailable", ProblemCodeForgeUnavailable, "The forge could not be read. No run was started. Try again in a moment."), true
 	case errors.As(err, &unread):
 		return problem(502, "operator-unreachable", "Operator unreachable", ProblemCodeOperatorUnreachable, "The operator did not answer. No run was started. Try again in a moment."), true
 	case errors.As(err, &opDown):
@@ -776,6 +791,16 @@ func (s *Server) itemOf(v application.ItemView) Item {
 		out.BuildBranch = &BuildBranch{Name: b.Name, DefaultBranch: b.DefaultBranch, Ahead: b.Ahead}
 		if b.PullRequest > 0 {
 			out.BuildBranch.PullRequest = &b.PullRequest
+		}
+	}
+	if m := v.LastMerge; m != nil {
+		out.LastMerge = &LastMerge{Branch: m.Branch, Run: string(m.Run)}
+		if m.Outcome != "" {
+			o := LastMergeOutcome(m.Outcome)
+			out.LastMerge.Outcome = &o
+		}
+		if m.Outcome == domain.MergeForgeRefused && m.ForgeStatus != 0 {
+			out.LastMerge.ForgeStatus = &m.ForgeStatus
 		}
 	}
 	return out

@@ -6,6 +6,7 @@ type RunKind string
 const (
 	DraftingRun RunKind = "drafting"
 	WorkRun     RunKind = "work"
+	MergeRun    RunKind = "merge"
 )
 
 // draftingWorkflows lists the workflows of the openspec-tdd pack that draft or settle a change.
@@ -18,8 +19,15 @@ var draftingWorkflows = map[string]bool{
 	"openspec-tdd/flow-sync":    true,
 }
 
-// KindOfWorkflow classifies a workflow name: a drafting workflow of the pack gives DraftingRun, any other name WorkRun.
+// mergeWorkflow is the workflow that merges a change and deploys it, matched on its exact name.
+const mergeWorkflow = "merge-change"
+
+// KindOfWorkflow classifies a workflow name: a drafting workflow of the pack gives DraftingRun, merge-change gives
+// MergeRun, any other name WorkRun.
 func KindOfWorkflow(workflow string) RunKind {
+	if workflow == mergeWorkflow {
+		return MergeRun
+	}
 	if draftingWorkflows[workflow] {
 		return DraftingRun
 	}

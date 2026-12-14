@@ -4,17 +4,20 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/gplanchat/susan/cmd/nexus-dashboard/operatorclient"
 	"github.com/gplanchat/susan/cmd/nexus-dashboard/wiring"
 	opapp "github.com/gplanchat/susan/internal/operator/application"
 	opdomain "github.com/gplanchat/susan/internal/operator/domain"
@@ -443,5 +446,45 @@ func TestBuildWiresTheBudgetsOfTheOperator(t *testing.T) {
 	d := newDashboard(t)
 	if d.app.svc.Budgets == nil {
 		t.Fatal("svc.Budgets is nil: GET /budgets answers 500")
+	}
+}
+
+// Design D3: the shared client of the operator carries no Timeout, which would cut MergeAt at 15 s; each call sets its own
+// deadline through its context, and the client keeps the TLS transport of NEXUS_OPERATOR_CA.
+func TestTheOperatorClientHasNoGlobalTimeout(t *testing.T) {
+	tlsSrv := httptest.NewTLSServer(http.NotFoundHandler())
+	tlsSrv.Close()
+	caFile := filepath.Join(t.TempDir(), "ca.pem")
+	if err := os.WriteFile(caFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: tlsSrv.Certificate().Raw}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := parse(env(map[string]string{
+		"NEXUS_DASHBOARD_DB": filepath.Join(t.TempDir(), "db.sqlite"), "NEXUS_OPERATOR_URL": "https://operator.test",
+		"NEXUS_OPERATOR_CA": caFile,
+	}), func(name string) ([]byte, error) {
+		if name == "token-key" {
+			return []byte(strings.Repeat("k", 32)), nil
+		}
+		return []byte("secret"), nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := build(cfg, noForge{}, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { a.db.Close() })
+
+	client, ok := a.svc.MergeRequests.(*operatorclient.Client)
+	if !ok {
+		t.Fatalf("svc.MergeRequests = %T, want the *operatorclient.Client", a.svc.MergeRequests)
+	}
+	if client.HTTP == nil || client.HTTP.Timeout != 0 {
+		t.Fatalf("HTTP = %+v, want a client without Timeout", client.HTTP)
+	}
+	transport, ok := client.HTTP.Transport.(*http.Transport)
+	if !ok || transport.TLSClientConfig == nil {
+		t.Errorf("Transport = %T, want an *http.Transport with the TLS configuration of NEXUS_OPERATOR_CA", client.HTTP.Transport)
 	}
 }

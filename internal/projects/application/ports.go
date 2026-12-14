@@ -181,6 +181,42 @@ type RunLinks interface {
 	Classify(ctx context.Context, run domain.RunID, kind domain.RunKind) error
 }
 
+// MergeRecord is the merge kept on the link of a merge run: the branch and head it checks, then its outcome.
+type MergeRecord struct {
+	Run         domain.RunID
+	Item        domain.ItemID
+	Branch      string
+	Head        string
+	Outcome     domain.MergeOutcome
+	PullRequest int
+	Commit      string
+	ForgeStatus int
+}
+
+// MergeRecords is the driven port that keeps the merge record on the link of a merge run. Only the links where
+// BeginMerge wrote a branch hold a record: any other link gives found == false, is absent from PendingMerges, and
+// RecordMerge returns false for it.
+type MergeRecords interface {
+	// BeginMerge writes the branch and the head that the merge run checks.
+	BeginMerge(ctx context.Context, run domain.RunID, branch, head string) error
+	// RecordMerge writes the outcome of r only when the link has no outcome yet. recorded is false otherwise.
+	RecordMerge(ctx context.Context, run domain.RunID, r MergeRecord) (recorded bool, err error)
+	MergeOf(ctx context.Context, run domain.RunID) (MergeRecord, bool, error)
+	// PendingMerges lists the records without outcome.
+	PendingMerges(ctx context.Context) ([]MergeRecord, error)
+}
+
+// MergeRequests is the driven port that merges a tested branch into the default branch of a project, through its merge
+// request on the forge.
+type MergeRequests interface {
+	// State says whether commit is already on the default branch; mergedCommit is commit when merged is true.
+	State(ctx context.Context, project, branch, commit string) (merged bool, mergedCommit string, err error)
+	// Open returns the open merge request of branch into the default branch, opened when none is open.
+	Open(ctx context.Context, project, branch string) (number int, err error)
+	// MergeAt merges the merge request number at commit and returns the commit now at the head of the default branch.
+	MergeAt(ctx context.Context, project string, number int, commit string) (mergedCommit string, err error)
+}
+
 // RunLink is a run linked to an item, with its kind. An empty Kind is a link stored before the kind existed.
 type RunLink struct {
 	Run  domain.RunID

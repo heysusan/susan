@@ -215,6 +215,11 @@ func managerOptions() ctrl.Options {
 // key of the model of the cluster only when the administration is on.
 func apiOptions(cfg Config, reader client.Reader, clusterKey application.ClusterModelCredential, preparer func() (*application.Preparer, error), log *slog.Logger) (httpapi.Options, error) {
 	opts := httpapi.Options{Log: log, ProjectList: kube.NewProjectRegistry(reader, log)}
+	forge, err := forgeAdapter(cfg.Forge, os.ReadFile)
+	if err != nil {
+		return httpapi.Options{}, err
+	}
+	opts.Merges = mergeService(forge, kube.NewSecretCredentials(reader), opts.ProjectList)
 	if !cfg.Admin.Enabled() {
 		log.Warn("the preparation of projects is off: no admin token, or no admin token of the forge yet (bootstrap Job)",
 			"variables", "NEXUS_OPERATOR_ADMIN_TOKEN_FILE,NEXUS_OPERATOR_FORGE_ADMIN_TOKEN_FILE")

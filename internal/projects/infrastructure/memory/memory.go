@@ -39,6 +39,7 @@ type runLink struct {
 	run, root domain.RunID
 	item      domain.ItemID
 	kind      domain.RunKind
+	merge     application.MergeRecord // ponytail: Branch == "" means no merge record
 }
 
 func New() *Store {
@@ -313,6 +314,18 @@ func (f *FavoriteClients) Add(_ context.Context, owner string, _ time.Time) erro
 	return nil
 }
 
+// BeginMerge writes the branch and the head that the merge run checks.
+func (l *RunLinks) BeginMerge(_ context.Context, run domain.RunID, branch, head string) error {
+	l.s.mu.Lock()
+	defer l.s.mu.Unlock()
+	for i := range l.s.links {
+		if k := &l.s.links[i]; k.run == run {
+			k.merge.Run, k.merge.Item, k.merge.Branch, k.merge.Head = k.run, k.item, branch, head
+		}
+	}
+	return nil
+}
+
 func (f *FavoriteClients) Remove(_ context.Context, owner string) error {
 	f.s.mu.Lock()
 	defer f.s.mu.Unlock()
@@ -328,5 +341,43 @@ func (f *FavoriteClients) All(context.Context) ([]string, error) {
 		out = append(out, owner)
 	}
 	sort.Slice(out, func(i, j int) bool { return strings.ToLower(out[i]) < strings.ToLower(out[j]) })
+	return out, nil
+}
+
+// RecordMerge writes the outcome of r on a merge record that has none yet.
+func (l *RunLinks) RecordMerge(_ context.Context, run domain.RunID, r application.MergeRecord) (bool, error) {
+	l.s.mu.Lock()
+	defer l.s.mu.Unlock()
+	for i := range l.s.links {
+		k := &l.s.links[i]
+		if k.run == run && k.merge.Branch != "" && k.merge.Outcome == "" {
+			k.merge.Outcome, k.merge.PullRequest, k.merge.Commit, k.merge.ForgeStatus = r.Outcome, r.PullRequest, r.Commit, r.ForgeStatus
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (l *RunLinks) MergeOf(_ context.Context, run domain.RunID) (application.MergeRecord, bool, error) {
+	l.s.mu.Lock()
+	defer l.s.mu.Unlock()
+	for _, k := range l.s.links {
+		if k.run == run && k.merge.Branch != "" {
+			return k.merge, true, nil
+		}
+	}
+	return application.MergeRecord{}, false, nil
+}
+
+// PendingMerges lists the merge records without outcome in link order.
+func (l *RunLinks) PendingMerges(context.Context) ([]application.MergeRecord, error) {
+	l.s.mu.Lock()
+	defer l.s.mu.Unlock()
+	out := []application.MergeRecord{}
+	for _, k := range l.s.links {
+		if k.merge.Branch != "" && k.merge.Outcome == "" {
+			out = append(out, k.merge)
+		}
+	}
 	return out, nil
 }

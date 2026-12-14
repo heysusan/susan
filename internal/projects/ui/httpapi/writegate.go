@@ -5,8 +5,8 @@ import (
 	"strings"
 )
 
-// writeGate answers 403 sign_in_required to a POST that starts a run (/items/<id>/runs), opens a pull request
-// (/items/<id>/pull-request), cancels a run (/runs/<id>/cancellation) or commits the preparation of a repository
+// writeGate answers 403 sign_in_required to a POST that starts a run (/items/<id>/runs, /items/<id>/merge), opens a pull
+// request (/items/<id>/pull-request), cancels a run (/runs/<id>/cancellation) or commits the preparation of a repository
 // (/repositories/<owner>/<repo>/preparation), and to a PUT on a budget (/projects/<name>/budget), when LocalWrites is
 // set and false for the request (design D9, budget-caps D8): nothing is started, cancelled nor sent to the operator.
 // POST /runs, the orders of the client token, and every other route pass. A nil LocalWrites lets every write through.
@@ -36,10 +36,14 @@ func startsOrStopsRun(p string) bool {
 	if id, ok := strings.CutPrefix(p, "/items/"); ok {
 		run, isRun := strings.CutSuffix(id, "/runs")
 		pull, isPull := strings.CutSuffix(id, "/pull-request") // opening a pull request writes on the forge like a run
-		if !isRun {
+		merge, isMerge := strings.CutSuffix(id, "/merge")      // a merge run writes on the forge like a run
+		switch {
+		case isPull:
 			run = pull
+		case isMerge:
+			run = merge
 		}
-		return (isRun || isPull) && run != "" && !strings.Contains(run, "/")
+		return (isRun || isPull || isMerge) && run != "" && !strings.Contains(run, "/")
 	}
 	if id, ok := strings.CutPrefix(p, "/runs/"); ok {
 		id, ok = strings.CutSuffix(id, "/cancellation")

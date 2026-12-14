@@ -1,0 +1,66 @@
+name: merge-change
+version: "1.0.0"
+description: >-
+  Vérifie qu'une branche peut être fusionnée dans la branche par défaut, dans le clone d'un run. Le run part du clone de
+  l'espace de travail : `head` vérifie que la branche est encore à `expected_head`, `merge` y fusionne la branche par
+  défaut notée dans `nexus.defaultBranch` (`main` sans réglage), `test` lance pour chaque hexagone de .awf/factory.json sa
+  commande `deps` quand elle existe, puis sa commande `test` par tdd-gate.sh green. En cas de conflit, la fusion est
+  annulée ; en cas d'échec de `deps` ou de `test`, la branche revient à `expected_head`. Dans les deux cas l'espace de
+  travail ne pousse aucun commit nouveau. Le nom de l'étape en échec (head, merge, test) dit la cause.
+
+inputs:
+  - name: branch
+    type: string
+    required: true
+    description: La branche à vérifier, par exemple change/export-csv.
+  - name: expected_head
+    type: string
+    required: true
+    description: Le commit attendu en tête de la branche, lu sur la forge au lancement.
+
+states:
+  initial: head
+
+  head:
+    type: step
+    command: |
+      actual=$(git rev-parse "refs/remotes/origin/{{.inputs.branch}}") || exit 1
+      if [ "$actual" != "{{.inputs.expected_head}}" ]; then
+        echo "La branche {{.inputs.branch}} est au commit $actual, pas à {{.inputs.expected_head}} : elle a bougé depuis le lancement. Relancez la fusion."
+        exit 1
+      fi
+    on_success: merge
+    on_failure: {message: "HEAD : la branche n'est plus au commit attendu, rien n'est fusionné. Relancez la fusion.", status: 1}
+
+  merge:
+    type: step
+    command: |
+      default=$(git config nexus.defaultBranch || echo main)
+      git switch "{{.inputs.branch}}" || exit 1
+      if ! git merge --no-edit "refs/remotes/origin/$default"; then
+        echo "Fichiers en conflit avec $default :"
+        git diff --name-only --diff-filter=U
+        git merge --abort
+        exit 1
+      fi
+    on_success: test
+    on_failure: {message: "MERGE : la branche par défaut ne se fusionne pas sans conflit, la branche reste telle quelle. Fusionnez à la main, puis relancez.", status: 1}
+
+  test:
+    type: step
+    command: |
+      for h in $(jq -r '.hexagons|keys[]' .awf/factory.json); do
+        d=$(jq -r --arg h "$h" '.hexagons[$h].deps // empty' .awf/factory.json)
+        t=$(jq -r --arg h "$h" '.hexagons[$h].test // empty' .awf/factory.json)
+        { [ -z "$d" ] || { echo "$h, deps : $d"; bash -c "$d"; }; } && echo "$h, test : $t" && bash {{.awf.scripts_dir}}/tdd-gate.sh green "$h" || {
+          echo "Échec de l'hexagone $h : la branche revient à {{.inputs.expected_head}}."
+          git reset --hard "{{.inputs.expected_head}}"
+          exit 1
+        }
+      done
+    on_success: done
+    on_failure: {message: "TEST : une commande deps ou test échoue sur le résultat de la fusion, la branche revient au commit attendu. Corrigez la branche, puis relancez.", status: 1}
+
+  done:
+    type: terminal
+    status: success

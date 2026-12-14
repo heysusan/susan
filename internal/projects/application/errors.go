@@ -237,6 +237,14 @@ type RunActiveError struct {
 
 func (*RunActiveError) Error() string { return "A run of the item is still active." }
 
+// NothingToMergeError means no branch of the item waits for a merge, or its branch is not on the forge, so no run was
+// started.
+type NothingToMergeError struct{ Item domain.ItemID }
+
+func (*NothingToMergeError) Error() string {
+	return "No branch of the item waits for a merge: no run was started."
+}
+
 // RunStateUnreadError means the state of the last run of the item could not be read, so no run was started. Err is the
 // cause.
 type RunStateUnreadError struct {
@@ -267,3 +275,43 @@ func (*InvalidCursorError) Error() string {
 	return "The cursor is not one a previous page gave: start again from the first page."
 }
 func (e *InvalidCursorError) Unwrap() error { return e.Err }
+
+// MainMovedError means the default branch moved since the test: nothing is merged, and the answer is final.
+type MainMovedError struct{ Err error }
+
+func (*MainMovedError) Error() string {
+	return "The default branch moved since the test: nothing is merged."
+}
+func (e *MainMovedError) Unwrap() error { return e.Err }
+
+// BranchMovedError means the forge reports another head for the merge request: nothing is merged, and the answer is final.
+type BranchMovedError struct{ Err error }
+
+func (*BranchMovedError) Error() string {
+	return "The branch moved since the test: nothing is merged."
+}
+func (e *BranchMovedError) Unwrap() error { return e.Err }
+
+// MergeRefusedError means the merge was refused. Code is the code of the refusal, Status the HTTP status that goes with it
+// (the status of the forge for forge_refused).
+type MergeRefusedError struct {
+	Code   string
+	Status int
+	Err    error
+}
+
+func (*MergeRefusedError) Error() string   { return "The merge was refused: nothing is merged." }
+func (e *MergeRefusedError) Unwrap() error { return e.Err }
+
+// MergePendingError means the head or the mergeability of the merge request Number of Project did not settle in time:
+// nothing is merged, and the merge can be asked again.
+type MergePendingError struct {
+	Project string
+	Number  int
+	Err     error
+}
+
+func (*MergePendingError) Error() string {
+	return "The merge request is still being checked: nothing is merged yet, ask again later."
+}
+func (e *MergePendingError) Unwrap() error { return e.Err }

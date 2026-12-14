@@ -52,6 +52,7 @@ Everything in the repository is in English: code, identifiers, enum values, API 
 | `flow-apply` | Avancer d'une étape |
 | `flow-apply-many` | Tout réaliser |
 | `flow-archive` | Archiver |
+| `merge-change` | Fusionner |
 
 A card shows only the actions that are valid in its column. Never show a disabled button without saying why next to it.
 

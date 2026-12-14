@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -618,5 +619,192 @@ func TestRunInfoCancelCause(t *testing.T) {
 	op.runs["run-2"] = never
 	if info, _, err := c.Run(context.Background(), "run-2"); err != nil || info.CancelCause != "" {
 		t.Errorf("info = %+v, %v, want no cause for a run never cancelled", info, err)
+	}
+}
+
+// mergeServer answers every call with status and the error document of the operator for code, and keeps the request it
+// received. forgeStatus is the status of the forge that a forge_refused answer carries.
+func mergeServer(t *testing.T, status int, code string, forgeStatus int) (*operatorclient.Client, *received) {
+	t.Helper()
+	body := `{"error":{"code":"` + code + `","title":"Refused","hint":"See the operator."}}`
+	if forgeStatus != 0 {
+		body = `{"error":{"code":"` + code + `","title":"Refused","hint":"See the operator.","status":` + strconv.Itoa(forgeStatus) + `}}`
+	}
+	return projectsServer(t, status, body)
+}
+
+// Spec branch-merge « Forge merge by the operator » and « Merge follow-up in the dashboard »: each refusal of the merge
+// routes reaches the dashboard as the error of the projects application that the follow-up records, with the answer of
+// the operator as its cause.
+func TestMergeRequestCodes(t *testing.T) {
+	statusCause := func(t *testing.T, err error, status int) {
+		t.Helper()
+		var cause *operatorclient.StatusError
+		if !errors.As(err, &cause) || cause.HTTPStatus != status {
+			t.Errorf("cause of %v = %v, want the *StatusError %d of the operator", err, cause, status)
+		}
+	}
+	cases := []struct {
+		name        string
+		status      int
+		code        string
+		forgeStatus int
+		check       func(t *testing.T, err error)
+	}{
+		{"409 not_fast_forward gives MainMovedError", 409, "not_fast_forward", 0, func(t *testing.T, err error) {
+			var e *projapp.MainMovedError
+			if !errors.As(err, &e) {
+				t.Fatalf("err = %v (%T), want *MainMovedError", err, err)
+			}
+			statusCause(t, err, 409)
+		}},
+		{"409 head_moved gives BranchMovedError", 409, "head_moved", 0, func(t *testing.T, err error) {
+			var e *projapp.BranchMovedError
+			if !errors.As(err, &e) {
+				t.Fatalf("err = %v (%T), want *BranchMovedError", err, err)
+			}
+			statusCause(t, err, 409)
+		}},
+		{"502 forge_refused gives MergeRefusedError with the status of the forge", 502, "forge_refused", 405, func(t *testing.T, err error) {
+			var e *projapp.MergeRefusedError
+			if !errors.As(err, &e) || e.Code != "forge_refused" || e.Status != 405 {
+				t.Fatalf("err = %+v (%T), want *MergeRefusedError{forge_refused, 405}", err, err)
+			}
+			statusCause(t, err, 502)
+		}},
+		{"400 branch_not_mergeable gives MergeRefusedError with its code and status", 400, "branch_not_mergeable", 0, func(t *testing.T, err error) {
+			var e *projapp.MergeRefusedError
+			if !errors.As(err, &e) || e.Code != "branch_not_mergeable" || e.Status != 400 {
+				t.Fatalf("err = %+v (%T), want *MergeRefusedError{branch_not_mergeable, 400}", err, err)
+			}
+			statusCause(t, err, 400)
+		}},
+		{"404 merge_request_not_found gives MergeRefusedError with its code and status", 404, "merge_request_not_found", 0, func(t *testing.T, err error) {
+			var e *projapp.MergeRefusedError
+			if !errors.As(err, &e) || e.Code != "merge_request_not_found" || e.Status != 404 {
+				t.Fatalf("err = %+v (%T), want *MergeRefusedError{merge_request_not_found, 404}", err, err)
+			}
+			statusCause(t, err, 404)
+		}},
+		{"502 forge_unavailable gives ForgeUnavailableError for the project", 502, "forge_unavailable", 0, func(t *testing.T, err error) {
+			var e *projapp.ForgeUnavailableError
+			if !errors.As(err, &e) || e.Repository != "proj-a" {
+				t.Fatalf("err = %+v (%T), want *ForgeUnavailableError{Repository: proj-a}", err, err)
+			}
+			statusCause(t, err, 502)
+		}},
+		{"502 merge_pending gives MergePendingError with the project and the number", 502, "merge_pending", 0, func(t *testing.T, err error) {
+			var e *projapp.MergePendingError
+			if !errors.As(err, &e) || e.Project != "proj-a" || e.Number != 7 {
+				t.Fatalf("err = %+v (%T), want *MergePendingError{proj-a, 7}", err, err)
+			}
+			statusCause(t, err, 502)
+		}},
+		{"another answer gives OperatorUnreachableError", 500, "unreachable", 0, func(t *testing.T, err error) {
+			var e *projapp.OperatorUnreachableError
+			if !errors.As(err, &e) {
+				t.Fatalf("err = %v (%T), want *OperatorUnreachableError", err, err)
+			}
+			statusCause(t, err, 500)
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c, got := mergeServer(t, tc.status, tc.code, tc.forgeStatus)
+
+			_, err := c.MergeAt(context.Background(), "proj-a", 7, "m1")
+
+			tc.check(t, err)
+			if method, path, auth := got.get(); method != http.MethodPost || path != "/v1/projects/proj-a/merge-requests/7/merge" || auth != "Bearer operator-token" {
+				t.Errorf("request = %s %s (%q), want POST /v1/projects/proj-a/merge-requests/7/merge with the token", method, path, auth)
+			}
+		})
+	}
+
+	t.Run("a failed call gives OperatorUnreachableError with the failed call as cause", func(t *testing.T) {
+		srv := httptest.NewServer(http.NotFoundHandler())
+		srv.Close()
+		c := &operatorclient.Client{BaseURL: srv.URL, Token: "t"}
+
+		_, err := c.MergeAt(context.Background(), "proj-a", 7, "m1")
+
+		var e *projapp.OperatorUnreachableError
+		var cause *operatorclient.RequestError
+		if !errors.As(err, &e) || !errors.As(err, &cause) {
+			t.Fatalf("err = %v (%T), want *OperatorUnreachableError caused by a *RequestError", err, err)
+		}
+	})
+}
+
+// slowMergeServer answers each merge request route after delay: State not merged, Open the request 7, MergeAt the commit m1.
+func slowMergeServer(t *testing.T, delay time.Duration) *operatorclient.Client {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-time.After(delay):
+		case <-r.Context().Done():
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/merge-requests/state"):
+			_, _ = w.Write([]byte(`{"merged":false,"mergedCommit":""}`))
+		case strings.HasSuffix(r.URL.Path, "/merge"):
+			_, _ = w.Write([]byte(`{"mergedCommit":"m1"}`))
+		default:
+			_, _ = w.Write([]byte(`{"number":7,"head":"m1"}`))
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return &operatorclient.Client{BaseURL: srv.URL, Token: "t", Timeout: 50 * time.Millisecond, MergeTimeout: 200 * time.Millisecond}
+}
+
+// Design D3: MergeAt waits for the operator longer than every other call, and each call is bounded by its own deadline.
+func TestMergeRequestTimeout(t *testing.T) {
+	unreachable := func(t *testing.T, err error) {
+		t.Helper()
+		var e *projapp.OperatorUnreachableError
+		if !errors.As(err, &e) {
+			t.Errorf("err = %v (%T), want *OperatorUnreachableError", err, err)
+		}
+	}
+
+	t.Run("State and Open past Timeout give OperatorUnreachableError, MergeAt within MergeTimeout returns the merged commit", func(t *testing.T) {
+		c := slowMergeServer(t, 100*time.Millisecond)
+
+		_, _, err := c.State(context.Background(), "proj-a", "change/export-csv", "m1")
+		unreachable(t, err)
+		_, err = c.Open(context.Background(), "proj-a", "change/export-csv")
+		unreachable(t, err)
+		merged, err := c.MergeAt(context.Background(), "proj-a", 7, "m1")
+		if err != nil || merged != "m1" {
+			t.Errorf("MergeAt = %q, %v, want m1 and no error", merged, err)
+		}
+	})
+
+	t.Run("MergeAt past MergeTimeout gives OperatorUnreachableError", func(t *testing.T) {
+		c := slowMergeServer(t, 300*time.Millisecond)
+
+		_, err := c.MergeAt(context.Background(), "proj-a", 7, "m1")
+
+		unreachable(t, err)
+	})
+}
+
+// Spec branch-merge « Merge follow-up in the dashboard »: the run of the operator gives the push of the workspace and the
+// failed step, which decide the outcome of a merge.
+func TestRunDetail(t *testing.T) {
+	c, _ := projectsServer(t, http.StatusOK, `{"id":"r1","project":"proj-a","workflow":"factory/merge-change","state":"failed",
+		"push":{"status":"pushed","branch":"change/export-csv","commit":"m1"},
+		"steps":[{"name":"head","status":"completed","started_at":null,"finished_at":null},
+		         {"name":"merge","status":"failed","started_at":null,"finished_at":null}]}`)
+
+	info, found, err := c.Run(context.Background(), "r1")
+
+	if err != nil || !found {
+		t.Fatalf("found %v, err %v", found, err)
+	}
+	if info.Push != (wiring.Push{Status: "pushed", Commit: "m1"}) || info.FailedStep != "merge" {
+		t.Errorf("Push = %+v, FailedStep = %q, want {pushed m1} and merge", info.Push, info.FailedStep)
 	}
 }

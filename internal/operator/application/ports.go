@@ -117,6 +117,24 @@ type Credentials interface {
 	Missing(ctx context.Context, project domain.ProjectID) ([]string, error)
 }
 
+// ForgeTokens reads the forge token of a project, the key forge-token of its credentials. A missing or empty key gives
+// ForgeTokenMissingError. The token is never logged or returned to a caller of the API.
+type ForgeTokens interface {
+	Token(ctx context.Context, project domain.ProjectID) (string, error)
+}
+
+// ForgeTokenMissingError tells that the credentials of the project hold no forge token; Err is the cause, if any.
+type ForgeTokenMissingError struct {
+	Project domain.ProjectID
+	Err     error
+}
+
+func (*ForgeTokenMissingError) Error() string {
+	return "The credentials of the project hold no forge token."
+}
+
+func (e *ForgeTokenMissingError) Unwrap() error { return e.Err }
+
 // CredentialKeys are the keys of the credentials of a project, and the only ones: the credential of the model for the agent
 // (ModelKeys, one of the two), the forge account for the clone and the push.
 var CredentialKeys = []string{"anthropic-api-key", "claude-code-oauth-token", "forge-user", "forge-token"}

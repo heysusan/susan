@@ -51,6 +51,9 @@ type Options struct {
 	// ModelCredential sets and describes the key of the model of the cluster, under the Admin guard. Without either, the
 	// routes are off.
 	ModelCredential ModelCredentialKeeper
+	// Merges opens, reads and merges the merge requests of the projects. Without its forge the routes answer
+	// forge_unavailable.
+	Merges *application.Service
 }
 
 const maxBody = 1 << 20
@@ -84,6 +87,9 @@ func NewHandler(op Operator, guard Guard, opts Options) http.Handler {
 	mux.HandleFunc("GET /v1/budgets", h.budgets)
 	mux.HandleFunc("GET /v1/projects/{name}/budget", h.budget)
 	mux.HandleFunc("PUT /v1/projects/{name}/budget", h.setCaps)
+	mux.HandleFunc("GET /v1/projects/{name}/merge-requests/state", h.mergeState)
+	mux.HandleFunc("POST /v1/projects/{name}/merge-requests", h.openMergeRequest)
+	mux.HandleFunc("POST /v1/projects/{name}/merge-requests/{number}/merge", h.mergeAt)
 	root := http.NewServeMux()
 	root.Handle("POST /v1/projects", http.HandlerFunc(h.prepare))
 	root.Handle("POST /v1/projects/{name}/credentials", http.HandlerFunc(h.rotate))
@@ -566,6 +572,8 @@ type problem struct {
 	Project string `json:"project,omitempty"`
 	Step    string `json:"step,omitempty"`
 	Cause   string `json:"cause,omitempty"`
+	// Status is the HTTP status the forge answered, for forge_refused of a merge request only.
+	Status int `json:"status,omitempty"`
 }
 
 type errorBody struct {
@@ -599,6 +607,13 @@ func (h *handler) problemOf(err error) (int, problem) {
 		credentials  *application.CredentialsMissingError
 		image        *application.ImageMissingError
 		elsewhere    *application.ImageOutsideRegistryError
+		notMergeable *application.BranchNotMergeableError
+		noRequest    *application.MergeRequestNotFoundError
+		notFF        *application.NotFastForwardError
+		headMoved    *application.HeadMovedError
+		forgeRefused *application.ForgeRefusedError
+		forgeDown    *application.ForgeUnavailableError
+		pending      *application.MergePendingError
 		exhausted    *application.BudgetExhaustedError
 		unreadable   *application.BudgetUnreadableError
 		invalidCap   *domain.InvalidCapError
@@ -627,6 +642,28 @@ func (h *handler) problemOf(err error) (int, problem) {
 	case errors.As(err, &invalidCap):
 		status, code = http.StatusUnprocessableEntity, "budget_invalid"
 		title, hint = "Un plafond doit être supérieur à zéro", "Saisissez un montant supérieur à zéro, ou videz le champ pour retirer le plafond."
+	case errors.As(err, &notMergeable):
+		status, code = http.StatusBadRequest, "branch_not_mergeable"
+		title, hint = "Cette branche ne se fusionne pas depuis le tableau de bord", "Seules les branches change/<change> et docs/propose-<change> se fusionnent, dans la branche par défaut du dépôt."
+	case errors.As(err, &noRequest):
+		status, code = http.StatusNotFound, "merge_request_not_found"
+		title, hint = "La forge n'a pas cette demande de fusion", "Vérifiez le numéro, ou ouvrez la demande de fusion de la branche avant de la fusionner."
+	case errors.As(err, &notFF):
+		status, code = http.StatusConflict, "not_fast_forward"
+		title, hint = "La branche par défaut a avancé depuis la vérification", "Rien n'a été fusionné. Relancez la vérification de la branche pour y intégrer la branche par défaut."
+	case errors.As(err, &headMoved):
+		status, code = http.StatusConflict, "head_moved"
+		title, hint = "La branche a avancé depuis la vérification", "Rien n'a été fusionné. Relancez la vérification sur le nouveau commit de la branche."
+	case errors.As(err, &pending):
+		status, code = http.StatusBadGateway, "merge_pending"
+		title, hint = "La forge n'a pas fini de calculer la demande de fusion", "Rien n'a été fusionné : la forge n'a confirmé ni la tête ni la possibilité de fusionner en 60 secondes. Relancez la fusion dans un instant."
+	case errors.As(err, &forgeRefused):
+		status, code = http.StatusBadGateway, "forge_refused"
+		title, hint = "La forge a refusé la fusion", "Rien n'a été fusionné. Vérifiez dans les réglages du dépôt que la fusion en avance rapide (fast-forward) est permise, et les droits du compte de forge du projet."
+	case errors.As(err, &forgeDown):
+		status, code = http.StatusBadGateway, "forge_unavailable"
+		title, hint = "L'opérateur ne peut pas joindre la forge", "Rien n'a été fusionné. Réessayez dans un instant ; si l'erreur persiste, vérifiez la forge et NEXUS_OPERATOR_FORGE_URL de l'opérateur."
+		h.opts.Log.Error("a request failed on the forge", "cause", rootCause(err))
 	case errors.As(err, &unauthorized):
 		status, code, title, hint = http.StatusUnauthorized, "unauthorized", "L'accès est refusé", "Vérifiez le jeton d'accès, par exemple le jeton d'API de l'opérateur."
 	case errors.As(err, &project):
@@ -691,6 +728,9 @@ func (h *handler) problemOf(err error) (int, problem) {
 	p := problem{Code: code, Title: title, Hint: hint}
 	if badStack != nil {
 		p.Problem, p.File = string(badStack.Problem), badStack.File
+	}
+	if forgeRefused != nil {
+		p.Status = forgeRefused.Status
 	}
 	return status, p
 }

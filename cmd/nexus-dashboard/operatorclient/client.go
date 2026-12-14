@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,13 +23,87 @@ import (
 type Client struct {
 	BaseURL string
 	Token   string
-	HTTP    *http.Client // nil: 15 s timeout
+	HTTP    *http.Client // nil: a client without Timeout; each call sets its own deadline through its context
+	// Timeout bounds each call but MergeAt and the preparation (15 s when zero); MergeTimeout bounds MergeAt (75 s when zero).
+	Timeout, MergeTimeout time.Duration
 	// Prepare makes the calls that prepare the project of a repository, which run every step of the preparation before they
 	// answer. nil: the transport of HTTP with PrepareTimeout.
 	Prepare *http.Client
 }
 
-var _ wiring.Operator = (*Client)(nil)
+var (
+	_ wiring.Operator       = (*Client)(nil)
+	_ projapp.MergeRequests = (*Client)(nil)
+)
+
+// State says whether commit of branch is already on the default branch of project.
+func (c *Client) State(ctx context.Context, project, branch, commit string) (bool, string, error) {
+	var b struct {
+		Merged       bool   `json:"merged"`
+		MergedCommit string `json:"mergedCommit"`
+	}
+	query := url.Values{"branch": {branch}, "commit": {commit}}.Encode()
+	err := c.merge(ctx, c.Timeout, project, 0, http.MethodGet, "/merge-requests/state?"+query, nil, &b)
+	return b.Merged, b.MergedCommit, err
+}
+
+// Open returns the number of the open merge request of branch into the default branch of project.
+func (c *Client) Open(ctx context.Context, project, branch string) (int, error) {
+	var b struct {
+		Number int `json:"number"`
+	}
+	err := c.merge(ctx, c.Timeout, project, 0, http.MethodPost, "/merge-requests", map[string]string{"branch": branch}, &b)
+	return b.Number, err
+}
+
+// MergeAt merges the merge request number of project at commit and returns the merged commit.
+func (c *Client) MergeAt(ctx context.Context, project string, number int, commit string) (string, error) {
+	var b struct {
+		MergedCommit string `json:"mergedCommit"`
+	}
+	timeout := c.MergeTimeout
+	if timeout == 0 {
+		timeout = 75 * time.Second // the 60 s wait of the operator, then 15 s for the merge of the forge (design D3)
+	}
+	path := "/merge-requests/" + strconv.Itoa(number) + "/merge"
+	err := c.merge(ctx, timeout, project, number, http.MethodPost, path, map[string]string{"commit": commit}, &b)
+	return b.MergedCommit, err
+}
+
+// merge calls a merge request route of project and translates a refusal into the errors of the projects application.
+func (c *Client) merge(ctx context.Context, timeout time.Duration, project string, number int, method, path string, body, out any) error {
+	status, raw, err := c.within(ctx, timeout, method, "/v1/projects/"+url.PathEscape(project)+path, body)
+	if err != nil {
+		return &projapp.OperatorUnreachableError{Err: err}
+	}
+	if status == http.StatusOK {
+		if err := json.Unmarshal(raw, out); err != nil {
+			return &projapp.OperatorUnreachableError{Err: &DecodeError{Err: err}}
+		}
+		return nil
+	}
+	refused := refusal(status, raw)
+	switch {
+	case status == http.StatusConflict && refused.Code == "not_fast_forward":
+		return &projapp.MainMovedError{Err: refused}
+	case status == http.StatusConflict && refused.Code == "head_moved":
+		return &projapp.BranchMovedError{Err: refused}
+	case status == http.StatusBadGateway && refused.Code == "forge_refused":
+		var doc struct {
+			Error struct{ Status int }
+		}
+		_ = json.Unmarshal(raw, &doc) // refusal read the same document; a missing status stays 0
+		return &projapp.MergeRefusedError{Code: refused.Code, Status: doc.Error.Status, Err: refused}
+	case status == http.StatusBadRequest && refused.Code == "branch_not_mergeable",
+		status == http.StatusNotFound && refused.Code == "merge_request_not_found":
+		return &projapp.MergeRefusedError{Code: refused.Code, Status: status, Err: refused}
+	case status == http.StatusBadGateway && refused.Code == "forge_unavailable":
+		return &projapp.ForgeUnavailableError{Repository: project, Err: refused}
+	case status == http.StatusBadGateway && refused.Code == "merge_pending":
+		return &projapp.MergePendingError{Project: project, Number: number, Err: refused}
+	}
+	return &projapp.OperatorUnreachableError{Err: refused}
+}
 
 type runBody struct {
 	ID       string `json:"id"`
@@ -45,12 +120,26 @@ type runBody struct {
 	Cancellation *struct {
 		Cause string `json:"cause"`
 	} `json:"cancellation"`
+	Push struct {
+		Status string `json:"status"`
+		Commit string `json:"commit"`
+	} `json:"push"`
+	Steps []struct {
+		Name   string `json:"name"`
+		Status string `json:"status"`
+	} `json:"steps"`
 }
 
 func (b runBody) info() wiring.RunInfo {
-	info := wiring.RunInfo{ID: b.ID, Project: b.Project, Workflow: b.Workflow, State: b.State}
+	info := wiring.RunInfo{ID: b.ID, Project: b.Project, Workflow: b.Workflow, State: b.State,
+		Push: wiring.Push{Status: b.Push.Status, Commit: b.Push.Commit}}
 	if b.Cancellation != nil {
 		info.CancelCause = b.Cancellation.Cause
+	}
+	for _, s := range b.Steps {
+		if s.Status == "failed" {
+			info.FailedStep = s.Name
+		}
 	}
 	for _, w := range b.Warnings {
 		info.Warnings = append(info.Warnings, wiring.StackWarning{Severity: w.Severity, Service: w.Service, Feature: w.Feature, Reason: w.Reason, Detail: w.Detail})
@@ -188,9 +277,19 @@ func (c *Client) Projects(ctx context.Context) ([]projapp.ProjectRepository, err
 }
 
 func (c *Client) do(ctx context.Context, method, path string, body any) (int, []byte, error) {
+	return c.within(ctx, c.Timeout, method, path, body)
+}
+
+// within makes a call with HTTP bounded by timeout, 15 s when zero.
+func (c *Client) within(ctx context.Context, timeout time.Duration, method, path string, body any) (int, []byte, error) {
+	if timeout == 0 {
+		timeout = 15 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	client := c.HTTP
 	if client == nil {
-		client = &http.Client{Timeout: 15 * time.Second}
+		client = &http.Client{}
 	}
 	return c.doWith(ctx, client, method, path, body)
 }

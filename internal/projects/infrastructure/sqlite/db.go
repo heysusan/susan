@@ -49,6 +49,12 @@ var migrations = []string{
 		project TEXT NOT NULL, month TEXT NOT NULL, kind TEXT NOT NULL, exhausted INTEGER NOT NULL,
 		PRIMARY KEY (project, month, kind)
 	);`,
+	`ALTER TABLE run_links ADD COLUMN merge_branch TEXT NOT NULL DEFAULT '';
+	ALTER TABLE run_links ADD COLUMN merge_head TEXT NOT NULL DEFAULT '';
+	ALTER TABLE run_links ADD COLUMN merge_outcome TEXT NOT NULL DEFAULT '';
+	ALTER TABLE run_links ADD COLUMN merge_pull_request INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE run_links ADD COLUMN merge_commit TEXT NOT NULL DEFAULT '';
+	ALTER TABLE run_links ADD COLUMN merge_forge_status INTEGER NOT NULL DEFAULT 0;`,
 }
 
 // DB is the open database. Items, Requests and States return the three repositories over it.

@@ -264,6 +264,42 @@ func (e ItemType) Valid() bool {
 	}
 }
 
+// Defines values for LastMergeOutcome.
+const (
+	LastMergeOutcomeBranchMoved  LastMergeOutcome = "branch_moved"
+	LastMergeOutcomeConflict     LastMergeOutcome = "conflict"
+	LastMergeOutcomeForgeRefused LastMergeOutcome = "forge_refused"
+	LastMergeOutcomeLessThannil  LastMergeOutcome = "<nil>"
+	LastMergeOutcomeMainMoved    LastMergeOutcome = "main_moved"
+	LastMergeOutcomeMerged       LastMergeOutcome = "merged"
+	LastMergeOutcomeRunFailed    LastMergeOutcome = "run_failed"
+	LastMergeOutcomeTestsFailed  LastMergeOutcome = "tests_failed"
+)
+
+// Valid indicates whether the value is a known member of the LastMergeOutcome enum.
+func (e LastMergeOutcome) Valid() bool {
+	switch e {
+	case LastMergeOutcomeBranchMoved:
+		return true
+	case LastMergeOutcomeConflict:
+		return true
+	case LastMergeOutcomeForgeRefused:
+		return true
+	case LastMergeOutcomeLessThannil:
+		return true
+	case LastMergeOutcomeMainMoved:
+		return true
+	case LastMergeOutcomeMerged:
+		return true
+	case LastMergeOutcomeRunFailed:
+		return true
+	case LastMergeOutcomeTestsFailed:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for MilestoneState.
 const (
 	MilestoneStateClosed  MilestoneState = "closed"
@@ -382,6 +418,7 @@ const (
 	ProblemCodeChangeMissing           ProblemCode = "change_missing"
 	ProblemCodeChangeNotValid          ProblemCode = "change_not_valid"
 	ProblemCodeCrossSiteRequest        ProblemCode = "cross_site_request"
+	ProblemCodeForgeUnavailable        ProblemCode = "forge_unavailable"
 	ProblemCodeForgeUnreachable        ProblemCode = "forge_unreachable"
 	ProblemCodeHumanOnly               ProblemCode = "human_only"
 	ProblemCodeInternalError           ProblemCode = "internal_error"
@@ -402,6 +439,7 @@ const (
 	ProblemCodeMissingParameter        ProblemCode = "missing_parameter"
 	ProblemCodeNoForgeRepository       ProblemCode = "no_forge_repository"
 	ProblemCodeNotInBacklog            ProblemCode = "not_in_backlog"
+	ProblemCodeNothingToMerge          ProblemCode = "nothing_to_merge"
 	ProblemCodeOperatorRefused         ProblemCode = "operator_refused"
 	ProblemCodeOperatorUnauthorized    ProblemCode = "operator_unauthorized"
 	ProblemCodeOperatorUnreachable     ProblemCode = "operator_unreachable"
@@ -455,6 +493,8 @@ func (e ProblemCode) Valid() bool {
 		return true
 	case ProblemCodeCrossSiteRequest:
 		return true
+	case ProblemCodeForgeUnavailable:
+		return true
 	case ProblemCodeForgeUnreachable:
 		return true
 	case ProblemCodeHumanOnly:
@@ -494,6 +534,8 @@ func (e ProblemCode) Valid() bool {
 	case ProblemCodeNoForgeRepository:
 		return true
 	case ProblemCodeNotInBacklog:
+		return true
+	case ProblemCodeNothingToMerge:
 		return true
 	case ProblemCodeOperatorRefused:
 		return true
@@ -1052,6 +1094,9 @@ type Item struct {
 	ExternalRef *string `json:"externalRef,omitempty"`
 	Id          string  `json:"id"`
 
+	// LastMerge Last merge run linked to the item; absent without a merge link.
+	LastMerge *LastMerge `json:"lastMerge,omitempty"`
+
 	// Milestone Milestone of the repository the item is attached to; absent when it is attached to none.
 	Milestone *Milestone `json:"milestone,omitempty"`
 
@@ -1131,6 +1176,9 @@ type ItemDetail struct {
 	ExternalRef *string `json:"externalRef,omitempty"`
 	Id          string  `json:"id"`
 
+	// LastMerge Last merge run linked to the item; absent without a merge link.
+	LastMerge *LastMerge `json:"lastMerge,omitempty"`
+
 	// Milestone Milestone of the repository the item is attached to; absent when it is attached to none.
 	Milestone *Milestone `json:"milestone,omitempty"`
 
@@ -1183,6 +1231,22 @@ type ItemUpdate struct {
 	// Project Project to give to an item that has none.
 	Project *string `json:"project,omitempty"`
 }
+
+// LastMerge Merge run linked to an item, with the branch it checks and its recorded end.
+type LastMerge struct {
+	// Branch Branch that the merge run checks.
+	Branch string `json:"branch"`
+
+	// ForgeStatus HTTP status of the forge for `forge_refused`; null otherwise.
+	ForgeStatus *int `json:"forgeStatus"`
+
+	// Outcome Recorded end of the merge run; null while none is recorded.
+	Outcome *LastMergeOutcome `json:"outcome"`
+	Run     string            `json:"run"`
+}
+
+// LastMergeOutcome Recorded end of the merge run; null while none is recorded.
+type LastMergeOutcome string
 
 // Milestone A milestone of a repository of the forge. state is unknown, title empty and dueOn null for a milestone the last read of the forge did not list, such as one deleted since the item was attached to it.
 type Milestone struct {
@@ -1626,6 +1690,9 @@ type ServerInterface interface {
 	// ConfirmItem Confirms an item (backlog to ready)
 	// (POST /items/{id}/confirmation)
 	ConfirmItem(w http.ResponseWriter, r *http.Request, id string)
+	// MergeItem Merges the branch of an item that waits for a merge
+	// (POST /items/{id}/merge)
+	MergeItem(w http.ResponseWriter, r *http.Request, id string)
 	// OpenItemPullRequest Has the operator open the pull request of the build branch of an item
 	// (POST /items/{id}/pull-request)
 	OpenItemPullRequest(w http.ResponseWriter, r *http.Request, id string)
@@ -2249,6 +2316,32 @@ func (siw *ServerInterfaceWrapper) ConfirmItem(w http.ResponseWriter, r *http.Re
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ConfirmItem(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// MergeItem operation middleware
+func (siw *ServerInterfaceWrapper) MergeItem(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.MergeItem(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -2962,6 +3055,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/items/{id}/runs", wrapper.StartItemRun)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/items/{id}/pull-request", wrapper.OpenItemPullRequest)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/runs/{id}/cancellation", wrapper.CancelRun)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/items/{id}/merge", wrapper.MergeItem)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/items/{id}/confirmation", wrapper.ConfirmItem)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/repositories", wrapper.ListRepositories)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/board", wrapper.GetBoard)
@@ -3820,6 +3914,100 @@ func (response ConfirmItem500ApplicationProblemPlusJSONResponse) VisitConfirmIte
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type MergeItemRequestObject struct {
+	Id string `json:"id"`
+}
+
+type MergeItemResponseObject interface {
+	VisitMergeItemResponse(w http.ResponseWriter) error
+}
+
+type MergeItem201JSONResponse StartedRun
+
+func (response MergeItem201JSONResponse) VisitMergeItemResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type MergeItem403ApplicationProblemPlusJSONResponse Problem
+
+func (response MergeItem403ApplicationProblemPlusJSONResponse) VisitMergeItemResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type MergeItem404ApplicationProblemPlusJSONResponse Problem
+
+func (response MergeItem404ApplicationProblemPlusJSONResponse) VisitMergeItemResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type MergeItem409ApplicationProblemPlusJSONResponse Problem
+
+func (response MergeItem409ApplicationProblemPlusJSONResponse) VisitMergeItemResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type MergeItem500ApplicationProblemPlusJSONResponse struct {
+	InternalErrorApplicationProblemPlusJSONResponse
+}
+
+func (response MergeItem500ApplicationProblemPlusJSONResponse) VisitMergeItemResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type MergeItem502ApplicationProblemPlusJSONResponse Problem
+
+func (response MergeItem502ApplicationProblemPlusJSONResponse) VisitMergeItemResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(502)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -5458,6 +5646,9 @@ type StrictServerInterface interface {
 	// ConfirmItem Confirms an item (backlog to ready)
 	// (POST /items/{id}/confirmation)
 	ConfirmItem(ctx context.Context, request ConfirmItemRequestObject) (ConfirmItemResponseObject, error)
+	// MergeItem Merges the branch of an item that waits for a merge
+	// (POST /items/{id}/merge)
+	MergeItem(ctx context.Context, request MergeItemRequestObject) (MergeItemResponseObject, error)
 	// OpenItemPullRequest Has the operator open the pull request of the build branch of an item
 	// (POST /items/{id}/pull-request)
 	OpenItemPullRequest(ctx context.Context, request OpenItemPullRequestRequestObject) (OpenItemPullRequestResponseObject, error)
@@ -5880,6 +6071,32 @@ func (sh *strictHandler) ConfirmItem(w http.ResponseWriter, r *http.Request, id 
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ConfirmItemResponseObject); ok {
 		if err := validResponse.VisitConfirmItemResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// MergeItem operation middleware
+func (sh *strictHandler) MergeItem(w http.ResponseWriter, r *http.Request, id string) {
+	var request MergeItemRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.MergeItem(ctx, request.(MergeItemRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "MergeItem")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(MergeItemResponseObject); ok {
+		if err := validResponse.VisitMergeItemResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

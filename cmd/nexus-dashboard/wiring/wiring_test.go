@@ -593,3 +593,70 @@ func TestFactsReadsOnlyTheLastRunWhenItStarted(t *testing.T) {
 		t.Errorf("operator reads = %v, want only r5", op.reads)
 	}
 }
+
+// mergeFacts links run r1 as a merge link of item-1 (change export-csv), records branch and outcome on it when branch is
+// set, and computes the facts of item-1. The operator lists r1 in state.
+func mergeFacts(t *testing.T, op *fakeOp, state, branch string, outcome projdomain.MergeOutcome) (projdomain.Evidence, error) {
+	t.Helper()
+	ctx := context.Background()
+	store := memory.New()
+	op.add("r1", "p", "merge-change", state)
+	if err := store.Links().Link(ctx, "r1", "item-1", "r1", projdomain.MergeRun); err != nil {
+		t.Fatal(err)
+	}
+	if branch != "" {
+		if err := store.Links().BeginMerge(ctx, "r1", branch, "h1"); err != nil {
+			t.Fatal(err)
+		}
+		if outcome != "" {
+			if _, err := store.Links().RecordMerge(ctx, "r1", projapp.MergeRecord{Outcome: outcome, Commit: "m1"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	it, err := projdomain.NewItem(projdomain.ItemSpec{ID: "item-1", Type: projdomain.Task, Title: "Export CSV", Priority: projdomain.P2, Change: "export-csv", Creator: projdomain.Creator{Kind: projdomain.Human, Name: "gregory"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return wiring.Facts{Links: store.Links(), Op: op}.Facts(ctx, it)
+}
+
+// Spec project-items, requirements "Merge run kind" and "Recorded merge ends the item" (design D5): a merge link never starts
+// the item; only a merged outcome of change/<change> gives a merged pull request.
+func TestFactsMerge(t *testing.T) {
+	t.Run("a running merge link does not start the item and the operator is not called", func(t *testing.T) {
+		op := newOp()
+
+		got, err := mergeFacts(t, op, "running", "change/export-csv", "")
+
+		if err != nil || got.Started {
+			t.Errorf("Started = %v, want false (err %v)", got.Started, err)
+		}
+		if len(op.reads) != 0 {
+			t.Errorf("operator reads = %v, want none", op.reads)
+		}
+	})
+
+	cases := []struct {
+		name     string
+		branch   string
+		outcome  projdomain.MergeOutcome
+		prMerged bool
+	}{
+		{"forge webhook unreachable: a merged outcome of change/export-csv gives a merged pull request", "change/export-csv", projdomain.MergeMerged, true},
+		{"merge of the archive: a merged outcome of docs/propose-export-csv gives no merged pull request", "docs/propose-export-csv", projdomain.MergeMerged, false},
+		{"main moved: a main_moved outcome of change/export-csv gives neither a merged pull request nor a start", "change/export-csv", projdomain.MergeMainMoved, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got, err := mergeFacts(t, newOp(), "completed", c.branch, c.outcome)
+
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.PRMerged != c.prMerged || got.Started {
+				t.Errorf("PRMerged = %v, Started = %v, want %v and false", got.PRMerged, got.Started, c.prMerged)
+			}
+		})
+	}
+}
