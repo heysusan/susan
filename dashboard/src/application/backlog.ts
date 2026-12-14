@@ -32,6 +32,8 @@ export interface BacklogGateway {
   /** Closes an item; an empty reason is left out. */
   close(id: string, reason: string): Observable<BacklogItem>;
   start(id: string, spec: DraftSpec): Observable<string>;
+  /** Starts the merge run of the branch of the item that waits for a merge; gives the run identifier. */
+  merge(id: string): Observable<string>;
 }
 
 /** An item changed, a run started or finished, or a step of a run changed. */

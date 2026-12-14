@@ -18,9 +18,9 @@ import {
 import { draftingRequestOf, lastRunOf, type BacklogItem, type LastRun, type Priority } from '../domain/backlog';
 import { COLUMNS, columnOf, WORKFLOW_OF, type Column, type RunAction } from '../domain/board';
 import { NO_FILTER, type ClientCount, type KanbanBoard, type KanbanCard, type KanbanFilter, type KanbanItem, type Milestone, type RunCause, type RunProgress } from '../domain/kanban';
-import { backlogFailureOf, editItem, type BacklogEvent, type BacklogFailure, type BacklogFeed, type BacklogGateway, type ConfirmOutcome, type DraftOutcome, type DraftSpec, type EditOutcome } from './backlog';
-import { GatewayRejectedError, GatewayUnreachableError, type OperatorRefusal } from './errors';
-import type { KanbanGateway, MilestoneList, OpenedPullRequest } from './kanban';
+import { backlogFailureOf, editItem, type BacklogEvent, type BacklogFeed, type BacklogGateway, type ConfirmOutcome, type DraftOutcome, type DraftSpec, type EditOutcome } from './backlog';
+import { GatewayRejectedError, GatewayUnreachableError } from './errors';
+import type { KanbanGateway, MilestoneList } from './kanban';
 import type { Clock } from './ports';
 import { REFRESH_DEBOUNCE_MS } from './requests';
 import type { View } from './usecases';
@@ -59,12 +59,8 @@ export interface EstimateGateway {
   estimate(project: string, workflow: string): Observable<Estimate>;
 }
 
-export type LaunchOutcome = DraftOutcome | { readonly kind: 'run-active' };
-
-/** What became of the opening of a pull request: the pull request, or why it was not opened and the refusal of the server. */
-export type PullRequestOutcome =
-  | ({ readonly kind: 'opened' } & OpenedPullRequest)
-  | { readonly kind: 'failed'; readonly reason: BacklogFailure; readonly refusal: OperatorRefusal | null };
+/** 409 `nothing_to_merge`: no branch of the item waits for a merge. */
+export type LaunchOutcome = DraftOutcome | { readonly kind: 'run-active' } | { readonly kind: 'failed'; readonly reason: 'nothing-to-merge' };
 
 /** The shortest time between two reads of the board that step events ask for: the counts of steps follow at this pace. */
 export const STEP_READ_MS = 5_000;
@@ -385,20 +381,9 @@ export class ChangeBoard {
   }
 
   /**
-   * Has the operator open the pull request of the build branch of the card, then reads the board again: the server reads the
-   * pull requests of the repository at once, so the card moves to « En revue ».
+   * Starts the workflow of the action; `merge` posts the merge route of the item, which picks its branch. The card shows the
+   * run as launched at once, then the items are read again.
    */
-  async openPullRequest(id: string): Promise<PullRequestOutcome> {
-    try {
-      const opened = await firstValueFrom(this.kanban.openPullRequest(id));
-      await this.refresh();
-      return { kind: 'opened', ...opened };
-    } catch (error) {
-      return { kind: 'failed', reason: backlogFailureOf(error), refusal: error instanceof GatewayRejectedError ? error.refusal : null };
-    }
-  }
-
-  /** Starts the workflow of the action. The card shows the run as launched at once, then the items are read again. */
   async launch(item: BacklogItem, action: RunAction, request = ''): Promise<LaunchOutcome> {
     const inputs: Record<string, string> = { change: item.change ?? '' };
     if (action === 'draft') {
@@ -408,7 +393,7 @@ export class ChangeBoard {
     }
     const spec: DraftSpec = { project: item.project ?? '', workflow: WORKFLOW_OF[action], inputs };
     try {
-      const runId = await firstValueFrom(this.gateway.start(item.id, spec));
+      const runId = await firstValueFrom(action === 'merge' ? this.gateway.merge(item.id) : this.gateway.start(item.id, spec));
       this.launches.set(runId, this.clock.now());
       this.showLaunched(item, runId);
       await this.refresh();
@@ -420,6 +405,9 @@ export class ChangeBoard {
       if (error instanceof GatewayRejectedError && error.code === 'run_active') {
         await this.refresh();
         return { kind: 'run-active' };
+      }
+      if (error instanceof GatewayRejectedError && error.code === 'nothing_to_merge') {
+        return { kind: 'failed', reason: 'nothing-to-merge' };
       }
       return { kind: 'failed', reason: backlogFailureOf(error) };
     }

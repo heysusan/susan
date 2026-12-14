@@ -29,8 +29,7 @@ import { archiveStageOf, cardOffers, COLUMNS, designStageOf, pullRequestToOpen, 
 import { pullRequestUrl } from '../domain/forge-links';
 import { backlogFailure, NO_LOCAL_WRITES } from './backlog-messages';
 import { lastRunView, status } from './backlog-page';
-import { boardReadFailure, boardSummary, moreCards, VIEW_NAME_REQUIRED, viewKeptOnPage, disabledReason, EMPTY_COLUMN, failureLine, formatEstimate, launchNotStarted, NO_ESTIMATE, planFailure, PREPARING_PROJECT, progressReason, pullRequestNotOpened, RUN_ACTIVE, runningSince, runStepLine, stageLine, stepsDoneText, tasksLine } from './board-messages';
-import type { OpenedPullRequest } from '../application/kanban';
+import { boardReadFailure, boardSummary, moreCards, VIEW_NAME_REQUIRED, viewKeptOnPage, disabledReason, EMPTY_COLUMN, failureLine, formatEstimate, launchNotStarted, mergeCause, NO_ESTIMATE, NOTHING_TO_MERGE, planFailure, PREPARING_PROJECT, progressReason, RUN_ACTIVE, runningSince, runStepLine, stageLine, stepsDoneText, tasksLine } from './board-messages';
 import { SHEET } from './board-page-style';
 import { boardFeed, changeBoard, followConversation, pageVisibility, savedViews } from './board-services';
 import { budgetHref } from './budget-gauge';
@@ -98,17 +97,6 @@ const localWrites = (): boolean => document.documentElement.dataset['localWrites
 /** The public address of the forge that the server writes on <html>; empty without forge. */
 const forgeUrl = (): string => document.documentElement.dataset['forgeUrl'] ?? '';
 
-/**
- * The offers the card shows. ponytail: until « Fusionner » is wired on the card (task 6.1.2), `merge` shows as « Ouvrir la
- * pull request » at « Pull request à ouvrir » and is hidden at the other stages.
- */
-function shownOffers(item: BacklogItem, lastRun: BoardCard['lastRun'], page: Parameters<typeof cardOffers>[2]): ActionOffer[] {
-  return cardOffers(item, lastRun, page).flatMap((o) => {
-    if (o.action !== 'merge') return [o];
-    return pullRequestToOpen(item, lastRun) ? [{ ...o, action: 'pull-request' as const }] : [];
-  });
-}
-
 const PRIORITIES: readonly Priority[] = ['P0', 'P1', 'P2', 'P3'];
 const LANE_LABEL: Record<Lanes, string> = { none: 'Aucun', client: 'Par client', repository: 'Par dépôt', milestone: 'Par milestone', priority: 'Par priorité' };
 const NO_LANE_LABEL: Record<Exclude<Lanes, 'none'>, string> = {
@@ -157,8 +145,6 @@ export class BoardPageElement extends ReactiveElement<Page> {
   static override sheets = [POSITRONIC_SHEET, SHEET];
   private readonly busy$ = new BehaviorSubject<ReadonlySet<string>>(new Set());
   private readonly launching$ = new BehaviorSubject<ReadonlyMap<string, BoardAction>>(new Map());
-  /** The pull request opened from each card, shown until the board reads it on the forge. */
-  private readonly opened = new Map<string, OpenedPullRequest>();
   /** The cards whose last launch was refused for a prerequisite that « Préparer le dépôt » fixes. */
   private readonly notReady = new Set<string>();
   /** The « Préparer le dépôt » of each card and lane, kept across renders so that an open panel stays open. */
@@ -746,8 +732,7 @@ export class BoardPageElement extends ReactiveElement<Page> {
     message: string | undefined,
   ): Node[] {
     const page = { localWrites: localWrites(), repositories: this.edits.repositories };
-    const opened = this.opened.get(item.id);
-    const offers = shownOffers(item, lastRun, page).filter((o) => o.action !== 'pull-request' || opened === undefined);
+    const offers = cardOffers(item, lastRun, page);
     const p = item.progress;
     const repository = item.repository ?? projectLabel(item.project, this.edits.repositories) ?? 'Sans projet';
     const m = item.milestone;
@@ -795,9 +780,14 @@ export class BoardPageElement extends ReactiveElement<Page> {
         nodes.push(h('p', { class: 'message' }, 'Branches : ', ...branches.flatMap((b, i) => (i === 0 ? [b] : [', ', b]))));
       }
     }
-    const pr = pullRequestUrl(item.repository, item.buildBranch?.pullRequest ?? opened?.number ?? null, forgeUrl()) ?? opened?.url ?? null;
+    const pr = pullRequestUrl(item.repository, item.buildBranch?.pullRequest ?? null, forgeUrl());
     if (pr !== null) {
       nodes.push(h('p', { class: 'message' }, h('a', { href: pr, target: '_blank', rel: 'noopener' }, 'Voir la pull request')));
+    }
+    const merge = item.lastMerge ?? null;
+    const failedMerge = merge === null ? null : mergeCause(merge);
+    if (merge !== null && failedMerge !== null) {
+      nodes.push(h('p', { class: 'message' }, failedMerge, ' ', h('a', { href: runHref(merge.run), 'aria-label': `Voir le run ${merge.run}` }, 'Voir le run')));
     }
     if (offers.length > 0) {
       nodes.push(h('div', { class: 'actions' }, ...offers.flatMap((o) => this.offer(item, o, busy, launching === o.action))));
@@ -808,7 +798,7 @@ export class BoardPageElement extends ReactiveElement<Page> {
     }
     if (item.repository !== null && message !== undefined && this.notReady.has(item.id)) {
       nodes.push(this.preparation(`${item.id}\n${item.repository}`, item.repository, 'button'));
-    } else if (item.repository !== null && offers.some((o) => o.action !== 'confirm' && o.action !== 'pull-request' && o.enabled)) {
+    } else if (item.repository !== null && offers.some((o) => o.action !== 'confirm' && o.enabled)) {
       nodes.push(this.preparation(`${item.id}\n${item.repository}`, item.repository, 'when-not-ready'));
     }
     return nodes;
@@ -885,15 +875,15 @@ export class BoardPageElement extends ReactiveElement<Page> {
       el.addEventListener('click', () => this.openDiscussion(item.id));
       return [el];
     }
-    const preparing = launching && offer.action !== 'pull-request' && needsProjectPreparation(item.project, this.edits.repositories);
+    const preparing = launching && needsProjectPreparation(item.project, this.edits.repositories);
     const el = h('button', { type: 'button', class: offer.primary ? 'pos-button primary' : 'pos-chip' }, ...iconLabel(ACTION_ICON[action], preparing ? PREPARING_PROJECT : actionLabel(action)));
-    if (preparing || (launching && offer.action === 'pull-request')) {
+    if (preparing) {
       el.setAttribute('aria-busy', 'true');
     }
     if (action === 'revise') el.dataset['opensDiscussion'] = item.id;
     el.disabled = busy || !offer.enabled;
     el.addEventListener('click', () => void this.act(item, action));
-    const row = action === 'confirm' || action === 'pull-request' ? el : h('div', { class: 'offer' }, el, this.estimate(item, action));
+    const row = action === 'confirm' ? el : h('div', { class: 'offer' }, el, this.estimate(item, action));
     return offer.reason === null ? [row] : [row, h('p', { class: 'message' }, disabledReason(offer.reason, offer, item))];
   }
 
@@ -912,15 +902,7 @@ export class BoardPageElement extends ReactiveElement<Page> {
       return;
     }
     this.setBusy(item.id, true);
-    if (action === 'pull-request') {
-      this.setLaunching(item.id, action);
-      const outcome = await this.board.openPullRequest(item.id);
-      if (outcome.kind === 'opened') {
-        this.opened.set(item.id, outcome); // read with the message, which the next line sets and which renders the card
-      }
-      this.setMessage(item.id, outcome.kind === 'failed' ? pullRequestNotOpened(outcome.reason, outcome.refusal, item.change) : null);
-      this.setLaunching(item.id, null);
-    } else if (action === 'confirm') {
+    if (action === 'confirm') {
       const outcome = await this.board.confirm(item.id);
       this.setMessage(item.id, outcome.kind === 'failed' ? backlogFailure(outcome.reason, item.change) : null);
     } else {
@@ -1006,6 +988,6 @@ function launchMessage(action: BoardAction, outcome: LaunchOutcome, item: Backlo
     case 'run-active':
       return RUN_ACTIVE;
     case 'failed':
-      return backlogFailure(outcome.reason, item.change);
+      return outcome.reason === 'nothing-to-merge' ? NOTHING_TO_MERGE : backlogFailure(outcome.reason, item.change);
   }
 }

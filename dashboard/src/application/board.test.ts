@@ -82,6 +82,19 @@ class FakeBacklog implements BacklogGateway {
     this.items = this.items.map((i) => (i.id === id ? { ...i, runs: [...i.runs, this.nextRun] } : i));
     return of(this.nextRun);
   };
+
+  /** Every item whose merge was posted, in order; `mergeError` makes the next ones fail. */
+  merged: string[] = [];
+  mergeError: Error | null = null;
+
+  merge = (id: string): Observable<string> => {
+    this.merged.push(id);
+    if (this.mergeError) {
+      return throwError(() => this.mergeError);
+    }
+    this.items = this.items.map((i) => (i.id === id ? { ...i, runs: [...i.runs, this.nextRun] } : i));
+    return of(this.nextRun);
+  };
 }
 
 class FakeRuns implements RunsGateway {
@@ -374,6 +387,36 @@ describe('ChangeBoard.launch', () => {
     expect(await board.launch(ready, 'apply')).toEqual({ kind: 'run-active' });
     expect(gateway.reads).toBe(2);
     expect(titlesIn(board, 'ready')).toEqual(['Export']);
+  });
+
+  it('posts the merge route of the item instead of a run start, and shows the merge run as pending before the next read (Acceptance to merge)', async () => {
+    const { gateway, board } = setup();
+    const accepted = item('Export', { change: 'export-csv', progress: progress({ draftingBranch: true, accepted: 'branch' }) });
+    gateway.items = [accepted];
+    await board.refresh();
+    const seen: { reads: number; view: View<import('./board').BoardView> }[] = [];
+    const subscription = board.state$().subscribe((view) => seen.push({ reads: gateway.reads, view }));
+
+    const outcome = await board.launch(accepted, 'merge');
+
+    expect(gateway.merged).toEqual(['Export']);
+    expect(gateway.started).toEqual([]);
+    expect(outcome).toEqual({ kind: 'started', runId: 'run-9' });
+    const beforeRead = seen.filter((s) => s.reads === 1).map((s) => cardOf(s.view, accepted.id));
+    expect(beforeRead).toContainEqual(expect.objectContaining({ column: 'design', lastRun: { kind: 'launched', id: 'run-9' } }));
+    subscription.unsubscribe();
+  });
+
+  it('gives nothing-to-merge on a 409 nothing_to_merge, starts no run and keeps the card in its column (Nothing to merge)', async () => {
+    const { gateway, board } = setup();
+    const applied = item('Export', { status: 'in-progress', progress: progress({ accepted: 'main', tasks: { done: 12, total: 12 }, changeBranch: 'feat/export' }) });
+    gateway.items = [applied];
+    await board.refresh();
+    gateway.mergeError = new GatewayRejectedError(409, 'nothing_to_merge');
+
+    expect(await board.launch(applied, 'merge')).toEqual({ kind: 'failed', reason: 'nothing-to-merge' });
+    expect(gateway.started).toEqual([]);
+    expect(cardOf(board.current, 'Export')).toMatchObject({ column: 'in-progress', lastRun: { kind: 'none' } });
   });
 
   it('gives the failure of another rejection', async () => {

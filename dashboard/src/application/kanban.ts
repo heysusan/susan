@@ -28,18 +28,6 @@ export interface KanbanGateway {
   setPriority(itemId: string, priority: Priority): Observable<KanbanItem>;
   /** Attaches the item to a milestone of its repository, or detaches it with null. */
   setMilestone(itemId: string, milestone: number | null): Observable<KanbanItem>;
-  /**
-   * Has the operator open the pull request of the build branch of the item, or gives the one already open. A refusal is a
-   * `GatewayRejectedError` with the code `pull_request_not_ready`, `pull_request_refused` or `pull_requests_unavailable`
-   * and the refusal of the server.
-   */
-  openPullRequest(itemId: string): Observable<OpenedPullRequest>;
-}
-
-/** A pull request of the forge: its number in the repository and its address. */
-export interface OpenedPullRequest {
-  readonly number: number;
-  readonly url: string;
 }
 
 /** The views of the board page saved under a name. `save` returns false when the views could not be kept beyond the page. */

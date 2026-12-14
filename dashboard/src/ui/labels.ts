@@ -47,7 +47,7 @@ export const COLUMN: Record<Column, { glyph: string; label: string }> = {
 };
 
 /** Le libellé des actions d'une carte qui lancent un workflow, et de « Prêt ». */
-export const ACTION: Record<Exclude<BoardAction, 'answer' | 'merge' | 'pull-request'>, string> = {
+export const ACTION: Record<Exclude<BoardAction, 'answer' | 'merge'>, string> = {
   draft: 'Rédiger le change',
   review: 'Faire relire',
   accept: 'Accepter',
@@ -58,11 +58,8 @@ export const ACTION: Record<Exclude<BoardAction, 'answer' | 'merge' | 'pull-requ
   confirm: 'Prêt',
 };
 
-// ponytail: outside ACTION until the board shows « Fusionner » (task 6.1.2).
+/** « Fusionner » starts the merge run of the branch of the card that waits for a merge. */
 export const MERGE = 'Fusionner';
-
-// ponytail: the board-page bridge of `merge` until task 6.1.2 removes the action `pull-request`.
-const PULL_REQUEST = 'Ouvrir la pull request';
 
 /** The icon of an action of the board, by action: the same action shows the same drawing on the board and in the backlog. */
 export const ACTION_ICON: Record<BoardAction, string> = {
@@ -74,7 +71,6 @@ export const ACTION_ICON: Record<BoardAction, string> = {
   sync: SYNC_ICON,
   archive: ARCHIVE_ICON,
   confirm: READY_ICON,
-  'pull-request': PULL_REQUEST_ICON,
   // ponytail: the pull request drawing until « Fusionner » gets its own icon.
   merge: PULL_REQUEST_ICON,
   answer: CONVERSATION_ICON,
@@ -83,7 +79,7 @@ export const ACTION_ICON: Record<BoardAction, string> = {
 /** « Répondre » ouvre la discussion de la carte : il ne lance aucun workflow. */
 export const ANSWER = 'Répondre';
 
-export const actionLabel = (action: BoardAction): string => (action === 'answer' ? ANSWER : action === 'merge' ? MERGE : action === 'pull-request' ? PULL_REQUEST : ACTION[action]);
+export const actionLabel = (action: BoardAction): string => (action === 'answer' ? ANSWER : action === 'merge' ? MERGE : ACTION[action]);
 
 /** Le stade d'une carte du tableau, lu en texte. */
 export const STAGE = {

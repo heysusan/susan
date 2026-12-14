@@ -1,5 +1,5 @@
 import { from, type Observable } from 'rxjs';
-import type { ItemPage, KanbanGateway, MilestoneList, OpenedPullRequest } from '../application/kanban';
+import type { ItemPage, KanbanGateway, MilestoneList } from '../application/kanban';
 import type { Priority } from '../domain/backlog';
 import { filterParams, type KanbanBoard, type KanbanFilter, type KanbanItem, type Milestone, type RunProgress } from '../domain/kanban';
 import { toItem } from './http-backlog-gateway';
@@ -77,11 +77,6 @@ export class HttpKanbanGateway implements KanbanGateway {
   setPriority = (itemId: string, priority: Priority): Observable<KanbanItem> => this.patch(itemId, { priority });
 
   setMilestone = (itemId: string, milestone: number | null): Observable<KanbanItem> => this.patch(itemId, { milestone: milestone ?? 0 });
-
-  openPullRequest = (itemId: string): Observable<OpenedPullRequest> =>
-    from(
-      this.json<Schemas['OpenedPullRequest']>(`/items/${encodeURIComponent(itemId)}/pull-request`, { method: 'POST' }).then((p) => ({ number: p.number, url: p.url })),
-    );
 
   private patch(itemId: string, body: Schemas['ItemUpdate']): Observable<KanbanItem> {
     return from(

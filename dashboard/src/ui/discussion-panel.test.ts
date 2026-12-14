@@ -58,6 +58,9 @@ class InMemoryBacklog implements BacklogGateway {
   confirm = (id: string): Observable<BacklogItem> => of(this.items.find((i) => i.id === id) as BacklogItem);
   assignProject = (id: string): Observable<BacklogItem> => of(this.items.find((i) => i.id === id) as BacklogItem);
   close = (id: string): Observable<BacklogItem> => of(this.items.find((i) => i.id === id) as BacklogItem);
+  /** The merge route is not read by this page: it never answers. */
+  merge = (_id: string): Observable<string> => new Subject<string>();
+
   start = (id: string, spec: DraftSpec): Observable<string> => {
     this.started.push([id, spec]);
     return of('run-9');

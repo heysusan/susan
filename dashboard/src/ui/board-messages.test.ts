@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { BacklogItem } from '../domain/backlog';
+import type { BacklogItem, LastMerge } from '../domain/backlog';
 import { COLUMNS, type ActionOffer, type DisabledReason } from '../domain/board';
 import {
   answerNotRecorded,
@@ -11,7 +11,9 @@ import {
   failureLine,
   formatEstimate,
   launchNotStarted,
+  mergeCause,
   NO_ESTIMATE,
+  NOTHING_TO_MERGE,
   progressReason,
   RUN_ACTIVE,
   stageLine,
@@ -108,13 +110,84 @@ describe('Card with an unknown progress', () => {
   });
 });
 
-describe('Validation copy of « Prêt »', () => {
-  it('says « Prêt » validates on main of the repository of the card, and names git pull for the local copy', () => {
-    const message = stageLine('accepted', item({ status: 'backlog', project: 'acme/web' }));
+describe('Cause of a failed merge on its card', () => {
+  const merge = (outcome: LastMerge['outcome'], forgeStatus: number | null = null): LastMerge => ({ run: 'run-m', branch: 'feat/export-csv', outcome, forgeStatus });
+  const FAILED: readonly NonNullable<LastMerge['outcome']>[] = ['conflict', 'tests_failed', 'branch_moved', 'main_moved', 'forge_refused', 'run_failed'];
+
+  it('reads « main a avancé pendant la vérification » for main_moved and says to click « Fusionner » again (Main moved during the check)', () => {
+    const message = mergeCause(merge('main_moved'));
+    expect(message).toContain('main a avancé pendant la vérification');
+    expect(message).toContain('« Fusionner »');
+  });
+
+  it('says for every failed outcome that nothing was merged and names « Fusionner » as the next action', () => {
+    for (const outcome of FAILED) {
+      const message = mergeCause(merge(outcome, outcome === 'forge_refused' ? 405 : null));
+      expect(message, outcome).toMatch(/rien n'a été fusionné/i);
+      expect(message, outcome).toContain('« Fusionner »');
+    }
+  });
+
+  it('gives one message per failed outcome', () => {
+    const messages = FAILED.map((o) => mergeCause(merge(o, o === 'forge_refused' ? 405 : null)));
+    expect(new Set(messages).size).toBe(FAILED.length);
+  });
+
+  it('says that the merge stopped on a conflict with main (Merge stopped on a conflict)', () => {
+    const message = mergeCause(merge('conflict'));
+    expect(message).toContain('conflit');
     expect(message).toContain('main');
-    expect(message).toContain('acme/web');
-    expect(message).toContain('git pull');
-    expect(message).not.toContain('redémarrage');
+  });
+
+  it('names the refusal of the forge, the status 405 and the setting of fast-forward merges (Fast-forward disabled on the repository)', () => {
+    const message = mergeCause(merge('forge_refused', 405));
+    expect(message).toContain('forge');
+    expect(message).toContain('405');
+    expect(message).toMatch(/fast-forward|avance rapide/i);
+  });
+
+  it('gives no cause for a merged branch nor for a merge run without recorded end', () => {
+    expect(mergeCause(merge('merged'))).toBeNull();
+    expect(mergeCause(merge(null))).toBeNull();
+  });
+
+  it('says that no branch waits for a merge and to reload the page on 409 nothing_to_merge', () => {
+    expect(NOTHING_TO_MERGE).toMatch(/fusion/i);
+    expect(NOTHING_TO_MERGE).toContain('Rechargez la page');
+  });
+});
+
+describe('Stage lines name « Fusionner »', () => {
+  const applied: BacklogItem = item({
+    status: 'in-progress',
+    progress: {
+      known: true, draftingBranch: false, accepted: 'main', archived: 'none', tasks: { done: 12, total: 12 },
+      draftingBranchUrl: null, changeBranch: 'feat/export-csv', changeBranchUrl: 'https://forge/feat/export-csv',
+    },
+  });
+
+  it('says to click « Fusionner » for the acceptance, the archive and the build branch to merge', () => {
+    expect(stageLine('accepted-on-branch', item({ status: 'backlog' }))).toContain('« Fusionner »');
+    expect(stageLine('archive-to-merge', item())).toContain('« Fusionner »');
+    expect(stageLine('pull-request-to-open', applied)).toContain('« Fusionner »');
+  });
+});
+
+describe('No message names git pull', () => {
+  it('reads no git pull in the stage lines, the merge causes and the refusal of a merge', () => {
+    const causes = (['conflict', 'tests_failed', 'branch_moved', 'main_moved', 'forge_refused', 'run_failed'] as const)
+      .map((outcome) => mergeCause({ run: 'run-m', branch: 'feat/export-csv', outcome, forgeStatus: outcome === 'forge_refused' ? 405 : null }) ?? '');
+    const messages = [
+      stageLine('accepted-on-branch', item({ status: 'backlog' })),
+      stageLine('accepted', item({ status: 'backlog', project: 'acme/web' })),
+      stageLine('archive-to-merge', item()),
+      stageLine('pull-request-to-open', item()),
+      ...causes,
+      NOTHING_TO_MERGE,
+    ];
+    for (const message of messages) {
+      expect(message).not.toContain('git pull');
+    }
   });
 });
 

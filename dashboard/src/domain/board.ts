@@ -64,10 +64,10 @@ export function pullRequestToOpen(item: BacklogItem, lastRun: LastRun): boolean 
   return item.status === 'in-progress' && !isActive(lastRun) && p?.known === true && p.tasks !== null && p.tasks.total > 0 && allTasksDone(p);
 }
 
-export type BoardAction = 'draft' | 'review' | 'accept' | 'revise' | 'apply' | 'sync' | 'archive' | 'confirm' | 'pull-request' | 'merge' | 'answer';
+export type BoardAction = 'draft' | 'review' | 'accept' | 'revise' | 'apply' | 'sync' | 'archive' | 'confirm' | 'merge' | 'answer';
 
 /** The actions that start a run of a workflow. */
-export type RunAction = Exclude<BoardAction, 'confirm' | 'pull-request' | 'answer'>;
+export type RunAction = Exclude<BoardAction, 'confirm' | 'answer'>;
 
 export const WORKFLOW_OF = {
   draft: 'openspec-tdd/flow-propose',

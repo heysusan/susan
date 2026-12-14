@@ -11,7 +11,7 @@ import { GatewayRejectedError, GatewayUnreachableError, RunNotFoundError } from 
 import type { Clock, RunList, RunsGateway } from '../application/ports';
 import { RequestsBoard } from '../application/requests';
 import { FollowRun, ShowRuns } from '../application/usecases';
-import type { BacklogItem } from '../domain/backlog';
+import type { BacklogItem, LastMerge } from '../domain/backlog';
 import type { KanbanItem, Milestone, RunCause, RunProgress, SavedView } from '../domain/kanban';
 import { InMemoryKanban } from '../application/in-memory-kanban';
 import type { BudgetEntry, BudgetReading, CapReading } from '../domain/budget';
@@ -20,7 +20,7 @@ import type { Run, RunStatus } from '../domain/run';
 import { MercureConnection } from '../infrastructure/mercure-connection';
 import { type EventSourceLike, MercureFeed } from '../infrastructure/mercure-feed';
 import { NO_LOCAL_WRITES, UNTYPED_NAME } from './backlog-messages';
-import { CORRECTIONS_REQUIRED, disabledReason, EMPTY_COLUMN, launchNotStarted, milestonesUnread, NO_ESTIMATE, NO_REPOSITORY_MILESTONES, planFailure, PREPARING_PROJECT, progressReason, RUN_ACTIVE, stageLine } from './board-messages';
+import { CORRECTIONS_REQUIRED, disabledReason, EMPTY_COLUMN, launchNotStarted, mergeCause, milestonesUnread, NO_ESTIMATE, NOTHING_TO_MERGE, NO_REPOSITORY_MILESTONES, planFailure, PREPARING_PROJECT, progressReason, RUN_ACTIVE, stageLine } from './board-messages';
 import { STYLE } from './board-page-style';
 import { configureBudget } from './budget-services';
 import { configureCosts } from './costs-services';
@@ -128,6 +128,19 @@ class InMemoryBacklog implements BacklogGateway {
     }
     if (this.pendingStart !== null) {
       return this.pendingStart;
+    }
+    this.items = this.items.map((i) => (i.id === id ? { ...i, runs: [...i.runs, this.nextRun] } : i));
+    return of(this.nextRun);
+  };
+
+  /** Every item whose merge was posted, in order; `mergeError` makes the next ones fail. */
+  merged: string[] = [];
+  mergeError: Error | null = null;
+
+  merge = (id: string): Observable<string> => {
+    this.merged.push(id);
+    if (this.mergeError) {
+      return throwError(() => this.mergeError);
     }
     this.items = this.items.map((i) => (i.id === id ? { ...i, runs: [...i.runs, this.nextRun] } : i));
     return of(this.nextRun);
@@ -460,14 +473,15 @@ describe('<nexus-board-page>', () => {
     expect(gateway.started).toEqual([['item-1', { project: 'susan', workflow: 'openspec-tdd/flow-accept', inputs: { change: 'export-csv' } }]]);
   });
 
-  it('reads « Acceptation à fusionner », links to the drafting branch and offers no button (Accepted in a run)', async () => {
+  it('reads « Acceptation à fusionner », links to the drafting branch and offers « Fusionner » (Accepted in a run)', async () => {
     await mount(() => {
       gateway.items = [item('Export CSV', { progress: known({ draftingBranch: true, accepted: 'branch', draftingBranchUrl: DRAFTING_URL }) })];
     });
     const c = card('Export CSV', column('design'));
     expect(text(c)).toContain('Acceptation à fusionner');
     expect(c.querySelector(`a[href="${DRAFTING_URL}"]`)).not.toBeNull();
-    expect(c.querySelectorAll('.actions button'), 'the workflow buttons').toHaveLength(0);
+    expect([...c.querySelectorAll('.actions button')].map((b) => text(b))).toEqual(['Fusionner']);
+    expect(buttonOf(c, 'Fusionner')!.classList.contains('primary')).toBe(true);
   });
 
   it('reads « Accepté », offers « Prêt » and says where « Prêt » validates the change (Accepted on main)', async () => {
@@ -481,14 +495,14 @@ describe('<nexus-board-page>', () => {
     expect(text(c)).toContain(stageLine('accepted', accepted));
   });
 
-  it('reads « Archive à fusionner » in « Fait », links to the drafting branch and offers no button (Archived in a run)', async () => {
+  it('reads « Archive à fusionner » in « Fait », links to the drafting branch and offers « Fusionner » alone (Archived in a run)', async () => {
     await mount(() => {
       gateway.items = [item('Export CSV', { status: 'done', progress: known({ archived: 'branch', tasks: { done: 12, total: 12 }, draftingBranch: true, draftingBranchUrl: DRAFTING_URL }) })];
     });
     const c = card('Export CSV', column('done'));
     expect(text(c)).toContain('Archive à fusionner');
     expect(c.querySelector(`a[href="${DRAFTING_URL}"]`)).not.toBeNull();
-    expect(c.querySelectorAll('.actions button'), 'the workflow buttons').toHaveLength(0);
+    expect([...c.querySelectorAll('.actions button')].map((b) => text(b))).toEqual(['Fusionner']);
   });
 
   it('reads « progression inconnue » with its reason in « Conception » and offers no button (Unknown progress with runs)', async () => {
@@ -534,7 +548,7 @@ describe('<nexus-board-page>', () => {
     expect(text(c)).toContain('1 tâche encore ouverte');
   });
 
-  it('reads « Pull request à ouvrir », links to change/<change> and offers only « Ouvrir la pull request » at 12 / 12 in « En cours » (All tasks applied in a run)', async () => {
+  it('reads « Pull request à ouvrir », links to change/<change> and offers only « Fusionner » at 12 / 12 in « En cours » (All tasks applied in a run)', async () => {
     const applied = item('Export CSV', { status: 'in-progress', runs: ['run-1'], progress: known({ tasks: { done: 12, total: 12 }, changeBranch: 'change/export-csv', changeBranchUrl: CHANGE_URL }) });
     await mount(() => {
       gateway.items = [applied];
@@ -545,10 +559,10 @@ describe('<nexus-board-page>', () => {
     expect(text(c)).toContain('Pull request à ouvrir');
     expect(text(c)).toContain(stageLine('pull-request-to-open', applied));
     expect(c.querySelector(`a[href="${CHANGE_URL}"]`)?.textContent).toBe('change/export-csv');
-    expect([...c.querySelectorAll('.actions button')].map((b) => text(b))).toEqual(['Ouvrir la pull request']);
-    const open = c.querySelector('.actions button')!;
-    expectIconFirst(open);
-    expect(open.querySelector('.pos-btn-icon')!.innerHTML).toBe(parsed(ACTION_ICON['pull-request']));
+    expect([...c.querySelectorAll('.actions button')].map((b) => text(b))).toEqual(['Fusionner']);
+    const merge = c.querySelector('.actions button')!;
+    expectIconFirst(merge);
+    expect(merge.querySelector('.pos-btn-icon')!.innerHTML).toBe(parsed(ACTION_ICON['merge']));
   });
 
   it('labels the branch link with the build branch of pack 0.11.0 that the API returns', async () => {
@@ -563,51 +577,114 @@ describe('<nexus-board-page>', () => {
     expect(text(c)).not.toContain('change/export-csv');
   });
 
-  it('opens the pull request from the card at 12 / 12 in « En cours », then links « Voir la pull request » (All tasks applied in a run)', async () => {
-    const applied = item('Export CSV', {
-      status: 'in-progress', runs: ['run-1'], repository: 'acme/web',
-      progress: known({ tasks: { done: 12, total: 12 }, changeBranch: 'feat/export-csv', changeBranchUrl: CHANGE_URL }),
-    });
-    const gate = new Subject<void>();
+  it('posts the merge route when you click « Fusionner » and shows the run as pending (Acceptance to merge)', async () => {
     await mount(() => {
-      gateway.items = [applied];
-      runs.statuses.set('run-1', 'completed');
-      kanban.pendingWrite = gate;
-    }, { forge: 'https://forgejo.example' });
-    const open = buttonOf(card('Export CSV', column('in-progress')), 'Ouvrir la pull request');
-    expect(open, 'the button « Ouvrir la pull request »').toBeDefined();
-    expect(open!.classList.contains('primary')).toBe(true);
-    open!.click();
-    await afterDebounce();
-    const pending = buttonOf(card('Export CSV'), 'Ouvrir la pull request');
-    expect(pending?.getAttribute('aria-busy')).toBe('true');
-    expect(pending?.disabled).toBe(true);
-    expect(kanban.pullRequestCalls).toEqual(['Export CSV']);
+      gateway.items = [item('Export CSV', { id: 'item-1', progress: known({ draftingBranch: true, accepted: 'branch', draftingBranchUrl: DRAFTING_URL }) })];
+      gateway.hold = true;
+    });
+    await click(card('Export CSV', column('design')), 'Fusionner');
 
-    gate.next();
-    await afterDebounce();
-    const c = card('Export CSV');
-    expect(buttonOf(c, 'Ouvrir la pull request')).toBeUndefined();
-    const link = [...c.querySelectorAll('a')].find((a) => text(a) === 'Voir la pull request');
-    expect(link?.getAttribute('href')).toBe('https://forgejo.example/acme/web/pulls/7');
-    expect(link?.getAttribute('target')).toBe('_blank');
+    expect(gateway.merged).toEqual(['item-1']);
+    expect(gateway.started).toEqual([]);
+    const lastRun = card('Export CSV').querySelector('.last-run')!;
+    expect(text(lastRun)).toContain('En attente');
+    expect(lastRun.querySelector('a[href="runs/run-9"]')).not.toBeNull();
   });
 
-  it('says why the pull request was not opened, under the card, with the refusal of the operator', async () => {
-    const applied = item('Export CSV', {
-      status: 'in-progress', runs: ['run-1'], repository: 'acme/web', progress: known({ tasks: { done: 12, total: 12 }, changeBranch: 'feat/export-csv' }),
-    });
+  it('says that nothing waits for a merge on 409 nothing_to_merge and offers « Fusionner » again (Nothing to merge)', async () => {
     await mount(() => {
-      gateway.items = [applied];
+      gateway.items = [item('Export CSV', {
+        status: 'in-progress', runs: ['run-1'], progress: known({ accepted: 'main', tasks: { done: 12, total: 12 }, changeBranch: 'feat/export-csv' }),
+      })];
       runs.statuses.set('run-1', 'completed');
-      kanban.pullRequestError = new GatewayRejectedError(502, 'pull_request_refused', {
-        code: 'nothing_to_merge', title: "La branche feat/export-csv n'a aucun commit absent de main", hint: 'Rechargez la page.',
-      });
+      gateway.mergeError = new GatewayRejectedError(409, 'nothing_to_merge');
     });
-    await click(card('Export CSV', column('in-progress')), 'Ouvrir la pull request');
-    const alert = card('Export CSV').querySelector('[role="alert"]');
-    expect(text(alert)).toBe("La pull request n'a pas été ouverte. La branche feat/export-csv n'a aucun commit absent de main. Rechargez la page.");
-    expect(buttonOf(card('Export CSV'), 'Ouvrir la pull request')?.disabled).toBe(false);
+    await click(card('Export CSV', column('in-progress')), 'Fusionner');
+
+    const c = card('Export CSV', column('in-progress'));
+    expect(text(c.querySelector('[role="alert"]'))).toBe(NOTHING_TO_MERGE);
+    expect(gateway.started).toEqual([]);
+    expect(offers(c, 'Fusionner')).toBe(true);
+  });
+
+  /** The paragraph of the card that holds `message`. */
+  const paragraphOf = (c: HTMLElement, message: string): HTMLElement | undefined => [...c.querySelectorAll<HTMLElement>('p')].find((p) => text(p).includes(message));
+  const lastMerge = (outcome: LastMerge['outcome'], branch = 'feat/export-csv'): LastMerge => ({ run: 'run-m', branch, outcome, forgeStatus: null });
+
+  it('shows the cause of the conflict with the link to the run at « Acceptation à fusionner », and offers « Fusionner » (Merge stopped on a conflict)', async () => {
+    const merge = lastMerge('conflict', 'docs/propose-export-csv');
+    await mount(() => {
+      gateway.items = [item('Export CSV', {
+        runs: ['run-m'], lastMerge: merge, progress: known({ draftingBranch: true, accepted: 'branch', draftingBranchUrl: DRAFTING_URL }),
+      })];
+      runs.statuses.set('run-m', 'failed');
+    });
+    const c = card('Export CSV', column('design'));
+    expect(text(c)).toContain('Acceptation à fusionner');
+    const cause = paragraphOf(c, mergeCause(merge)!);
+    expect(cause, 'the paragraph of the conflict').toBeDefined();
+    expect(cause!.querySelector('a[href="runs/run-m"]')).not.toBeNull();
+    expect(offers(c, 'Fusionner')).toBe(true);
+  });
+
+  it('keeps an in-review card of 12 / 12 whose last merge reads main_moved in « À relire », with « main a avancé pendant la vérification », the link to the run and « Fusionner » (Merge refused with the pull request open)', async () => {
+    const merge = lastMerge('main_moved');
+    await mount(() => {
+      gateway.items = [item('Export CSV', {
+        status: 'in-review', runs: ['run-m'], lastMerge: merge,
+        progress: known({ accepted: 'main', tasks: { done: 12, total: 12 }, changeBranch: 'feat/export-csv' }),
+      })];
+      runs.statuses.set('run-m', 'completed');
+    });
+    const c = card('Export CSV', column('in-review'));
+    const cause = paragraphOf(c, 'main a avancé pendant la vérification');
+    expect(cause, 'the paragraph of main_moved').toBeDefined();
+    expect(text(cause)).toContain(mergeCause(merge)!);
+    expect(cause!.querySelector('a[href="runs/run-m"]')).not.toBeNull();
+    expect(offers(c, 'Fusionner')).toBe(true);
+  });
+
+  it('keeps an in-review card of 12 / 12 whose last merge reads conflict in « À relire », with the cause of the conflict, the link to the run and « Fusionner » (Retry ended on a conflict)', async () => {
+    const merge = lastMerge('conflict');
+    await mount(() => {
+      gateway.items = [item('Export CSV', {
+        status: 'in-review', runs: ['run-m'], lastMerge: merge,
+        progress: known({ accepted: 'main', tasks: { done: 12, total: 12 }, changeBranch: 'feat/export-csv' }),
+      })];
+      runs.statuses.set('run-m', 'failed');
+    });
+    const c = card('Export CSV', column('in-review'));
+    const cause = paragraphOf(c, mergeCause(merge)!);
+    expect(cause, 'the paragraph of the conflict').toBeDefined();
+    expect(cause!.querySelector('a[href="runs/run-m"]')).not.toBeNull();
+    expect(offers(c, 'Fusionner')).toBe(true);
+  });
+
+  it('offers « Fusionner » and shows no cause of a failed merge on an in-review card of 12 / 12 without last merge (Pull request opened by hand)', async () => {
+    await mount(() => {
+      gateway.items = [item('Export CSV', {
+        status: 'in-review', runs: ['run-1'], lastMerge: null,
+        progress: known({ accepted: 'main', tasks: { done: 12, total: 12 }, changeBranch: 'feat/export-csv' }),
+      })];
+      runs.statuses.set('run-1', 'completed');
+    });
+    const c = card('Export CSV', column('in-review'));
+    expect(offers(c, 'Fusionner')).toBe(true);
+    expect(buttonOf(c, 'Fusionner')!.classList.contains('primary')).toBe(true);
+    expect(text(c)).not.toMatch(/rien n'a été fusionné/i);
+  });
+
+  it('links to feat/export-csv and offers « Fusionner », enabled, on a card of 12 / 12 in « En cours » whose build branch is feat/export-csv', async () => {
+    const url = 'https://git.example/heysusan/susan/src/branch/feat/export-csv';
+    await mount(() => {
+      gateway.items = [item('Export CSV', {
+        status: 'in-progress', runs: ['run-1'], progress: known({ accepted: 'main', tasks: { done: 12, total: 12 }, changeBranch: 'feat/export-csv', changeBranchUrl: url }),
+      })];
+      runs.statuses.set('run-1', 'completed');
+    });
+    const c = card('Export CSV', column('in-progress'));
+    expect(c.querySelector(`a[href="${url}"]`)?.textContent).toBe('feat/export-csv');
+    expect(offers(c, 'Fusionner')).toBe(true);
   });
 
   it('links « Voir la pull request » on a card in review, and no link without the address of the forge', async () => {

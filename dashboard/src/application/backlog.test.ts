@@ -82,6 +82,9 @@ class FakeBacklog implements BacklogGateway {
     return of(found);
   };
 
+  /** The merge route is not read by this page: it never answers. */
+  merge = (_id: string): Observable<string> => new Subject<string>();
+
   start = (id: string, spec: DraftSpec): Observable<string> => {
     this.started.push([id, spec]);
     if (this.startError) {

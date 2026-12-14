@@ -1,11 +1,10 @@
-import type { BacklogFailure } from '../application/backlog';
 import type { Estimate, PlanFailure } from '../application/board';
 import type { OperatorRefusal } from '../application/errors';
 import type { CancelOutcome } from '../application/run-control';
-import type { BacklogItem } from '../domain/backlog';
+import type { BacklogItem, LastMerge } from '../domain/backlog';
 import { WORKFLOW_OF, type ActionOffer, type BoardAction, type Column, type DisabledReason, type RunAction } from '../domain/board';
 import { formatEuros, formatTokens } from '../domain/costs';
-import { backlogFailure, UNTYPED_NAME } from './backlog-messages';
+import { UNTYPED_NAME } from './backlog-messages';
 import type { RunCause, RunProgress } from '../domain/kanban';
 import { ACTION, actionLabel, STATUS } from './labels';
 
@@ -40,7 +39,7 @@ export function disabledReason(reason: DisabledReason, offer: ActionOffer, item:
     case 'untyped-name':
       return UNTYPED_NAME;
     case 'no-build-branch':
-      return "La branche de build du change n'apparaît pas encore sur la forge : la pull request n'a pas de branche à fusionner. Rechargez la page dans un instant ; si la branche manque toujours, relancez l'application du change.";
+      return `La branche de build du change n'apparaît pas encore sur la forge : « ${actionLabel('merge')} » n'a pas de branche à fusionner. Rechargez la page dans un instant ; si la branche manque toujours, relancez l'application du change.`;
     case 'all-tasks-done': {
       const tasks = item.progress?.known === true ? item.progress.tasks : null;
       const count = tasks === null ? '' : ` (${tasks.done} / ${tasks.total})`;
@@ -56,22 +55,24 @@ export function progressReason(reason: 'untracked-project' | 'forge-unavailable'
     : "L'état du change ne peut pas être lu sur la forge pour le moment. Rechargez la page dans un instant.";
 }
 
+const CLICK_MERGE = `Cliquez sur « ${actionLabel('merge')} » pour la fusionner sur main.`;
+
 export type StageLine = 'accepted-on-branch' | 'accepted' | 'archive-to-merge' | 'pull-request-to-open';
 
 /** The line under the stage of a card. */
 export function stageLine(stage: StageLine, item: BacklogItem): string {
   switch (stage) {
     case 'accepted-on-branch':
-      return `L'acceptation est sur la branche ${branch(item)}. Fusionnez-la sur la forge.`;
+      return `L'acceptation est sur la branche ${branch(item)}. ${CLICK_MERGE}`;
     case 'accepted':
-      return `« Prêt » valide le change sur la branche main du dépôt ${item.project ?? ''}, sur la forge : une fusion y est vue tout de suite. Sur le poste, le tableau de bord le valide dans sa copie locale du dépôt : faites-y d'abord un git pull.`;
+      return `« Prêt » valide le change sur la branche main du dépôt ${item.project ?? ''}, sur la forge : une fusion y est vue tout de suite.`;
     case 'archive-to-merge':
-      return `L'archive est sur la branche ${branch(item)}. Fusionnez-la sur la forge.`;
+      return `L'archive est sur la branche ${branch(item)}. ${CLICK_MERGE}`;
     case 'pull-request-to-open': {
       const changeBranch = item.progress?.known === true ? item.progress.changeBranch : null;
       return changeBranch === null
-        ? 'Toutes les tâches sont faites. La pull request de sa branche reste à ouvrir.'
-        : `Toutes les tâches sont faites sur la branche ${changeBranch}. Sa pull request reste à ouvrir.`;
+        ? `Toutes les tâches sont faites. ${CLICK_MERGE}`
+        : `Toutes les tâches sont faites sur la branche ${changeBranch}. ${CLICK_MERGE}`;
     }
   }
 }
@@ -99,14 +100,32 @@ export function launchNotStarted(action: BoardAction, refusal: OperatorRefusal |
     : `Le run n'a pas démarré. ${refusal.title.replace(/\.$/, '')}. ${refusal.hint}`;
 }
 
-/** Why the pull request of a card was not opened: the refusal of the server when it gives one, else the failure of the call. */
-export function pullRequestNotOpened(reason: BacklogFailure, refusal: OperatorRefusal | null, change: string | null): string {
-  if (refusal !== null) {
-    return `La pull request n'a pas été ouverte. ${refusal.title.replace(/\.$/, '')}. ${refusal.hint}`;
+/** 409 `nothing_to_merge` on « Fusionner ». */
+export const NOTHING_TO_MERGE =
+  "Aucune branche de ce change n'attend de fusion, rien n'a été fusionné : elle a pu être fusionnée depuis une autre page. Rechargez la page pour voir l'état du change.";
+
+const AGAIN = `cliquez de nouveau sur « ${actionLabel('merge')} »`;
+
+/** Why the last merge of a card failed, and what to do; null when it merged or has no recorded end. */
+export function mergeCause({ branch: b, outcome, forgeStatus }: LastMerge): string | null {
+  switch (outcome) {
+    case 'conflict':
+      return `La fusion de ${b} s'est arrêtée sur un conflit avec main, rien n'a été fusionné. Résolvez le conflit sur ${b}, puis ${AGAIN}.`;
+    case 'tests_failed':
+      return `Les tests de ${b} fusionnée avec main ont échoué, rien n'a été fusionné. Le run nomme la commande en échec : corrigez ${b}, puis ${AGAIN}.`;
+    case 'branch_moved':
+      return `${b} a reçu un commit pendant la vérification, rien n'a été fusionné. Pour vérifier sa nouvelle tête, ${AGAIN}.`;
+    case 'main_moved':
+      return `main a avancé pendant la vérification, rien n'a été fusionné. Pour vérifier ${b} sur la nouvelle tête de main, ${AGAIN}.`;
+    case 'forge_refused':
+      return forgeStatus === 405
+        ? `La forge a refusé la fusion de ${b} (statut 405), rien n'a été fusionné. Autorisez les fusions en avance rapide (fast-forward) dans les réglages du dépôt, puis ${AGAIN}.`
+        : `La forge a refusé la fusion de ${b} (statut ${forgeStatus ?? 'inconnu'}), rien n'a été fusionné. Le run donne la réponse de la forge : corrigez ce qu'elle nomme, puis ${AGAIN}.`;
+    case 'run_failed':
+      return `Le run de fusion de ${b} s'est arrêté avant la fin, rien n'a été fusionné. Le run nomme l'étape en échec : corrigez-la, puis ${AGAIN}.`;
+    default:
+      return null;
   }
-  return reason === 'unreachable'
-    ? "Le serveur du tableau de bord ne répond pas : la pull request a pu s'ouvrir ou non. Vérifiez que le serveur tourne, puis rechargez la page ; si la carte est toujours « En cours », cliquez de nouveau sur « Ouvrir la pull request »."
-    : backlogFailure(reason, change);
 }
 
 /** Why the board could not read the items, and what to do. */

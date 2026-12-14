@@ -4,7 +4,7 @@ import { columnOf, COLUMNS } from '../domain/board';
 import { lastRunOfCard, type ClientCount, type KanbanBoard, type KanbanCard, type KanbanFilter, type KanbanItem, type Milestone, type RunCause, type RunProgress } from '../domain/kanban';
 import type { RunStatus } from '../domain/run';
 import { GatewayRejectedError } from './errors';
-import type { ItemPage, KanbanGateway, MilestoneList, OpenedPullRequest } from './kanban';
+import type { ItemPage, KanbanGateway, MilestoneList } from './kanban';
 
 /**
  * Test double of `KanbanGateway`: builds the board the server would serve from a list of items and the status of their
@@ -20,11 +20,6 @@ export class InMemoryKanban implements KanbanGateway {
   writeError: Error | null = null;
   /** When set, a change answers only when the test emits on it. */
   pendingWrite: Observable<unknown> | null = null;
-  /** Every item whose pull request was asked for, in order; `pullRequestError` makes the next ones fail. */
-  readonly pullRequestCalls: string[] = [];
-  pullRequestError: Error | null = null;
-  /** The pull request each opening answers. */
-  pullRequest: OpenedPullRequest = { number: 7, url: 'https://forge.internal/acme/web/pulls/7' };
   /** The priority and milestone written per item, applied over the items read. */
   private readonly written = new Map<string, Partial<Pick<KanbanItem, 'priority' | 'milestone'>>>();
   private lastRead: readonly KanbanItem[] = [];
@@ -48,13 +43,6 @@ export class InMemoryKanban implements KanbanGateway {
     const list = this.milestoneLists.get(repository);
     if (list === undefined) return throwError(() => new GatewayRejectedError(404, 'repository_not_found'));
     return list instanceof Error ? throwError(() => list) : of(list);
-  };
-
-  openPullRequest = (itemId: string): Observable<OpenedPullRequest> => {
-    this.pullRequestCalls.push(itemId);
-    const error = this.pullRequestError;
-    if (error !== null) return throwError(() => error);
-    return this.pendingWrite === null ? of(this.pullRequest) : this.pendingWrite.pipe(take(1), map(() => this.pullRequest));
   };
 
   setPriority = (itemId: string, priority: Priority): Observable<KanbanItem> => this.write(itemId, { priority }, { priority });

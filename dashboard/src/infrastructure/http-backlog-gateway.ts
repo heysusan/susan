@@ -41,6 +41,7 @@ export const toItem = (i: Schemas['Item']): BacklogItem => ({
   runs: i.runs,
   progress: toProgress(i.progress),
   stoppedForBudget: i.stopped_for_budget,
+  lastMerge: i.lastMerge,
 });
 
 const JSON_BODY = { 'Content-Type': 'application/json' };
@@ -84,6 +85,9 @@ export class HttpBacklogGateway implements BacklogGateway {
         async (r) => ((await r.json()) as Schemas['StartedRun']).run_id,
       ),
     );
+
+  merge = (id: string): Observable<string> =>
+    from(this.send(`/items/${encodeURIComponent(id)}/merge`, { method: 'POST' }).then(async (r) => ((await r.json()) as Schemas['StartedRun']).run_id));
 
   private async send(path: string, init: RequestInit): Promise<Response> {
     let response: Response;
