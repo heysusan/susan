@@ -11,7 +11,7 @@ export async function send(fetcher: typeof fetch, url: string, init: RequestInit
   }
   if (!response.ok) {
     const problem = await problemOf(response);
-    throw new GatewayRejectedError(response.status, problem.code, problem.refusal);
+    throw new GatewayRejectedError(response.status, problem.code, problem.refusal, problem.field === undefined ? undefined : { field: problem.field });
   }
   return response;
 }

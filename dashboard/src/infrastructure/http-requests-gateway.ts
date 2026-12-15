@@ -60,12 +60,15 @@ export class HttpRequestsGateway implements RequestsGateway, RunRequestsGateway 
   }
 }
 
-export async function problemOf(response: Response): Promise<{ code: string | null; refusal: OperatorRefusal | null }> {
+export async function problemOf(
+  response: Response,
+): Promise<{ code: string | null; refusal: OperatorRefusal | null; field?: string }> {
   try {
     const body = (await response.json()) as Partial<Schemas['Problem']>;
     const r = body.refusal;
     return {
       code: typeof body.code === 'string' ? body.code : null,
+      ...(typeof body.field === 'string' ? { field: body.field } : {}),
       refusal: r !== undefined && typeof r.title === 'string' && typeof r.hint === 'string'
         ? { ...(typeof r.code === 'string' ? { code: r.code } : {}), title: r.title, hint: r.hint }
         : null,
