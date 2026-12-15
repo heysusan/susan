@@ -1,0 +1,11 @@
+{
+  "WorkflowID": "review-2",
+  "WorkflowName": "flow-review",
+  "Status": "failed",
+  "CurrentStep": "waiting",
+  "StartedAt": "2026-12-15T09:00:00Z",
+  "States": {
+    "ask_again": {"Name": "ask_again", "Status": "failed", "ExitCode": 75, "StartedAt": "2026-12-15T09:10:00Z", "CompletedAt": "2026-12-15T09:10:01Z", "Output": "{\"awf_request\":{\"input\":\"egm_decision\",\"kind\":\"decision\",\"options\":[\"proceed\",\"revise\",\"abandon\"],\"question\":\"Blockers remain. Proceed, revise or abandon?\",\"recommended\":\"revise\",\"resume_step\":\"check\"}}\n", "OutputPath": ""},
+    "ask_first": {"Name": "ask_first", "Status": "completed", "StartedAt": "2026-12-15T09:00:01Z", "CompletedAt": "2026-12-15T09:00:02Z", "Output": "{\"awf_request\":{\"input\":\"earlier_choice\",\"kind\":\"decision\",\"question\":\"A or B?\",\"options\":[\"A\",\"B\"],\"resume_step\":\"use\"}}\n", "OutputPath": ""}
+  }
+}

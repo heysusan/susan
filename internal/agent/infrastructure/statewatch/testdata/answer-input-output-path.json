@@ -1,0 +1,10 @@
+{
+  "WorkflowID": "review-3",
+  "WorkflowName": "flow-review",
+  "Status": "failed",
+  "CurrentStep": "waiting",
+  "StartedAt": "2026-12-15T09:00:00Z",
+  "States": {
+    "ask": {"Name": "ask", "Status": "failed", "ExitCode": 75, "StartedAt": "2026-12-15T09:05:01Z", "CompletedAt": "2026-12-15T09:05:02Z", "Output": "", "OutputPath": "@OUTPUT_PATH@", "Truncated": true}
+  }
+}

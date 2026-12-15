@@ -196,6 +196,41 @@ var _ application.StateStore = Store{}
 
 func (s Store) Restore(state []byte) (string, error) { return Restore(s.Dir, state) }
 
+// AnswerInput gives the input that the request line of the last finished step of a state file names.
+// The steps decode into a map, which loses the order of the file: the last finished step is the one with the latest
+// CompletedAt, ties broken by the greatest name. No finished step or no request line gives an empty name.
+func (s Store) AnswerInput(state []byte) (string, error) {
+	var f file
+	if err := json.Unmarshal(state, &f); err != nil {
+		return "", &ReadError{Dir: s.Dir, Err: err}
+	}
+	var last *stepFile
+	var lastName string
+	for name, step := range f.States {
+		if step.Status != string(domain.StepCompleted) && step.Status != string(domain.StepFailed) {
+			continue
+		}
+		if last == nil || step.CompletedAt.After(last.CompletedAt) || (step.CompletedAt.Equal(last.CompletedAt) && name > lastName) {
+			last, lastName = &step, name
+		}
+	}
+	if last == nil {
+		return "", nil
+	}
+	output := last.Output
+	if output == "" && last.OutputPath != "" {
+		output = tailOf(last.OutputPath)
+	}
+	r, err := domain.ParseRequest(output)
+	if err != nil {
+		return "", &ReadError{Dir: s.Dir, Err: err}
+	}
+	if r == nil {
+		return "", nil
+	}
+	return r.Input, nil
+}
+
 // ReadError signale un fichier d'état que l'agent n'a pas pu lire ; la cause est chaînée.
 type ReadError struct {
 	Dir string

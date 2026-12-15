@@ -18,6 +18,7 @@ type Request struct {
 	Options     []string `json:"options"`
 	Recommended string   `json:"recommended"`
 	ResumeStep  string   `json:"resume_step"`
+	Input       string   `json:"input"` // awf input that receives the answer at the resumption, empty when the line names none
 }
 
 // InvalidRequestOutputError signale une ligne `awf_request` mal formée. Field nomme le champ fautif, vide si la ligne n'est

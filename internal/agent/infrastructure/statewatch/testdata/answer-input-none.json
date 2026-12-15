@@ -1,0 +1,10 @@
+{
+  "WorkflowID": "ask-1",
+  "WorkflowName": "ask",
+  "Status": "failed",
+  "CurrentStep": "waiting",
+  "StartedAt": "2026-12-15T09:00:00Z",
+  "States": {
+    "pause": {"Name": "pause", "Status": "failed", "ExitCode": 75, "StartedAt": "2026-12-15T09:00:01Z", "CompletedAt": "2026-12-15T09:00:02Z", "Output": "{\"awf_request\":{\"kind\":\"decision\",\"question\":\"A or B?\",\"options\":[\"A\",\"B\"],\"resume_step\":\"use\"}}\n", "OutputPath": ""}
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "WorkflowID": "review-1",
+  "WorkflowName": "flow-review",
+  "Status": "failed",
+  "CurrentStep": "waiting",
+  "StartedAt": "2026-12-15T09:00:00Z",
+  "States": {
+    "review": {"Name": "review", "Status": "completed", "StartedAt": "2026-12-15T09:00:01Z", "CompletedAt": "2026-12-15T09:05:00Z", "Output": "7 findings\n"},
+    "ask": {"Name": "ask", "Status": "failed", "ExitCode": 75, "StartedAt": "2026-12-15T09:05:01Z", "CompletedAt": "2026-12-15T09:05:02Z", "Output": "1 blocking finding\n{\"awf_request\":{\"input\":\"egm_decision\",\"kind\":\"decision\",\"options\":[\"proceed\",\"revise\",\"abandon\"],\"question\":\"Blockers remain. Proceed, revise or abandon?\",\"recommended\":\"revise\",\"resume_step\":\"check\"}}\n", "OutputPath": ""}
+  }
+}

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -193,5 +194,44 @@ func TestTheModelOfAStepComesOutOfTheStateFile(t *testing.T) {
 
 	if completed.Usage == nil || completed.Usage.Model != "claude-opus-4-5" {
 		t.Fatalf("usage = %+v, want the model claude-opus-4-5", completed.Usage)
+	}
+}
+
+// stateFixture reads a state file of testdata, with @OUTPUT_PATH@ replaced by the absolute path of the file of output that
+// AWF would name.
+func stateFixture(t *testing.T, name string) []byte {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("testdata", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, err := filepath.Abs(filepath.Join("testdata", "answer-input-output-path.stdout"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return []byte(strings.ReplaceAll(string(raw), "@OUTPUT_PATH@", output))
+}
+
+// Spec run-agent, requirement "Answer under the input the question names": the input is the one of the request line of the
+// last finished step of the state file (design D4).
+func TestRestoreAnswerInput(t *testing.T) {
+	cases := []struct {
+		name, fixture, want string
+	}{
+		{"the request line of the last step gives its input", "answer-input-last-step.json", "egm_decision"},
+		{"a request line without input gives an empty name", "answer-input-none.json", ""},
+		{"the later of two finished steps wins whatever their order in the file", "answer-input-reverse-order.json", "egm_decision"},
+		{"an empty output is read from the file named by OutputPath", "answer-input-output-path.json", "egm_decision"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got, err := statewatch.Store{Dir: t.TempDir()}.AnswerInput(stateFixture(t, c.fixture))
+			if err != nil {
+				t.Fatalf("AnswerInput: %v", err)
+			}
+			if got != c.want {
+				t.Errorf("AnswerInput = %q, want %q", got, c.want)
+			}
+		})
 	}
 }

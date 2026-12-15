@@ -1,0 +1,2 @@
+long review log
+{"awf_request":{"input":"egm_decision","kind":"decision","options":["proceed","revise","abandon"],"question":"Blockers remain. Proceed, revise or abandon?","recommended":"revise","resume_step":"check"}}
