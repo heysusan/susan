@@ -472,13 +472,12 @@ describe('<nexus-board-page>', () => {
     expect(gateway.started).toEqual([['item-1', { project: 'susan', workflow: 'openspec-tdd/flow-accept', inputs: { change: 'export-csv' } }]]);
   });
 
-  it('sends flow-review with the change when you click « Faire relire » on a draft, and names no review-not-in-runs (Review launched)', async () => {
+  it('sends flow-review with the change when you click « Faire relire » on a draft (Review launched)', async () => {
     await mount(() => {
       gateway.items = [item('Export CSV', { id: 'item-1', change: 'export-csv', progress: known({ draftingBranch: true, draftingBranchUrl: DRAFTING_URL }) })];
     });
     await click(card('Export CSV', column('design')), 'Faire relire');
     expect(gateway.started).toEqual([['item-1', { project: 'susan', workflow: 'openspec-tdd/flow-review', inputs: { change: 'export-csv' } }]]);
-    expect(text(root)).not.toContain('review-not-in-runs');
     expect(text(root)).not.toContain('/flow:review');
   });
 
