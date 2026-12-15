@@ -311,7 +311,7 @@ describe('ChangeBoard.launch', () => {
     expect(gateway.started).toEqual([['Export', { project: 'susan', workflow: 'openspec-tdd/flow-sync', inputs: { change: 'export-csv' } }]]);
   });
 
-  it('sends openspec-tdd/flow-review with the change only', async () => {
+  it('sends openspec-tdd/flow-review with the change only (Review launched)', async () => {
     const { gateway, board } = setup();
     const drafted = item('Export', { change: 'export-csv', progress: progress({ draftingBranch: true }) });
     gateway.items = [drafted];
@@ -332,6 +332,52 @@ describe('ChangeBoard.launch', () => {
 
     expect(gateway.started).toEqual([
       ['Export', { project: 'susan', workflow: 'openspec-tdd/flow-update', inputs: { change: 'export-csv', request: 'Préciser le format' } }],
+    ]);
+  });
+
+  const reviewed = (status: string, blocking: number): KanbanItem =>
+    item('Export', { change: 'export-csv', progress: progress({ draftingBranch: true, review: { status, blocking, nonBlocking: 2, nitpick: 3 } }) });
+
+  it('sends openspec-tdd/flow-resolve with the blocking findings and no fixes on an empty text, when the review reads revise with a Blocker (Blockers to resolve)', async () => {
+    const { gateway, board } = setup();
+    const drafted = reviewed('revise', 1);
+    gateway.items = [drafted];
+    await board.refresh();
+
+    await board.launch(drafted, 'revise', '');
+
+    expect(gateway.started).toEqual([
+      ['Export', { project: 'susan', workflow: 'openspec-tdd/flow-resolve', inputs: { change: 'export-csv', findings: 'blocking' } }],
+    ]);
+  });
+
+  it('sends openspec-tdd/flow-resolve with the trimmed text as fixes, when the review reads revise with a Blocker', async () => {
+    const { gateway, board } = setup();
+    const drafted = reviewed('revise', 1);
+    gateway.items = [drafted];
+    await board.refresh();
+
+    await board.launch(drafted, 'revise', '  Préciser le format CSV  ');
+
+    expect(gateway.started).toEqual([
+      ['Export', {
+        project: 'susan',
+        workflow: 'openspec-tdd/flow-resolve',
+        inputs: { change: 'export-csv', findings: 'blocking', fixes: 'Préciser le format CSV' },
+      }],
+    ]);
+  });
+
+  it('sends openspec-tdd/flow-update with the request when the review reads accepted with a Blocker (Review accepted despite its Blockers)', async () => {
+    const { gateway, board } = setup();
+    const drafted = reviewed('accepted', 1);
+    gateway.items = [drafted];
+    await board.refresh();
+
+    await board.launch(drafted, 'revise', 'Préciser le format CSV');
+
+    expect(gateway.started).toEqual([
+      ['Export', { project: 'susan', workflow: 'openspec-tdd/flow-update', inputs: { change: 'export-csv', request: 'Préciser le format CSV' } }],
     ]);
   });
 

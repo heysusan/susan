@@ -16,7 +16,7 @@ import {
   type Subscription,
 } from 'rxjs';
 import { draftingRequestOf, lastRunOf, type BacklogItem, type LastRun, type Priority } from '../domain/backlog';
-import { COLUMNS, columnOf, WORKFLOW_OF, type Column, type RunAction } from '../domain/board';
+import { COLUMNS, columnOf, revisionOf, WORKFLOW_OF, type Column, type RunAction } from '../domain/board';
 import { NO_FILTER, type ClientCount, type KanbanBoard, type KanbanCard, type KanbanFilter, type KanbanItem, type Milestone, type RunCause, type RunProgress } from '../domain/kanban';
 import { backlogFailureOf, editItem, type BacklogEvent, type BacklogFeed, type BacklogGateway, type ConfirmOutcome, type DraftOutcome, type DraftSpec, type EditOutcome } from './backlog';
 import { GatewayRejectedError, GatewayUnreachableError } from './errors';
@@ -421,12 +421,19 @@ export class ChangeBoard {
    */
   async launch(item: BacklogItem, action: RunAction, request = ''): Promise<LaunchOutcome> {
     const inputs: Record<string, string> = { change: item.change ?? '' };
+    let workflow: string = WORKFLOW_OF[action];
     if (action === 'draft') {
       inputs.request = draftingRequestOf(item);
+    } else if (action === 'revise' && revisionOf(item.progress) === 'resolve') {
+      workflow = 'openspec-tdd/flow-resolve';
+      inputs.findings = 'blocking';
+      if (request.trim() !== '') {
+        inputs.fixes = request.trim();
+      }
     } else if (action === 'revise') {
       inputs.request = request.trim();
     }
-    const spec: DraftSpec = { project: item.project ?? '', workflow: WORKFLOW_OF[action], inputs };
+    const spec: DraftSpec = { project: item.project ?? '', workflow, inputs };
     try {
       const runId = await firstValueFrom(action === 'merge' ? this.gateway.merge(item.id) : this.gateway.start(item.id, spec));
       this.launches.set(runId, this.clock.now());
