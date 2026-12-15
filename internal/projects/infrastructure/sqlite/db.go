@@ -55,6 +55,11 @@ var migrations = []string{
 	ALTER TABLE run_links ADD COLUMN merge_pull_request INTEGER NOT NULL DEFAULT 0;
 	ALTER TABLE run_links ADD COLUMN merge_commit TEXT NOT NULL DEFAULT '';
 	ALTER TABLE run_links ADD COLUMN merge_forge_status INTEGER NOT NULL DEFAULT 0;`,
+	`CREATE TABLE waivers (
+		seq INTEGER PRIMARY KEY AUTOINCREMENT, item TEXT NOT NULL, project TEXT NOT NULL, change TEXT NOT NULL,
+		gate TEXT NOT NULL, reason TEXT NOT NULL, author TEXT NOT NULL, granted TEXT NOT NULL, expires TEXT NOT NULL
+	);
+	CREATE INDEX waivers_change ON waivers(project, change);`,
 }
 
 // DB is the open database. Items, Requests and States return the three repositories over it.
