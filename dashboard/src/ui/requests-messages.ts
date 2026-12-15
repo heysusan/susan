@@ -39,3 +39,13 @@ export function failedAnswer(reason: LoadFailure): string {
     ? "Le serveur du tableau de bord ne répond pas, votre réponse n'est pas partie. Elle reste dans le formulaire : vérifiez que le serveur tourne, puis envoyez-la de nouveau."
     : "Le serveur du tableau de bord a refusé la réponse. Rechargez la page : la demande a peut-être changé. Votre réponse reste dans le formulaire.";
 }
+
+/** The options of the decision of a review, `proceed`, `revise` and `abandon`, as the card reads them; the value sent stays the option. */
+export const OPTION_LABEL: Readonly<Record<string, string>> = {
+  proceed: 'Accepter malgré les bloquants',
+  revise: 'Réviser le change',
+  abandon: 'Abandonner le change',
+};
+
+export const REVIEW_DECISION = (change: string, blockers: number): string =>
+  `La relecture de ${change} a trouvé ${blockers} ${blockers === 1 ? 'bloquant' : 'bloquants'}. Que décidez-vous ?`;

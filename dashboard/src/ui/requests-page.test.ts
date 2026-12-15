@@ -6,6 +6,8 @@ import type { RunsGateway } from '../application/ports';
 import { RequestsBoard, type RequestsGateway } from '../application/requests';
 import { FollowRun, ShowRuns } from '../application/usecases';
 import type { AgentRequest } from '../domain/agent-request';
+import type { ReviewFinding, ReviewRecord } from '../domain/review';
+import type { ChangeItem } from '../infrastructure/http-change-gateway';
 import { MercureConnection } from '../infrastructure/mercure-connection';
 import { type EventSourceLike, MercureFeed } from '../infrastructure/mercure-feed';
 import { configureRequests } from './requests-services';
@@ -40,6 +42,23 @@ class FakeGateway implements RequestsGateway {
   };
 }
 
+/** Double of the change gateway: the review and the item of each item id; an absent review answers 404 `review_not_found`. */
+class FakeChangeGateway {
+  readonly reviews = new Map<string, ReviewRecord>();
+  readonly items = new Map<string, ChangeItem>();
+  readonly reviewReads: string[] = [];
+  readonly itemReads: string[] = [];
+  review = (itemId: string): Observable<ReviewRecord> => {
+    this.reviewReads.push(itemId);
+    const found = this.reviews.get(itemId);
+    return found === undefined ? throwError(() => new GatewayRejectedError(404, 'review_not_found')) : of(found);
+  };
+  item = (itemId: string): Observable<ChangeItem> => {
+    this.itemReads.push(itemId);
+    return of(this.items.get(itemId) ?? { id: itemId, change: null, title: `Item ${itemId}`, repository: null });
+  };
+}
+
 // jsdom ne fait pas de mise en page : il n'a pas scrollIntoView
 Element.prototype.scrollIntoView = () => undefined;
 // jsdom n'a pas matchMedia, que le shell lit pour son tiroir : aucune requête ne correspond
@@ -65,12 +84,13 @@ class FakeEventSource implements EventSourceLike {
 }
 
 let gateway: FakeGateway;
+let changes: FakeChangeGateway;
 let feed: Subject<void>;
 let connection: MercureConnection;
 let root: ShadowRoot;
 
 /** Doubles of every service that the shell and the page read: runs, sources, realtime connection, requests. */
-function configureDoubles(setup: (g: FakeGateway) => void): void {
+function configureDoubles(setup: (g: FakeGateway, c: FakeChangeGateway) => void): void {
   FakeEventSource.live.clear();
   const runs: RunsGateway = { list: () => of({ runs: [], total: 0 }), get: () => NEVER, source: () => of({ state: 'available', lastSyncAt: null, sources: [] }) };
   connection = new MercureConnection('/hub', (url) => new FakeEventSource(url), () => 0);
@@ -81,13 +101,14 @@ function configureDoubles(setup: (g: FakeGateway) => void): void {
     clock: { now: () => deadline }, realtime: connection,
   });
   gateway = new FakeGateway();
-  setup(gateway);
+  changes = new FakeChangeGateway();
+  setup(gateway, changes);
   feed = new Subject<void>();
-  configureRequests(new RequestsBoard(gateway), { changes: () => feed });
+  configureRequests(new RequestsBoard(gateway), { changes: () => feed }, changes);
 }
 
 /** Mounts the page in its shell, as `requests.html` does: the shell reads the list, the page shows it. */
-async function mount(setup: (g: FakeGateway) => void = () => undefined, attrs = ''): Promise<void> {
+async function mount(setup: (g: FakeGateway, c: FakeChangeGateway) => void = () => undefined, attrs = ''): Promise<void> {
   configureDoubles(setup);
   document.body.innerHTML = `<nexus-shell current="requests"><main><nexus-requests-page ${attrs}></nexus-requests-page></main></nexus-shell>`;
   root = document.body.querySelector('nexus-requests-page')!.shadowRoot!;
@@ -466,5 +487,108 @@ describe('<nexus-requests-page> in real time', () => {
     await mount();
     document.body.innerHTML = '';
     expect(feed.observed).toBe(false);
+  });
+});
+
+describe('<nexus-requests-page> with a review decision', () => {
+  const DECISION = ['proceed', 'revise', 'abandon'];
+  const PACK_QUESTION = 'Review found blocking findings. proceed, revise or abandon?';
+  const finding = (f: Partial<ReviewFinding> & Pick<ReviewFinding, 'reviewer' | 'severity' | 'rawSeverity'>): ReviewFinding => ({
+    label: '', scope: `scope of ${f.reviewer}`, finding: `finding of ${f.reviewer}`, recommendation: `recommendation of ${f.reviewer}`, ...f,
+  });
+  const LABELLED_BLOCKER = finding({ reviewer: 'design_critic', label: 'issue (blocking)', rawSeverity: 'Major', severity: 'blocking', scope: 'design.md D3', finding: 'The CSV format is not defined' });
+  const RAW_BLOCKER = finding({ reviewer: 'comprehension', rawSeverity: 'Blocker', severity: 'blocking', scope: 'proposal.md', finding: 'Term undefined' });
+  const MAJOR = finding({ reviewer: 'structural', rawSeverity: 'Major', severity: 'non-blocking', finding: 'Section order' });
+  const review = (findings: readonly ReviewFinding[], status = 'waiting'): ReviewRecord => ({
+    run: '01JDRV0ABCDEF', commit: 'a1b2c3d4', status,
+    counts: { blocking: findings.filter((f) => f.severity === 'blocking').length, nonBlocking: findings.filter((f) => f.severity === 'non-blocking').length, nitpick: 0 },
+    findings,
+  });
+  const decision = (): AgentRequest => request('run-1/q1', { question: PACK_QUESTION, options: DECISION, recommended: 'revise' });
+  const labels = (id: string): string[] => [...root.querySelectorAll(`article[data-key="${id}"] fieldset label`)].map((l) => plain(l.firstChild?.textContent));
+  const plain = (s: string | null | undefined): string => (s ?? '').replace(/\s+/g, ' ').trim();
+  const question = (id: string): string => plain(root.querySelector(`article[data-key="${id}"] .question`)?.textContent);
+  const slot = (id: string): Element | null => root.querySelector(`article[data-key="${id}"] .review`);
+
+  it('sends revise when « Réviser le change » is chosen on a review with 1 blocking finding (Answer from the requests page)', async () => {
+    await mount((g, c) => {
+      g.open = [decision()];
+      c.reviews.set('item-1', review([LABELLED_BLOCKER, MAJOR]));
+      c.items.set('item-1', { id: 'item-1', change: 'export-csv', title: 'Export CSV', repository: 'heysusan/app' });
+    });
+
+    expect(labels('run-1/q1')).toEqual(['Accepter malgré les bloquants', 'Réviser le change', 'Abandonner le change']);
+    const label = [...root.querySelectorAll<HTMLLabelElement>('article[data-key="run-1/q1"] fieldset label')].find((l) => l.textContent!.includes('Réviser le change'))!;
+    const radio = root.getElementById(label.htmlFor) as HTMLInputElement;
+    expect(radio.value).toBe('revise');
+    radio.checked = true;
+    radio.dispatchEvent(new Event('change', { bubbles: true }));
+    await submit('run-1/q1');
+
+    expect(gateway.answers).toEqual([['run-1/q1', 'revise']]);
+    expect(notice()).toContain('Le run reprend');
+  });
+
+  it('asks about the blocking findings of both vocabularies, with the change name, and lists them with their reviewer, scope and finding (Blockers in both vocabularies)', async () => {
+    await mount((g, c) => {
+      g.open = [decision()];
+      c.reviews.set('item-1', review([LABELLED_BLOCKER, MAJOR, RAW_BLOCKER]));
+      c.items.set('item-1', { id: 'item-1', change: 'export-csv', title: 'Export CSV', repository: 'heysusan/app' });
+    });
+
+    expect(question('run-1/q1')).toBe('La relecture de export-csv a trouvé 2 bloquants. Que décidez-vous ?');
+    const listed = plain(slot('run-1/q1')?.textContent);
+    for (const f of [LABELLED_BLOCKER, RAW_BLOCKER]) {
+      expect(listed).toContain(f.reviewer);
+      expect(listed).toContain(f.scope);
+      expect(listed).toContain(f.finding);
+    }
+    expect(listed).not.toContain(MAJOR.finding);
+    expect(slot('run-1/q1')!.querySelector('a')!.getAttribute('href')).toBe('change?item=item-1');
+    expect(changes.reviewReads).toEqual(['item-1']);
+    expect(changes.itemReads).toEqual(['item-1']);
+  });
+
+  it('keeps the question of the pack, the raw options and an empty slot when the item of a waiting review has no change', async () => {
+    await mount((g, c) => {
+      g.open = [decision()];
+      c.reviews.set('item-1', review([LABELLED_BLOCKER]));
+      c.items.set('item-1', { id: 'item-1', change: null, title: 'Export CSV', repository: null });
+    });
+
+    expect(changes.itemReads).toEqual(['item-1']);
+    expect(question('run-1/q1')).toBe(PACK_QUESTION);
+    expect(labels('run-1/q1')).toEqual(DECISION);
+    expect(slot('run-1/q1')).not.toBeNull();
+    expect(slot('run-1/q1')!.childElementCount).toBe(0);
+    expect(plain(slot('run-1/q1')!.textContent)).toBe('');
+  });
+
+  it('keeps the question of the pack and the options proceed, revise and abandon when the review answers 404, and an answer still resumes the run (Review not on the forge yet)', async () => {
+    await mount((g) => (g.open = [decision()]));
+
+    expect(changes.reviewReads).toEqual(['item-1']);
+    expect(changes.itemReads).toEqual([]);
+    expect(question('run-1/q1')).toBe(PACK_QUESTION);
+    expect(labels('run-1/q1')).toEqual(DECISION);
+    expect(slot('run-1/q1')).not.toBeNull();
+    expect(plain(slot('run-1/q1')!.textContent)).toBe('');
+
+    choose('run-1/q1', 2);
+    await submit('run-1/q1');
+    expect(gateway.answers).toEqual([['run-1/q1', 'abandon']]);
+    expect(notice()).toContain('Le run reprend');
+  });
+
+  it('renders a request with other options as before, without reading the item', async () => {
+    await mount((g, c) => {
+      c.reviews.set('item-1', review([LABELLED_BLOCKER]));
+      c.items.set('item-1', { id: 'item-1', change: 'export-csv', title: 'Export CSV', repository: null });
+    });
+
+    expect(question('run-1/q1')).toBe('Question run-1/q1');
+    expect(labels('run-1/q1')).toEqual(['A', 'B']);
+    expect(plain(slot('run-1/q1')?.textContent)).toBe('');
+    expect(changes.itemReads).toEqual([]);
   });
 });

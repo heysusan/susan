@@ -1,13 +1,14 @@
-import { BehaviorSubject, combineLatest, map, type Observable } from 'rxjs';
+import { BehaviorSubject, combineLatest, firstValueFrom, map, type Observable } from 'rxjs';
 import type { AnswerOutcome } from '../application/requests';
 import type { View } from '../application/usecases';
 import type { AgentRequest } from '../domain/agent-request';
+import { blockingFindings, type ReviewFinding } from '../domain/review';
 import { h, keyed } from './dom';
 import { problem } from './problem';
 import { POSITRONIC_SHEET } from './positronic/sheet';
 import { ReactiveElement } from './reactive-element';
-import { requestsBoard } from './requests-services';
-import { ALREADY_ANSWERED, ANSWER_REQUIRED, ANSWERED, failedAnswer, KIND, NO_ANSWER, NOT_RESUMED, RESUME_FAILED, RESUMED, withRefusal } from './requests-messages';
+import { requestsBoard, reviewReads } from './requests-services';
+import { ALREADY_ANSWERED, ANSWER_REQUIRED, ANSWERED, failedAnswer, KIND, NO_ANSWER, NOT_RESUMED, OPTION_LABEL, RESUME_FAILED, RESUMED, REVIEW_DECISION, withRefusal } from './requests-messages';
 import { SHEET } from './requests-page-style';
 import type { Notice } from './workflow-messages';
 
@@ -38,6 +39,8 @@ export class RequestsPageElement extends ReactiveElement<Page> {
   private pendingFocus: string | null = null;
   /** Le focus va une fois sur la demande du lien, pas à chaque rendu : il ne reprend pas la main pendant la saisie. */
   private focusedOnce = false;
+  /** The question of a review decision, once its review and its item are read: `update` shows it in place of the pack's. */
+  private readonly reviewQuestions = new Map<string, string>();
 
   private get board() {
     return requestsBoard();
@@ -165,7 +168,28 @@ export class RequestsPageElement extends ReactiveElement<Page> {
       e.preventDefault();
       void this.send(r);
     });
-    return h('article', { class: 'pos-card request' }, h('p', { class: 'meta' }), h('p', { class: 'question' }), h('p', { class: 'consequence' }), form);
+    const article = h('article', { class: 'pos-card request' }, h('p', { class: 'meta' }), h('p', { class: 'question' }), h('div', { class: 'review' }), h('p', { class: 'consequence' }), form);
+    if (r.kind === 'decision' && r.options.join() === DECISION_OPTIONS) {
+      void this.showReview(r, article);
+    }
+    return article;
+  }
+
+  /** Fills the card of a review decision waiting for you: its question, its option labels, and its blocking findings with the link to the change page. */
+  private async showReview(r: AgentRequest, article: HTMLElement): Promise<void> {
+    const decision = await waitingReview(r.itemId);
+    if (decision === null) {
+      return;
+    }
+    const question = REVIEW_DECISION(decision.change, decision.blockers.length);
+    this.reviewQuestions.set(r.id, question);
+    article.querySelector('.question')!.textContent = question;
+    article.querySelector('.submit button')!.setAttribute('aria-label', `Répondre à : ${question}`);
+    article.querySelectorAll('fieldset label').forEach((label, i) => (label.firstChild!.textContent = OPTION_LABEL[r.options[i]!]!));
+    article.querySelector('.review')!.replaceChildren(
+      h('ul', {}, ...decision.blockers.map((f) => h('li', {}, h('strong', {}, f.reviewer), ` ${f.scope} : ${f.finding}`))),
+      h('a', { href: `change?item=${encodeURIComponent(r.itemId)}` }, 'Voir le change'),
+    );
   }
 
   private update(article: Element, r: AgentRequest, sending: boolean, error: string | undefined, linked: boolean): void {
@@ -176,7 +200,8 @@ export class RequestsPageElement extends ReactiveElement<Page> {
       article.removeAttribute('aria-current');
     }
     article.querySelector('.meta')!.replaceChildren(h('span', { class: 'kind' }, KIND[r.kind]), h('span', {}, `Run ${r.runId}`), r.overdue ? h('span', { class: 'overdue' }, 'Délai dépassé') : h('span', {}, `À répondre avant ${r.deadline.toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}`));
-    article.querySelector('.question')!.textContent = r.question;
+    const question = this.reviewQuestions.get(r.id) ?? r.question;
+    article.querySelector('.question')!.textContent = question;
     article.querySelector('.consequence')!.textContent = NO_ANSWER[r.kind](r.recommended);
     const text = article.querySelector<HTMLInputElement>('input[type="text"]')!;
     const message = article.querySelector<HTMLElement>('.error')!;
@@ -192,7 +217,7 @@ export class RequestsPageElement extends ReactiveElement<Page> {
     const send = article.querySelector<HTMLButtonElement>('.submit button')!;
     send.textContent = sending ? 'Envoi…' : 'Répondre';
     send.disabled = sending;
-    send.setAttribute('aria-label', `Répondre à : ${r.question}`);
+    send.setAttribute('aria-label', `Répondre à : ${question}`);
   }
 
   private draft(id: string): { choice: string; text: string } {
@@ -266,6 +291,25 @@ export class RequestsPageElement extends ReactiveElement<Page> {
     if (notice?.kind === 'ok') {
       this.noticeTimer = setTimeout(() => this.notice$.next(null), NOTICE_MS);
     }
+  }
+}
+
+/** The options that the pack `flow-review` gives its decision, in its order. */
+const DECISION_OPTIONS = ['proceed', 'revise', 'abandon'].join();
+
+/** The change name and the blocking findings of a review waiting for a decision; null when the review is not waiting, the item has no change, or a read fails. */
+async function waitingReview(itemId: string): Promise<{ change: string; blockers: ReviewFinding[] } | null> {
+  const reads = reviewReads();
+  try {
+    const record = await firstValueFrom(reads.review(itemId));
+    if (record.status !== 'waiting') {
+      return null;
+    }
+    const { change } = await firstValueFrom(reads.item(itemId));
+    return change === null ? null : { change, blockers: blockingFindings(record) };
+  } catch {
+    // ponytail: a 404, a 422, an unreachable server: the card stays as the pack wrote it, which still takes the answer.
+    return null;
   }
 }
 
