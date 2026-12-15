@@ -29,7 +29,7 @@ import { archiveStageOf, cardOffers, COLUMNS, designStageOf, pullRequestToOpen, 
 import { pullRequestUrl } from '../domain/forge-links';
 import { backlogFailure, NO_LOCAL_WRITES } from './backlog-messages';
 import { lastRunView, status } from './backlog-page';
-import { boardReadFailure, boardSummary, moreCards, VIEW_NAME_REQUIRED, viewKeptOnPage, disabledReason, EMPTY_COLUMN, failureLine, formatEstimate, launchNotStarted, mergeCause, NO_ESTIMATE, NOTHING_TO_MERGE, planFailure, PREPARING_PROJECT, progressReason, RUN_ACTIVE, runningSince, runStepLine, stageLine, stepsDoneText, tasksLine } from './board-messages';
+import { boardReadFailure, boardSummary, moreCards, VIEW_NAME_REQUIRED, viewKeptOnPage, disabledReason, EMPTY_COLUMN, failureLine, formatEstimate, launchNotStarted, mergeCause, NO_ESTIMATE, NOTHING_TO_MERGE, planFailure, PREPARING_PROJECT, progressReason, reviewLine, RUN_ACTIVE, runningSince, runStepLine, stageLine, stepsDoneText, tasksLine } from './board-messages';
 import { SHEET } from './board-page-style';
 import { boardFeed, changeBoard, followConversation, pageVisibility, savedViews } from './board-services';
 import { budgetHref } from './budget-gauge';
@@ -37,7 +37,7 @@ import { DiscussionPanel } from './discussion-panel';
 import { h, keyed, type Child } from './dom';
 import { ItemEdits } from './item-edits';
 import { milestoneTitle, PlanEdits } from './plan-edits';
-import { ACTION, ACTION_ICON, actionLabel, ANSWER, BLOCKED, COLUMN, REQUEST_STATUS, runHref, STAGE, STATUS, STOPPED_FOR_BUDGET } from './labels';
+import { ACTION, ACTION_ICON, actionLabel, ANSWER, BLOCKED, COLUMN, REQUEST_STATUS, reviewStatusLabel, runHref, STAGE, STATUS, STOPPED_FOR_BUDGET } from './labels';
 import { iconLabel } from './positronic/icons';
 import { POSITRONIC_SHEET } from './positronic/sheet';
 import { fillRepositoryList, repositoryList } from './project-field';
@@ -754,7 +754,11 @@ export class BoardPageElement extends ReactiveElement<Page> {
       nodes.push(progressBar('Étapes du run', runProgress.stepsDone, runProgress.stepsTotal, stepsDoneText(runProgress.stepsDone, runProgress.stepsTotal)));
     }
     if (item.change !== null) {
-      nodes.push(h('p', { class: 'change' }, item.change));
+      nodes.push(h('p', { class: 'change' }, item.change, ' ', h('a', { href: `change?item=${encodeURIComponent(item.id)}` }, 'Voir le change')));
+    }
+    const review = p?.known === true ? p.review : null;
+    if (review !== null) {
+      nodes.push(h('p', { class: 'message' }, reviewLine(review), ...(review.status === null ? [] : [' · ', h('span', { class: 'review-status' }, reviewStatusLabel(review.status))])));
     }
     if (item.blocked) {
       nodes.push(h('p', { class: 'stage' }, status(BLOCKED.glyph, BLOCKED.label, 'blocked')));

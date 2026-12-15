@@ -34,8 +34,6 @@ export function disabledReason(reason: DisabledReason, offer: ActionOffer, item:
       return "Aucune tâche numérotée n'a été lue dans le tasks.md du change. Vérifiez que tasks.md existe sur la branche du change et que ses tâches sont numérotées.";
     case 'drafting-branch-left':
       return `La branche ${branch(item)} existe encore alors que l'acceptation est sur main. Si elle porte une mise à jour des spécifications, fusionnez-la sur la forge ; supprimez-la ensuite, puis cliquez de nouveau sur « ${actionLabel(offer.action)} ».`;
-    case 'review-not-in-runs':
-      return `La relecture ne se lance pas encore depuis le tableau : elle vous pose ses remarques bloquantes, et le tableau ne les affiche pas encore. Lancez /flow:review ${item.change ?? ''} depuis Claude Code, puis cliquez sur « Accepter ».`;
     case 'untyped-name':
       return UNTYPED_NAME;
     case 'no-build-branch':
@@ -46,6 +44,13 @@ export function disabledReason(reason: DisabledReason, offer: ActionOffer, item:
       return `Toutes les tâches de tasks.md sont cochées${count} : « ${actionLabel('apply')} » n'aurait rien à réaliser, et la forge ne montre pas encore de branche de build à fusionner. Rechargez la page dans un instant.`;
     }
   }
+}
+
+const count = (n: number, word: string): string => `${n} ${word}${n > 1 ? 's' : ''}`;
+
+/** The findings of the review record of a change, by severity. */
+export function reviewLine(review: { readonly blocking: number; readonly nonBlocking: number; readonly nitpick: number }): string {
+  return `Relecture : ${count(review.blocking, 'bloquant')} · ${count(review.nonBlocking, 'non bloquant')} · ${count(review.nitpick, 'détail')}`;
 }
 
 /** Why the progress of a card is unknown, and what to do. */

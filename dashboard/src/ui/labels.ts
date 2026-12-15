@@ -175,3 +175,16 @@ export function formatRelative(date: Date, now: Date): string {
   }
   return 'maintenant';
 }
+
+const REVIEW_STATUS: Record<string, string> = {
+  clean: 'Aucun bloquant',
+  waiting: 'En attente de votre décision',
+  accepted: 'Accepté malgré les bloquants',
+  revise: 'À réviser',
+  abandoned: 'Abandonné',
+};
+
+/** The status of a review record, in words; a status it does not name reads as is. */
+export function reviewStatusLabel(status: string): string {
+  return REVIEW_STATUS[status] ?? `Statut ${status}`;
+}

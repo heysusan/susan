@@ -100,7 +100,6 @@ export type DisabledReason =
   | 'no-tasks'
   | 'drafting-branch-left'
   | 'all-tasks-done'
-  | 'review-not-in-runs'
   | 'untyped-name'
   | 'no-build-branch';
 

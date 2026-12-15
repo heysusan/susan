@@ -472,6 +472,64 @@ describe('<nexus-board-page>', () => {
     expect(gateway.started).toEqual([['item-1', { project: 'susan', workflow: 'openspec-tdd/flow-accept', inputs: { change: 'export-csv' } }]]);
   });
 
+  it('sends flow-review with the change when you click « Faire relire » on a draft, and names no review-not-in-runs (Review launched)', async () => {
+    await mount(() => {
+      gateway.items = [item('Export CSV', { id: 'item-1', change: 'export-csv', progress: known({ draftingBranch: true, draftingBranchUrl: DRAFTING_URL }) })];
+    });
+    await click(card('Export CSV', column('design')), 'Faire relire');
+    expect(gateway.started).toEqual([['item-1', { project: 'susan', workflow: 'openspec-tdd/flow-review', inputs: { change: 'export-csv' } }]]);
+    expect(text(root)).not.toContain('review-not-in-runs');
+    expect(text(root)).not.toContain('/flow:review');
+  });
+
+  it('reads « Relecture : 1 bloquant · 26 non bloquants · 23 détails » and « En attente de votre décision » on the card (Review waiting for a decision)', async () => {
+    await mount(() => {
+      gateway.items = [item('Export CSV', {
+        progress: known({ draftingBranch: true, draftingBranchUrl: DRAFTING_URL, review: { status: 'waiting', blocking: 1, nonBlocking: 26, nitpick: 23 } }),
+      })];
+    });
+    const shown = visibleText(card('Export CSV'));
+    expect(shown).toContain('Relecture : 1 bloquant · 26 non bloquants · 23 détails');
+    expect(shown).toContain('En attente de votre décision');
+  });
+
+  it('reads « Relecture : 0 bloquant · 1 non bloquant · 0 détail » and « Aucun bloquant » on the card (No finding of a severity)', async () => {
+    await mount(() => {
+      gateway.items = [item('Export CSV', {
+        progress: known({ draftingBranch: true, draftingBranchUrl: DRAFTING_URL, review: { status: 'clean', blocking: 0, nonBlocking: 1, nitpick: 0 } }),
+      })];
+    });
+    const shown = visibleText(card('Export CSV'));
+    expect(shown).toContain('Relecture : 0 bloquant · 1 non bloquant · 0 détail');
+    expect(shown).toContain('Aucun bloquant');
+  });
+
+  it('reads no review line on a card whose change has no review', async () => {
+    await mount(() => {
+      gateway.items = [item('Export CSV', { progress: known({ draftingBranch: true, draftingBranchUrl: DRAFTING_URL }) })];
+    });
+    expect(text(card('Export CSV'))).not.toContain('Relecture :');
+  });
+
+  it('links « Voir le change » to change?item=<id> on every card with a change, and on no card without change (Review on a card)', async () => {
+    await mount(() => {
+      gateway.items = [
+        item('Audit', { id: 'item-a' }),
+        item('Export CSV', { id: 'item-e', progress: known({ draftingBranch: true, draftingBranchUrl: DRAFTING_URL }) }),
+        item('Flux', { id: 'item-f', status: 'done', progress: known({ accepted: 'main', tasks: { done: 3, total: 3 } }) }),
+        item('Note', { id: 'item-n', change: null, progress: null }),
+      ];
+    });
+    const seeChange = (title: string): HTMLAnchorElement[] =>
+      [...card(title).querySelectorAll<HTMLAnchorElement>('a')].filter((a) => text(a) === 'Voir le change');
+    for (const [title, id] of [['Audit', 'item-a'], ['Export CSV', 'item-e'], ['Flux', 'item-f']] as const) {
+      const links = seeChange(title);
+      expect(links, `« Voir le change » on the card of « ${title} »`).toHaveLength(1);
+      expect(links[0]!.getAttribute('href')).toBe(`change?item=${id}`);
+    }
+    expect(seeChange('Note')).toHaveLength(0);
+  });
+
   it('reads « Acceptation à fusionner », links to the drafting branch and offers « Fusionner » (Accepted in a run)', async () => {
     await mount(() => {
       gateway.items = [item('Export CSV', { progress: known({ draftingBranch: true, accepted: 'branch', draftingBranchUrl: DRAFTING_URL }) })];

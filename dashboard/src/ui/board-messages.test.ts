@@ -15,6 +15,7 @@ import {
   NO_ESTIMATE,
   NOTHING_TO_MERGE,
   progressReason,
+  reviewLine,
   RUN_ACTIVE,
   stageLine,
 } from './board-messages';
@@ -77,11 +78,6 @@ describe('Disabled actions say why', () => {
     expect(text).toContain('supprimez-la');
   });
 
-  it('names /flow:review with the change for a review that cannot run on the cluster', () => {
-    const review: ActionOffer = { action: 'review', primary: false, enabled: false, reason: 'review-not-in-runs', openTasks: 0 };
-    expect(disabledReason('review-not-in-runs', review, item())).toContain('/flow:review export-csv');
-  });
-
   it('reads « 12 / 12 », names « Tout réaliser » and no pull request when every task is done before the apply', () => {
     const progress = {
       known: true,
@@ -101,6 +97,16 @@ describe('Disabled actions say why', () => {
     expect(message).not.toContain('pull request');
     // all-tasks-done holds only without a build branch: the card offers no « Fusionner » to point to.
     expect(message).not.toContain('« Fusionner »');
+  });
+});
+
+describe('Review on a card', () => {
+  it('reads « Relecture : 1 bloquant · 26 non bloquants · 23 détails » for 1, 26 and 23 findings (Review waiting for a decision)', () => {
+    expect(reviewLine({ blocking: 1, nonBlocking: 26, nitpick: 23 })).toBe('Relecture : 1 bloquant · 26 non bloquants · 23 détails');
+  });
+
+  it('reads « Relecture : 0 bloquant · 1 non bloquant · 0 détail » for 0, 1 and 0 findings (No finding of a severity)', () => {
+    expect(reviewLine({ blocking: 0, nonBlocking: 1, nitpick: 0 })).toBe('Relecture : 0 bloquant · 1 non bloquant · 0 détail');
   });
 });
 

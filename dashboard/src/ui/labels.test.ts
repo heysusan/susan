@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { COLUMNS } from '../domain/board';
 import type { Run } from '../domain/run';
-import { ACTION, BLOCKED, BUDGET_STATE, COLUMN, formatRelative, ITEM_STATUS, runStatus, STOPPED_FOR_BUDGET } from './labels';
+import { ACTION, BLOCKED, BUDGET_STATE, COLUMN, formatRelative, ITEM_STATUS, reviewStatusLabel, runStatus, STOPPED_FOR_BUDGET } from './labels';
 
 const shown = (s: { glyph: string; label: string }): string => `${s.glyph} ${s.label}`;
 
@@ -57,6 +57,22 @@ describe('Board labels', () => {
       archive: 'Archiver',
       confirm: 'Prêt',
     });
+  });
+});
+
+describe('Review status labels', () => {
+  it('names the five statuses of a review record (Review on a card)', () => {
+    expect(['clean', 'waiting', 'accepted', 'revise', 'abandoned'].map((s) => reviewStatusLabel(s))).toEqual([
+      'Aucun bloquant',
+      'En attente de votre décision',
+      'Accepté malgré les bloquants',
+      'À réviser',
+      'Abandonné',
+    ]);
+  });
+
+  it('reads « Statut reviewing » for a status it does not name (Review on a card)', () => {
+    expect(reviewStatusLabel('reviewing')).toBe('Statut reviewing');
   });
 });
 
