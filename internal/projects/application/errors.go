@@ -315,3 +315,8 @@ func (*MergePendingError) Error() string {
 	return "The merge request is still being checked: nothing is merged yet, ask again later."
 }
 func (e *MergePendingError) Unwrap() error { return e.Err }
+
+// ReviewNotFoundError means the item has no change, no project, or its change has no EGM review record.
+type ReviewNotFoundError struct{ Item domain.ItemID }
+
+func (*ReviewNotFoundError) Error() string { return "The change of the item has no EGM review record." }

@@ -57,7 +57,7 @@ describe('HttpBacklogGateway', () => {
     const progress = {
       known: true, reason: null, draftingBranch: true, accepted: 'none', archived: 'none', tasks: null,
       draftingBranchUrl: 'https://forge/docs/propose-export-csv', changeBranch: null, changeBranchUrl: null,
-      review: { blocking: 2, nonBlocking: 1, nitpick: 3 },
+      review: { blocking: 2, nonBlocking: 1, nitpick: 3, status: null },
     };
     const { gateway } = recording(() => json({ items: [item({ id: 'r', progress })] }));
     const [r] = await firstValueFrom(gateway.list());

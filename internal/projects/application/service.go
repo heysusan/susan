@@ -47,6 +47,7 @@ type Service struct {
 	RunItems      RunItems             // optional: the item of a run that deposits without naming it
 	Events        Events               // optional: real-time updates for the dashboard
 	Progress      ChangeProgressReader // nil: items are read without progress
+	Reviews       ReviewRecordReader   // nil: ItemReview fails with a *StorageError
 	// Branches gives the build branch of an item on the forge (ForgeFacts); nil: items are read without it.
 	Branches interface {
 		BuildBranch(item *domain.Item) (BuildBranch, bool)

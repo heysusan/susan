@@ -236,6 +236,25 @@ func (s *Server) GetItem(ctx context.Context, req GetItemRequestObject) (GetItem
 	return GetItem200JSONResponse(detail), nil
 }
 
+func (s *Server) GetItemReview(ctx context.Context, req GetItemReviewRequestObject) (GetItemReviewResponseObject, error) {
+	record, err := s.svc.ItemReview(ctx, domain.ItemID(req.Id))
+	if err != nil {
+		return nil, err
+	}
+	out := ReviewRecord{Run: optional(record.Run), Commit: optional(record.Commit), Status: optional(record.Status), Findings: make([]ReviewFinding, 0, len(record.Findings))}
+	counts := record.Counts()
+	out.Counts.Blocking, out.Counts.NonBlocking, out.Counts.Nitpick = counts.Blocking, counts.NonBlocking, counts.Nitpick
+	for _, f := range record.Findings {
+		finding := ReviewFinding{Reviewer: f.Reviewer, Label: f.Label, Scope: f.Scope, Finding: f.Finding, Recommendation: f.Recommendation, RawSeverity: f.RawSeverity}
+		if f.Severity != "" {
+			severity := ReviewFindingSeverity(f.Severity)
+			finding.Severity = &severity
+		}
+		out.Findings = append(out.Findings, finding)
+	}
+	return GetItemReview200JSONResponse(out), nil
+}
+
 func (s *Server) ConfirmItem(ctx context.Context, req ConfirmItemRequestObject) (ConfirmItemResponseObject, error) {
 	v, err := s.svc.ConfirmItem(ctx, domain.ItemID(req.Id), s.Operator)
 	if err != nil {
@@ -647,6 +666,8 @@ func problemFor(err error) (Problem, bool) {
 		nothing      *application.NothingToMergeError
 		forgeDown    *application.ForgeUnavailableError
 		untyped      *domain.UntypedChangeNameError
+		noReview     *application.ReviewNotFoundError
+		badReview    *domain.InvalidReviewRecordError
 	)
 	switch {
 	case errors.As(err, &budget):
@@ -731,6 +752,10 @@ func problemFor(err error) (Problem, bool) {
 		return problem(409, "not-in-backlog", "Item not in the backlog", ProblemCodeNotInBacklog, "Only an item in the backlog can be confirmed. This one has moved on."), true
 	case errors.As(err, &noChange):
 		return problem(422, "change-missing", "No change to validate", ProblemCodeChangeMissing, "The item names no change. Link a change to the item, then confirm it."), true
+	case errors.As(err, &noReview):
+		return problem(404, "review-not-found", "No review yet", ProblemCodeReviewNotFound, "The change of the item has no EGM review record. Run the review of the change, then open this page again."), true
+	case errors.As(err, &badReview):
+		return problem(422, "review-unreadable", "Unreadable review", ProblemCodeReviewUnreadable, "The EGM review record of the change is not a JSON object with a findings array. Open egm-review.json on the drafting branch, or run the review again."), true
 	case errors.As(err, &untyped):
 		return problem(422, "change-name-untyped", "Change name without a type", ProblemCodeChangeNameUntyped, "The change name has no type prefix, and pack openspec-tdd refuses to draft it. No run was started. Capture the idea again with a name that starts with build-, chore-, ci-, docs-, feat-, fix-, perf-, refactor-, revert-, spike-, style- or test-, for example feat-export-csv."), true
 	case errors.As(err, &noForgeRepo):
@@ -828,10 +853,11 @@ func progressOf(p application.ChangeProgress) *ChangeProgress {
 	}
 	if r := p.Review; r != nil {
 		out.Review = &struct {
-			Blocking    int `json:"blocking"`
-			Nitpick     int `json:"nitpick"`
-			NonBlocking int `json:"nonBlocking"`
-		}{Blocking: r.Blocking, Nitpick: r.Nitpick, NonBlocking: r.NonBlocking}
+			Blocking    int     `json:"blocking"`
+			Nitpick     int     `json:"nitpick"`
+			NonBlocking int     `json:"nonBlocking"`
+			Status      *string `json:"status"`
+		}{Blocking: r.Blocking, Nitpick: r.Nitpick, NonBlocking: r.NonBlocking, Status: optional(p.ReviewStatus)}
 	}
 	return out
 }

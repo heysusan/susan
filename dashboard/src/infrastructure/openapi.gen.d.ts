@@ -205,6 +205,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/items/{id}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Gives the EGM review record of the change of an item
+         * @description Reads egm-review.json of the change of the item on the forge, at each call: the run, the reviewed commit, the status, the counts in each severity and the findings in the order of the file.
+         */
+        get: operations["getItemReview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/items/{id}/pull-request": {
         parameters: {
             query?: never;
@@ -1090,7 +1110,7 @@ export interface components {
              * @description Stable machine-readable code.
              * @enum {string}
              */
-            code: "run_not_found" | "invalid_request" | "internal_error" | "server_not_found" | "invalid_server_name" | "invalid_server_url" | "server_name_taken" | "server_url_taken" | "workflow_not_found" | "run_has_no_server" | "server_not_registered" | "server_unreachable" | "item_not_found" | "invalid_item" | "request_not_found" | "invalid_ask" | "request_already_answered" | "resume_failed" | "request_not_answered" | "not_in_backlog" | "change_not_valid" | "change_missing" | "no_forge_repository" | "human_only" | "agent_type_forbidden" | "agent_cap_reached" | "unauthorized" | "invalid_webhook" | "state_not_found" | "run_not_started" | "unknown_status" | "cross_site_request" | "sign_in_required" | "route_not_relayed" | "operator_unreachable" | "operator_unauthorized" | "item_ambiguous" | "item_mismatch" | "invalid_month" | "run_finished" | "missing_parameter" | "run_active" | "project_already_set" | "item_closed" | "invalid_cursor" | "invalid_filter" | "milestone_unknown" | "repository_not_found" | "forge_unreachable" | "readiness_unavailable" | "preparation_outdated" | "preparation_refused" | "pull_request_not_ready" | "pull_request_refused" | "pull_requests_unavailable" | "budget_exhausted" | "budget_unreadable" | "budget_invalid" | "project_unknown" | "operator_refused" | "nothing_to_merge" | "forge_unavailable" | "change_name_untyped";
+            code: "run_not_found" | "invalid_request" | "internal_error" | "server_not_found" | "invalid_server_name" | "invalid_server_url" | "server_name_taken" | "server_url_taken" | "workflow_not_found" | "run_has_no_server" | "server_not_registered" | "server_unreachable" | "item_not_found" | "invalid_item" | "request_not_found" | "invalid_ask" | "request_already_answered" | "resume_failed" | "request_not_answered" | "not_in_backlog" | "change_not_valid" | "change_missing" | "no_forge_repository" | "human_only" | "agent_type_forbidden" | "agent_cap_reached" | "unauthorized" | "invalid_webhook" | "state_not_found" | "run_not_started" | "unknown_status" | "cross_site_request" | "sign_in_required" | "route_not_relayed" | "operator_unreachable" | "operator_unauthorized" | "item_ambiguous" | "item_mismatch" | "invalid_month" | "run_finished" | "missing_parameter" | "run_active" | "project_already_set" | "item_closed" | "invalid_cursor" | "invalid_filter" | "milestone_unknown" | "repository_not_found" | "forge_unreachable" | "readiness_unavailable" | "preparation_outdated" | "preparation_refused" | "pull_request_not_ready" | "pull_request_refused" | "pull_requests_unavailable" | "budget_exhausted" | "budget_unreadable" | "budget_invalid" | "project_unknown" | "operator_refused" | "nothing_to_merge" | "forge_unavailable" | "change_name_untyped" | "review_not_found" | "review_unreadable";
             detail?: string;
             /** @description Identifiers of the items that carry the change, present with the code item_ambiguous. */
             items?: string[];
@@ -1216,10 +1236,42 @@ export interface components {
             changeBranchUrl: string | null;
             /** @description Findings of the EGM review record of the change (egm-review.json) in each severity; an unclassified finding counts in none. Null when the change has no record or when `known` is false. */
             review: {
+                /** @description Status of the review record; null when the record has none. */
+                status: string | null;
                 blocking: number;
                 nonBlocking: number;
                 nitpick: number;
             } | null;
+        };
+        /** @description A finding of an EGM review record, with the severity that its label or its raw severity gives. */
+        ReviewFinding: {
+            reviewer: string;
+            label: string;
+            scope: string;
+            finding: string;
+            recommendation: string;
+            rawSeverity: string;
+            /**
+             * @description Null when neither the label nor the raw severity classifies the finding.
+             * @enum {string|null}
+             */
+            severity: "blocking" | "non-blocking" | "nitpick" | null;
+        };
+        /** @description The EGM review record of a change (egm-review.json). */
+        ReviewRecord: {
+            /** @description Run that wrote the record; null when the record does not name it. */
+            run: string | null;
+            /** @description Reviewed commit; null when the record does not name it. */
+            commit: string | null;
+            /** @description Status of the review; null when the record has none. */
+            status: string | null;
+            /** @description Findings in each severity; an unclassified finding counts in none. */
+            counts: {
+                blocking: number;
+                nonBlocking: number;
+                nitpick: number;
+            };
+            findings: components["schemas"]["ReviewFinding"][];
         };
         ItemDetail: components["schemas"]["Item"] & {
             requests: components["schemas"]["Request"][];
@@ -2462,6 +2514,47 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+        };
+    };
+    getItemReview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The review record of the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewRecord"];
+                };
+            };
+            /** @description No item has this identifier (`item_not_found`), or the item has no change, no project, or its change has no review record (`review_not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The review record is not a JSON object with a findings array (`review_unreadable`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            500: components["responses"]["InternalError"];
         };
     };
     openItemPullRequest: {

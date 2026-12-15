@@ -102,7 +102,7 @@ func TestItemProgressInReads(t *testing.T) {
 			"known": true, "reason": nil, "draftingBranch": true, "accepted": "branch", "archived": "none",
 			"tasks":             map[string]any{"done": float64(5), "total": float64(12)},
 			"draftingBranchUrl": draftingURL, "changeBranchUrl": changeBranchURL, "changeBranch": "feat/export",
-			"review": map[string]any{"blocking": float64(2), "nonBlocking": float64(1), "nitpick": float64(3)},
+			"review": map[string]any{"blocking": float64(2), "nonBlocking": float64(1), "nitpick": float64(3), "status": nil},
 		}
 		for read, item := range reads(t, r, id) {
 			if got := item["progress"]; !reflect.DeepEqual(got, want) {

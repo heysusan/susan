@@ -100,6 +100,7 @@ func build(cfg Config, forge application.Forge, log *slog.Logger) (*app, error) 
 	var evict func(runsapp.EventPublisher) runsapp.EventPublisher
 	if progress := changeProgress(cfg, forge, directory); progress != nil {
 		svc.Progress = progress // a nil *ChangeReader in the interface would not compare to nil
+		svc.Reviews = progress
 		evict = func(next runsapp.EventPublisher) runsapp.EventPublisher {
 			return wiring.ProgressEviction{Next: next, Runs: links, Items: db.Items(), Progress: progress, Log: log}
 		}

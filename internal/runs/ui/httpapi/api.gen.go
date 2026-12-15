@@ -84,6 +84,8 @@ const (
 	ProblemCodeRequestNotAnswered      ProblemCode = "request_not_answered"
 	ProblemCodeRequestNotFound         ProblemCode = "request_not_found"
 	ProblemCodeResumeFailed            ProblemCode = "resume_failed"
+	ProblemCodeReviewNotFound          ProblemCode = "review_not_found"
+	ProblemCodeReviewUnreadable        ProblemCode = "review_unreadable"
 	ProblemCodeRouteNotRelayed         ProblemCode = "route_not_relayed"
 	ProblemCodeRunActive               ProblemCode = "run_active"
 	ProblemCodeRunFinished             ProblemCode = "run_finished"
@@ -198,6 +200,10 @@ func (e ProblemCode) Valid() bool {
 	case ProblemCodeRequestNotFound:
 		return true
 	case ProblemCodeResumeFailed:
+		return true
+	case ProblemCodeReviewNotFound:
+		return true
+	case ProblemCodeReviewUnreadable:
 		return true
 	case ProblemCodeRouteNotRelayed:
 		return true

@@ -457,6 +457,8 @@ const (
 	ProblemCodeRequestNotAnswered      ProblemCode = "request_not_answered"
 	ProblemCodeRequestNotFound         ProblemCode = "request_not_found"
 	ProblemCodeResumeFailed            ProblemCode = "resume_failed"
+	ProblemCodeReviewNotFound          ProblemCode = "review_not_found"
+	ProblemCodeReviewUnreadable        ProblemCode = "review_unreadable"
 	ProblemCodeRouteNotRelayed         ProblemCode = "route_not_relayed"
 	ProblemCodeRunActive               ProblemCode = "run_active"
 	ProblemCodeRunFinished             ProblemCode = "run_finished"
@@ -571,6 +573,10 @@ func (e ProblemCode) Valid() bool {
 	case ProblemCodeRequestNotFound:
 		return true
 	case ProblemCodeResumeFailed:
+		return true
+	case ProblemCodeReviewNotFound:
+		return true
+	case ProblemCodeReviewUnreadable:
 		return true
 	case ProblemCodeRouteNotRelayed:
 		return true
@@ -708,6 +714,30 @@ func (e RequestState) Valid() bool {
 	case RequestStateAnswered:
 		return true
 	case RequestStateOpen:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ReviewFindingSeverity.
+const (
+	ReviewFindingSeverityBlocking    ReviewFindingSeverity = "blocking"
+	ReviewFindingSeverityLessThannil ReviewFindingSeverity = "<nil>"
+	ReviewFindingSeverityNitpick     ReviewFindingSeverity = "nitpick"
+	ReviewFindingSeverityNonBlocking ReviewFindingSeverity = "non-blocking"
+)
+
+// Valid indicates whether the value is a known member of the ReviewFindingSeverity enum.
+func (e ReviewFindingSeverity) Valid() bool {
+	switch e {
+	case ReviewFindingSeverityBlocking:
+		return true
+	case ReviewFindingSeverityLessThannil:
+		return true
+	case ReviewFindingSeverityNitpick:
+		return true
+	case ReviewFindingSeverityNonBlocking:
 		return true
 	default:
 		return false
@@ -943,6 +973,9 @@ type ChangeProgress struct {
 		Blocking    int `json:"blocking"`
 		Nitpick     int `json:"nitpick"`
 		NonBlocking int `json:"nonBlocking"`
+
+		// Status Status of the review record; null when the record has none.
+		Status *string `json:"status"`
 	} `json:"review"`
 
 	// Tasks Checked and total numbered tasks of the tasks.md of the change; null when it has none.
@@ -1464,6 +1497,42 @@ type RequestList struct {
 // RequestState defines model for RequestState.
 type RequestState string
 
+// ReviewFinding A finding of an EGM review record, with the severity that its label or its raw severity gives.
+type ReviewFinding struct {
+	Finding        string `json:"finding"`
+	Label          string `json:"label"`
+	RawSeverity    string `json:"rawSeverity"`
+	Recommendation string `json:"recommendation"`
+	Reviewer       string `json:"reviewer"`
+	Scope          string `json:"scope"`
+
+	// Severity Null when neither the label nor the raw severity classifies the finding.
+	Severity *ReviewFindingSeverity `json:"severity"`
+}
+
+// ReviewFindingSeverity Null when neither the label nor the raw severity classifies the finding.
+type ReviewFindingSeverity string
+
+// ReviewRecord The EGM review record of a change (egm-review.json).
+type ReviewRecord struct {
+	// Commit Reviewed commit; null when the record does not name it.
+	Commit *string `json:"commit"`
+
+	// Counts Findings in each severity; an unclassified finding counts in none.
+	Counts struct {
+		Blocking    int `json:"blocking"`
+		Nitpick     int `json:"nitpick"`
+		NonBlocking int `json:"nonBlocking"`
+	} `json:"counts"`
+	Findings []ReviewFinding `json:"findings"`
+
+	// Run Run that wrote the record; null when the record does not name it.
+	Run *string `json:"run"`
+
+	// Status Status of the review; null when the record has none.
+	Status *string `json:"status"`
+}
+
 // RunOrder defines model for RunOrder.
 type RunOrder struct {
 	// Inputs The inputs of the workflow, name and value. The change input names the implicit item of the project.
@@ -1706,6 +1775,9 @@ type ServerInterface interface {
 	// OpenItemPullRequest Has the operator open the pull request of the build branch of an item
 	// (POST /items/{id}/pull-request)
 	OpenItemPullRequest(w http.ResponseWriter, r *http.Request, id string)
+	// GetItemReview Gives the EGM review record of the change of an item
+	// (GET /items/{id}/review)
+	GetItemReview(w http.ResponseWriter, r *http.Request, id string)
 	// StartItemRun Starts a run for an item
 	// (POST /items/{id}/runs)
 	StartItemRun(w http.ResponseWriter, r *http.Request, id string)
@@ -2378,6 +2450,32 @@ func (siw *ServerInterfaceWrapper) OpenItemPullRequest(w http.ResponseWriter, r 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.OpenItemPullRequest(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetItemReview operation middleware
+func (siw *ServerInterfaceWrapper) GetItemReview(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetItemReview(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3063,6 +3161,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/items/{id}", wrapper.UpdateItem)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/items/{id}/closure", wrapper.CloseItem)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/items/{id}/runs", wrapper.StartItemRun)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/items/{id}/review", wrapper.GetItemReview)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/items/{id}/pull-request", wrapper.OpenItemPullRequest)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/runs/{id}/cancellation", wrapper.CancelRun)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/items/{id}/merge", wrapper.MergeItem)
@@ -4140,6 +4239,72 @@ func (response OpenItemPullRequest503ApplicationProblemPlusJSONResponse) VisitOp
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetItemReviewRequestObject struct {
+	Id string `json:"id"`
+}
+
+type GetItemReviewResponseObject interface {
+	VisitGetItemReviewResponse(w http.ResponseWriter) error
+}
+
+type GetItemReview200JSONResponse ReviewRecord
+
+func (response GetItemReview200JSONResponse) VisitGetItemReviewResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetItemReview404ApplicationProblemPlusJSONResponse Problem
+
+func (response GetItemReview404ApplicationProblemPlusJSONResponse) VisitGetItemReviewResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetItemReview422ApplicationProblemPlusJSONResponse Problem
+
+func (response GetItemReview422ApplicationProblemPlusJSONResponse) VisitGetItemReviewResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetItemReview500ApplicationProblemPlusJSONResponse struct {
+	InternalErrorApplicationProblemPlusJSONResponse
+}
+
+func (response GetItemReview500ApplicationProblemPlusJSONResponse) VisitGetItemReviewResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(500)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -5690,6 +5855,9 @@ type StrictServerInterface interface {
 	// OpenItemPullRequest Has the operator open the pull request of the build branch of an item
 	// (POST /items/{id}/pull-request)
 	OpenItemPullRequest(ctx context.Context, request OpenItemPullRequestRequestObject) (OpenItemPullRequestResponseObject, error)
+	// GetItemReview Gives the EGM review record of the change of an item
+	// (GET /items/{id}/review)
+	GetItemReview(ctx context.Context, request GetItemReviewRequestObject) (GetItemReviewResponseObject, error)
 	// StartItemRun Starts a run for an item
 	// (POST /items/{id}/runs)
 	StartItemRun(ctx context.Context, request StartItemRunRequestObject) (StartItemRunResponseObject, error)
@@ -6161,6 +6329,32 @@ func (sh *strictHandler) OpenItemPullRequest(w http.ResponseWriter, r *http.Requ
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(OpenItemPullRequestResponseObject); ok {
 		if err := validResponse.VisitOpenItemPullRequestResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetItemReview operation middleware
+func (sh *strictHandler) GetItemReview(w http.ResponseWriter, r *http.Request, id string) {
+	var request GetItemReviewRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetItemReview(ctx, request.(GetItemReviewRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetItemReview")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetItemReviewResponseObject); ok {
+		if err := validResponse.VisitGetItemReviewResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
