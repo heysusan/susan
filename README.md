@@ -35,7 +35,28 @@ The two setups run the same dashboard, operator and workflows. Only the engine t
 
 The board, at `/board`, reads the progress of a change on the forge repository that the operator declares for its project. On nexus, you declare it when you prepare the project, with the homelab tooling in `nexus/` of `heysusan/susan-dev`; the operator records the repository once. On Solo, you set `NEXUS_PROJECTS=<project>=<owner>/<repo>` in `compose.yaml`, then run `docker compose up -d`. A project without a repository, or with a repository on GitHub or GitLab, reads « progression inconnue », and its card stays in « Idée ».
 
-Before « Accepter », you run the EGM review of the drafted change with `/flow:review <change>` from Claude Code. This follows the order of the `/flow:*` commands of pack `openspec-tdd` 0.11.0, where `/flow:review` and `/flow:resolve` come before `/flow:accept`. The `flow-review` workflow of that pack puts its Blockers to a person, and the board does not show them yet, so the board offers « Faire relire » disabled until change `dashboard-review`.
+Before « Accepter », you run the EGM review of the drafted change: the review by the seven reviewers of the Elephant-Goldfish Model, workflow `flow-review` of pack `openspec-tdd`. This follows the order of the `/flow:*` commands of pack `openspec-tdd` 0.11.0, where `/flow:review` and `/flow:resolve` come before `/flow:accept`. On a « Brouillon » card, the board offers « Faire relire », which launches `openspec-tdd/flow-review` in a run; `/flow:review <change>` stays available from Claude Code. A review costs seven agent calls, so the action is secondary and shows its estimate. The run commits `egm-review.md` and `egm-review.json` to `docs/propose-<change>`, and the card reads the counts of the review and its status from that file, for a review launched from the board or from the workstation alike.
+
+Each card with a change links « Voir le change » to the change page, `/change?item=<id>`. Its section « Relecture » shows the status of the last review, the reviewed commit, the run and the link to the drafting branch, then the findings by severity (« Bloquant », « Non bloquant », « Détail ») and by reviewer. A finding whose label the dashboard does not classify reads « Non classé », with its raw label and severity. The page does not say whether the branch moved since the review: compare the reviewed commit with the head of the branch.
+
+A review with blocking findings stops on a decision, filed as one request on « À traiter ». The request lists the blocking findings, links the change page, and offers « Accepter malgré les bloquants » (`proceed`), « Réviser le change » (`revise`) and « Abandonner le change » (`abandon`); your answer resumes the run with the input `egm_decision`. `proceed` starts nothing: you accept the change with « Accepter ». After `revise`, « Traiter les remarques » launches `openspec-tdd/flow-resolve` on the blocking findings, with the field « Corrections à apporter » optional; a text you type there replaces the findings. Run « Faire relire » again once the fixes are in. When the review record is not on the forge yet, the request shows the question of the pack and its raw options, and your answer still resumes the run.
+
+In a run, the pack files its questions through the `ask` command of `.awf/commands.yaml`. When the clone has no such file, `nexus-agent` writes one with the line `ask: nexus-agent ask` and excludes it from git. A project that tracks its own `.awf/commands.yaml` adds that line itself:
+
+```
+ask: nexus-agent ask
+```
+
+Without it, the run log carries a warning, and the questions of the pack reach no request on « À traiter ».
+
+The runner image (`deploy/runner/Dockerfile`) holds EGM v0.1.1 under `EGM_ROOT=/usr/local/share/egm`, where `flow-review` reads the reviewer prompts and the document standards.
+
+A waiver lets a failed gate of a drafting workflow pass, marked as waived. A gate is a check step of such a workflow, `scope` of `flow-update` for example. You record a waiver in the section « Contrôles levés » of the change page, with « Contrôle » (the gate, in kebab-case), « Raison » and « Votre nom » (each on one line) and « Durée en jours » (1 to 30, 30 by default). The page lists the waivers of the change, newest first, with their expiry and validity. The rules are those of `/flow:waive`, with these differences:
+
+- Each run started or resumed for the change receives its waivers valid that day in the reserved input `nexus.waivers`; `nexus-agent` writes them to `awf/waivers.yaml` under the git common directory of the clone before awf starts. `POST /runs` and `POST /items/{id}/runs` answer 400 `reserved_input` for any input named `nexus.*`.
+- The dashboard registry and the workstation registry are separate: a waiver recorded with `/flow:waive` on the workstation does not reach the runs, and one recorded on the dashboard does not reach the workstation.
+- A waiver cannot be revoked: it holds until its expiry.
+- The author is the name you type in « Votre nom »; the dashboard checks no identity. The grant is logged with the item, the gate, the author, the expiry and the remote address, and only a page that may write (loopback host or `NEXUS_DASHBOARD_SSO`) offers the form.
 
 An acceptance or an archive launched from the board pushes `docs/propose-<change>` and stops there: the card reads « Acceptation à fusionner » or « Archive à fusionner » and offers « Fusionner ».
 
