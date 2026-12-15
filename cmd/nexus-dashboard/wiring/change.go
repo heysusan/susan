@@ -194,6 +194,7 @@ func (r *ChangeReader) read(ctx context.Context, repository, change string) (pro
 		case found:
 			counts := record.Counts()
 			progress.Review = &counts
+			progress.ReviewStatus = record.Status
 		}
 		return nil
 	}

@@ -25,6 +25,7 @@ type TaskCount struct{ Done, Total int }
 // ChangeProgress is the progress of a change, as the forge holds it. Reason is set when Known is false; Tasks is nil when no
 // tasks.md was found; a URL is empty when its branch does not exist. ChangeBranch is the name of the build branch found on
 // the forge (domain.ChangeBranches), empty when none exists. Review is nil when the change has no EGM review record.
+// ReviewStatus is the status the review record gives, empty when there is no readable record or no status.
 type ChangeProgress struct {
 	Known             bool
 	Reason            ProgressReason
@@ -36,6 +37,7 @@ type ChangeProgress struct {
 	ChangeBranch      string
 	ChangeBranchURL   string
 	Review            *domain.ReviewCounts
+	ReviewStatus      string
 }
 
 // ChangeRef names a change of a project.

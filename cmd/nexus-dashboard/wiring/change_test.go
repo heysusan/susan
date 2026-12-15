@@ -338,6 +338,39 @@ func TestChangeReaderReviewCorrupt(t *testing.T) {
 	assertProgress(t, got, want)
 }
 
+func TestChangeReaderReviewStatus(t *testing.T) {
+	tests := []struct {
+		name       string
+		record     string // empty: no review record on any branch
+		wantStatus string
+		wantReview bool
+	}{
+		{"record of status waiting gives the status waiting", `{"status": "waiting", "findings": []}`, "waiting", true},
+		{"no record gives an empty status", "", "", false},
+		{"corrupt record gives an empty status and no counts", `{"status": "waiting", "findings": [`, "", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			forge := newChangeForge()
+			forge.branch("main")
+			drafting := forge.branch(draftingBranch)
+			forge.files[drafting][tasksPath] = tasksFile(0, 12)
+			if tt.record != "" {
+				forge.files[drafting][reviewPath] = tt.record
+			}
+
+			got := read(t, newChangeReader(forge, startClock()), "export-csv")
+
+			if got.ReviewStatus != tt.wantStatus {
+				t.Errorf("ReviewStatus = %q, want %q", got.ReviewStatus, tt.wantStatus)
+			}
+			if (got.Review != nil) != tt.wantReview {
+				t.Errorf("Review = %+v, want counts present: %v", got.Review, tt.wantReview)
+			}
+		})
+	}
+}
+
 func TestChangeReaderCallCount(t *testing.T) {
 	t.Run("only main exists: 8 calls", func(t *testing.T) {
 		forge := newChangeForge()
