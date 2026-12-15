@@ -16,20 +16,22 @@ export interface OperatorRefusal {
 
 /**
  * Le serveur a répondu par un échec. `code` est le code stable du Problem, s'il existe ; `refusal`, le refus de l'opérateur qu'il relaie ;
- * `detail`, le texte du Problem, pour départager deux cas d'un même code. Jamais affiché tel quel.
+ * `detail`, le texte du Problem, pour départager deux cas d'un même code ; `field`, le champ refusé d'un formulaire. Jamais affiché tel quel.
  */
 export class GatewayRejectedError extends Error {
   readonly detail: string | null;
+  readonly field: string | null;
 
   constructor(
     readonly status: number,
     readonly code: string | null,
     readonly refusal: OperatorRefusal | null = null,
-    options?: { cause?: unknown; detail?: string },
+    options?: { cause?: unknown; detail?: string; field?: string },
   ) {
     super('The dashboard server rejected the request.', options);
     this.name = 'GatewayRejectedError';
     this.detail = options?.detail ?? null;
+    this.field = options?.field ?? null;
   }
 }
 
