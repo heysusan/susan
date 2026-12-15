@@ -1,6 +1,7 @@
 import type { ItemStatus } from '../domain/backlog';
 import type { CapState } from '../domain/budget';
 import type { BoardAction, Column } from '../domain/board';
+import type { ReviewSeverity } from '../domain/review';
 import type { Run, RunRequest, RunStatus, StepStatus } from '../domain/run';
 import type { LoadFailure } from '../application/usecases';
 import { ACCEPT_ICON, ARCHIVE_ICON, CONVERSATION_ICON, DRAFT_ICON, LAUNCH_ICON, PULL_REQUEST_ICON, READY_ICON, REVIEW_ICON, REVISE_ICON, SYNC_ICON } from './positronic/icons';
@@ -187,4 +188,11 @@ const REVIEW_STATUS: Record<string, string> = {
 /** The status of a review record, in words; a status it does not name reads as is. */
 export function reviewStatusLabel(status: string): string {
   return REVIEW_STATUS[status] ?? `Statut ${status}`;
+}
+
+const SEVERITY: Record<ReviewSeverity, string> = { blocking: 'Bloquant', 'non-blocking': 'Non bloquant', nitpick: 'Détail' };
+
+/** The severity of a review finding, in words; « Non classé » when neither its label nor its raw severity classifies it. */
+export function severityLabel(severity: ReviewSeverity | null): string {
+  return severity === null ? 'Non classé' : SEVERITY[severity];
 }

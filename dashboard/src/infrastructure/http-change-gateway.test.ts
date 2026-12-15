@@ -57,9 +57,9 @@ const RECORD: ReviewRecord = {
 const WAIVER: Waiver = { gate: 'scope', reason: 'Docs only', author: 'Ada', granted: '2026-12-15', expires: '2026-12-22', valid: true };
 
 describe('HttpChangeGateway', () => {
-  it('reads the item on GET /items/{id} with the encoded identifier and gives its id and change', async () => {
-    const { calls, gateway } = recording(() => json({ ...ITEM, change: 'dashboard-review' }));
-    await expect(lastValueFrom(gateway.item('it/1'))).resolves.toEqual({ id: 'it/1', change: 'dashboard-review' });
+  it('reads the item on GET /items/{id} with the encoded identifier and gives its id, change, title and repository', async () => {
+    const { calls, gateway } = recording(() => json({ ...ITEM, change: 'dashboard-review', repository: 'acme/shop' }));
+    await expect(lastValueFrom(gateway.item('it/1'))).resolves.toEqual({ id: 'it/1', change: 'dashboard-review', title: 'Review page', repository: 'acme/shop' });
     expect(calls).toHaveLength(1);
     expect(calls[0]?.url).toBe('/api/items/it%2F1');
     expect(calls[0]?.init.method ?? 'GET').toBe('GET');
@@ -67,7 +67,7 @@ describe('HttpChangeGateway', () => {
 
   it('gives a null change for an item that the API gives without change', async () => {
     const { gateway } = recording(() => json(ITEM));
-    await expect(lastValueFrom(gateway.item('it/1'))).resolves.toEqual({ id: 'it/1', change: null });
+    await expect(lastValueFrom(gateway.item('it/1'))).resolves.toEqual({ id: 'it/1', change: null, title: 'Review page', repository: null });
   });
 
   it('reads the review on GET /items/{id}/review and keeps a finding with a null severity unclassified', async () => {

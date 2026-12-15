@@ -23,3 +23,8 @@ export function pullRequestUrl(repository: string | null, number: number | null,
 export function forgeOwnerUrl(owner: string, forge: string): string | null {
   return forge === '' ? null : `${base(forge)}/${path(owner)}`;
 }
+
+/** The page of a branch of a repository on the forge; null without repository or forge. */
+export function branchUrl(repository: string | null, branch: string, forge: string): string | null {
+  return forge === '' || repository === null ? null : `${base(forge)}/${path(repository)}/src/branch/${path(branch)}`;
+}

@@ -7,10 +7,13 @@ import type { components } from './openapi.gen';
 
 type Schemas = components['schemas'];
 
-/** The item as the review page needs it: its identifier and the change it carries, if any. */
+/** The item as the change page needs it: its identifier, the change it carries, its title and its repository on the cluster forge. */
 export interface ChangeItem {
   readonly id: string;
   readonly change: string | null;
+  readonly title: string;
+  /** "owner/name"; null for an item without repository on the cluster forge. */
+  readonly repository: string | null;
 }
 
 /** Driven Adapter: GET /items/{id}, GET /items/{id}/review, GET and POST /items/{id}/waivers. */
@@ -23,7 +26,7 @@ export class HttpChangeGateway implements ChangeGateway {
     from(
       send(this.fetcher, this.url(itemId)).then(async (r) => {
         const b = (await r.json()) as Schemas['ItemDetail'];
-        return { id: b.id, change: b.change ?? null };
+        return { id: b.id, change: b.change ?? null, title: b.title, repository: b.repository ?? null };
       }),
     );
 

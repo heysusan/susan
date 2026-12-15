@@ -16,6 +16,7 @@ const PAGES = {
   'clients.html': new URL('../../clients.html', import.meta.url),
   'client.html': new URL('../../client.html', import.meta.url),
   'budget.html': new URL('../../budget.html', import.meta.url),
+  'change.html': new URL('../../change.html', import.meta.url),
 } as const;
 
 const SHEET_URL = new URL('../../positronic.css', import.meta.url);
@@ -108,6 +109,7 @@ describe('HTML pages of the dashboard (Shell monté une fois)', () => {
     { page: 'clients.html', current: 'clients', element: 'nexus-clients-page', fill: false },
     { page: 'client.html', current: 'clients', element: 'nexus-client-page', fill: false },
     { page: 'budget.html', current: 'backlog', element: 'nexus-budget-page', fill: false },
+    { page: 'change.html', current: 'board', element: 'nexus-change-page', fill: false },
   ] as const;
 
   for (const { page, current, element, fill } of SHELLED_PAGES) {
@@ -253,6 +255,7 @@ describe('HTML pages of the dashboard (Titre de l\'onglet)', () => {
     'editor.html': 'Éditeur de workflow AWF · Hey Susan',
     'run.html': 'Run · Hey Susan',
     'clients.html': 'Clients · Hey Susan',
+    'change.html': 'Change · Hey Susan',
   } as const;
 
   for (const page of Object.keys(TITLES) as (keyof typeof TITLES)[]) {
