@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/oapi-codegen/runtime"
+	openapi_types "github.com/oapi-codegen/runtime/types"
 )
 
 // Defines values for BoardColumnId.
@@ -431,6 +432,7 @@ const (
 	ProblemCodeInvalidRequest          ProblemCode = "invalid_request"
 	ProblemCodeInvalidServerName       ProblemCode = "invalid_server_name"
 	ProblemCodeInvalidServerUrl        ProblemCode = "invalid_server_url"
+	ProblemCodeInvalidWaiver           ProblemCode = "invalid_waiver"
 	ProblemCodeInvalidWebhook          ProblemCode = "invalid_webhook"
 	ProblemCodeItemAmbiguous           ProblemCode = "item_ambiguous"
 	ProblemCodeItemClosed              ProblemCode = "item_closed"
@@ -456,6 +458,7 @@ const (
 	ProblemCodeRequestAlreadyAnswered  ProblemCode = "request_already_answered"
 	ProblemCodeRequestNotAnswered      ProblemCode = "request_not_answered"
 	ProblemCodeRequestNotFound         ProblemCode = "request_not_found"
+	ProblemCodeReservedInput           ProblemCode = "reserved_input"
 	ProblemCodeResumeFailed            ProblemCode = "resume_failed"
 	ProblemCodeReviewNotFound          ProblemCode = "review_not_found"
 	ProblemCodeReviewUnreadable        ProblemCode = "review_unreadable"
@@ -522,6 +525,8 @@ func (e ProblemCode) Valid() bool {
 		return true
 	case ProblemCodeInvalidServerUrl:
 		return true
+	case ProblemCodeInvalidWaiver:
+		return true
 	case ProblemCodeInvalidWebhook:
 		return true
 	case ProblemCodeItemAmbiguous:
@@ -571,6 +576,8 @@ func (e ProblemCode) Valid() bool {
 	case ProblemCodeRequestNotAnswered:
 		return true
 	case ProblemCodeRequestNotFound:
+		return true
+	case ProblemCodeReservedInput:
 		return true
 	case ProblemCodeResumeFailed:
 		return true
@@ -1356,6 +1363,9 @@ type Problem struct {
 	Code   ProblemCode `json:"code"`
 	Detail *string     `json:"detail,omitempty"`
 
+	// Field The field of the body that breaks the rules, present with the code invalid_waiver.
+	Field *string `json:"field,omitempty"`
+
 	// Items Identifiers of the items that carry the change, present with the code item_ambiguous.
 	Items *[]string `json:"items,omitempty"`
 
@@ -1583,6 +1593,40 @@ type UsageMessage struct {
 	TotalTokens  int     `json:"total_tokens"`
 }
 
+// Waiver A waiver of a gate of a change, valid from its grant day to its expiry day included, in UTC.
+type Waiver struct {
+	// Author The name the person typed; nothing authenticates it.
+	Author  string             `json:"author"`
+	Expires openapi_types.Date `json:"expires"`
+	Gate    string             `json:"gate"`
+	Granted openapi_types.Date `json:"granted"`
+	Reason  string             `json:"reason"`
+
+	// Valid False once the expiry date is past.
+	Valid bool `json:"valid"`
+}
+
+// WaiverCreation defines model for WaiverCreation.
+type WaiverCreation struct {
+	// Author One line of text.
+	Author string `json:"author"`
+
+	// Days Duration of the waiver, 1 to 30 days; 30 when absent.
+	Days *int `json:"days,omitempty"`
+
+	// Gate Name of the gate in kebab-case, for example scope.
+	Gate string `json:"gate"`
+
+	// Reason One line of text.
+	Reason string `json:"reason"`
+}
+
+// WaiverList defines model for WaiverList.
+type WaiverList struct {
+	// Waivers Newest first.
+	Waivers []Waiver `json:"waivers"`
+}
+
 // BudgetUnreadable Error in the RFC 9457 format. The detail field is for the developer of the client, not for the end user.
 type BudgetUnreadable = Problem
 
@@ -1713,6 +1757,9 @@ type CloseItemJSONRequestBody = ItemClosure
 // StartItemRunJSONRequestBody defines body for StartItemRun for application/json ContentType.
 type StartItemRunJSONRequestBody = StartRun
 
+// GrantItemWaiverJSONRequestBody defines body for GrantItemWaiver for application/json ContentType.
+type GrantItemWaiverJSONRequestBody = WaiverCreation
+
 // SetBudgetJSONRequestBody defines body for SetBudget for application/json ContentType.
 type SetBudgetJSONRequestBody = CapsUpdate
 
@@ -1781,6 +1828,12 @@ type ServerInterface interface {
 	// StartItemRun Starts a run for an item
 	// (POST /items/{id}/runs)
 	StartItemRun(w http.ResponseWriter, r *http.Request, id string)
+	// ListItemWaivers Lists the waivers of the change of an item
+	// (GET /items/{id}/waivers)
+	ListItemWaivers(w http.ResponseWriter, r *http.Request, id string)
+	// GrantItemWaiver Records a waiver of a gate for the change of an item
+	// (POST /items/{id}/waivers)
+	GrantItemWaiver(w http.ResponseWriter, r *http.Request, id string)
 	// GetBudget Reads the budget of a project for the current month
 	// (GET /projects/{name}/budget)
 	GetBudget(w http.ResponseWriter, r *http.Request, name string)
@@ -2511,6 +2564,58 @@ func (siw *ServerInterfaceWrapper) StartItemRun(w http.ResponseWriter, r *http.R
 	handler.ServeHTTP(w, r)
 }
 
+// ListItemWaivers operation middleware
+func (siw *ServerInterfaceWrapper) ListItemWaivers(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListItemWaivers(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GrantItemWaiver operation middleware
+func (siw *ServerInterfaceWrapper) GrantItemWaiver(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GrantItemWaiver(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetBudget operation middleware
 func (siw *ServerInterfaceWrapper) GetBudget(w http.ResponseWriter, r *http.Request) {
 
@@ -3162,6 +3267,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/items/{id}/closure", wrapper.CloseItem)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/items/{id}/runs", wrapper.StartItemRun)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/items/{id}/review", wrapper.GetItemReview)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/items/{id}/waivers", wrapper.ListItemWaivers)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/items/{id}/waivers", wrapper.GrantItemWaiver)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/items/{id}/pull-request", wrapper.OpenItemPullRequest)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/runs/{id}/cancellation", wrapper.CancelRun)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/items/{id}/merge", wrapper.MergeItem)
@@ -4428,6 +4535,153 @@ func (response StartItemRun502ApplicationProblemPlusJSONResponse) VisitStartItem
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(502)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListItemWaiversRequestObject struct {
+	Id string `json:"id"`
+}
+
+type ListItemWaiversResponseObject interface {
+	VisitListItemWaiversResponse(w http.ResponseWriter) error
+}
+
+type ListItemWaivers200JSONResponse WaiverList
+
+func (response ListItemWaivers200JSONResponse) VisitListItemWaiversResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListItemWaivers404ApplicationProblemPlusJSONResponse Problem
+
+func (response ListItemWaivers404ApplicationProblemPlusJSONResponse) VisitListItemWaiversResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListItemWaivers500ApplicationProblemPlusJSONResponse struct {
+	InternalErrorApplicationProblemPlusJSONResponse
+}
+
+func (response ListItemWaivers500ApplicationProblemPlusJSONResponse) VisitListItemWaiversResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GrantItemWaiverRequestObject struct {
+	Id   string `json:"id"`
+	Body *GrantItemWaiverJSONRequestBody
+}
+
+type GrantItemWaiverResponseObject interface {
+	VisitGrantItemWaiverResponse(w http.ResponseWriter) error
+}
+
+type GrantItemWaiver201JSONResponse Waiver
+
+func (response GrantItemWaiver201JSONResponse) VisitGrantItemWaiverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GrantItemWaiver400ApplicationProblemPlusJSONResponse Problem
+
+func (response GrantItemWaiver400ApplicationProblemPlusJSONResponse) VisitGrantItemWaiverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GrantItemWaiver403ApplicationProblemPlusJSONResponse Problem
+
+func (response GrantItemWaiver403ApplicationProblemPlusJSONResponse) VisitGrantItemWaiverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GrantItemWaiver404ApplicationProblemPlusJSONResponse Problem
+
+func (response GrantItemWaiver404ApplicationProblemPlusJSONResponse) VisitGrantItemWaiverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GrantItemWaiver422ApplicationProblemPlusJSONResponse Problem
+
+func (response GrantItemWaiver422ApplicationProblemPlusJSONResponse) VisitGrantItemWaiverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GrantItemWaiver500ApplicationProblemPlusJSONResponse struct {
+	InternalErrorApplicationProblemPlusJSONResponse
+}
+
+func (response GrantItemWaiver500ApplicationProblemPlusJSONResponse) VisitGrantItemWaiverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(500)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -5861,6 +6115,12 @@ type StrictServerInterface interface {
 	// StartItemRun Starts a run for an item
 	// (POST /items/{id}/runs)
 	StartItemRun(ctx context.Context, request StartItemRunRequestObject) (StartItemRunResponseObject, error)
+	// ListItemWaivers Lists the waivers of the change of an item
+	// (GET /items/{id}/waivers)
+	ListItemWaivers(ctx context.Context, request ListItemWaiversRequestObject) (ListItemWaiversResponseObject, error)
+	// GrantItemWaiver Records a waiver of a gate for the change of an item
+	// (POST /items/{id}/waivers)
+	GrantItemWaiver(ctx context.Context, request GrantItemWaiverRequestObject) (GrantItemWaiverResponseObject, error)
 	// GetBudget Reads the budget of a project for the current month
 	// (GET /projects/{name}/budget)
 	GetBudget(ctx context.Context, request GetBudgetRequestObject) (GetBudgetResponseObject, error)
@@ -6388,6 +6648,65 @@ func (sh *strictHandler) StartItemRun(w http.ResponseWriter, r *http.Request, id
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(StartItemRunResponseObject); ok {
 		if err := validResponse.VisitStartItemRunResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListItemWaivers operation middleware
+func (sh *strictHandler) ListItemWaivers(w http.ResponseWriter, r *http.Request, id string) {
+	var request ListItemWaiversRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListItemWaivers(ctx, request.(ListItemWaiversRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListItemWaivers")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListItemWaiversResponseObject); ok {
+		if err := validResponse.VisitListItemWaiversResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GrantItemWaiver operation middleware
+func (sh *strictHandler) GrantItemWaiver(w http.ResponseWriter, r *http.Request, id string) {
+	var request GrantItemWaiverRequestObject
+
+	request.Id = id
+
+	var body GrantItemWaiverJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GrantItemWaiver(ctx, request.(GrantItemWaiverRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GrantItemWaiver")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GrantItemWaiverResponseObject); ok {
+		if err := validResponse.VisitGrantItemWaiverResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

@@ -12,6 +12,9 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
+
+	openapi_types "github.com/oapi-codegen/runtime/types"
 
 	"github.com/gplanchat/susan/internal/projects/application"
 	"github.com/gplanchat/susan/internal/projects/domain"
@@ -253,6 +256,47 @@ func (s *Server) GetItemReview(ctx context.Context, req GetItemReviewRequestObje
 		out.Findings = append(out.Findings, finding)
 	}
 	return GetItemReview200JSONResponse(out), nil
+}
+
+// GrantItemWaiver records a waiver of a gate for the change of an item and logs it with the address of the connection.
+func (s *Server) GrantItemWaiver(ctx context.Context, req GrantItemWaiverRequestObject) (GrantItemWaiverResponseObject, error) {
+	if req.Body == nil {
+		return nil, &invalidBodyError{}
+	}
+	b := req.Body
+	days := 30
+	if b.Days != nil {
+		days = *b.Days
+	}
+	w, err := s.svc.GrantWaiver(ctx, domain.ItemID(req.Id), b.Gate, b.Reason, b.Author, days)
+	if err != nil {
+		return nil, err
+	}
+	remote := ""
+	if r, _ := ctx.Value(requestKey{}).(*http.Request); r != nil {
+		remote = r.RemoteAddr
+	}
+	s.log.InfoContext(ctx, "waiver granted", "item", req.Id, "gate", w.Gate, "author", w.Author,
+		"expires", w.Expires.Format(time.DateOnly), "remote", remote)
+	return GrantItemWaiver201JSONResponse(s.waiverOf(w)), nil
+}
+
+// ListItemWaivers lists the waivers of the change of an item, newest first.
+func (s *Server) ListItemWaivers(ctx context.Context, req ListItemWaiversRequestObject) (ListItemWaiversResponseObject, error) {
+	ws, err := s.svc.ListWaivers(ctx, domain.ItemID(req.Id))
+	if err != nil {
+		return nil, err
+	}
+	out := WaiverList{Waivers: make([]Waiver, 0, len(ws))}
+	for _, w := range ws {
+		out.Waivers = append(out.Waivers, s.waiverOf(w))
+	}
+	return ListItemWaivers200JSONResponse(out), nil
+}
+
+func (s *Server) waiverOf(w domain.Waiver) Waiver {
+	return Waiver{Gate: w.Gate, Reason: w.Reason, Author: w.Author, Granted: openapi_types.Date{Time: w.Granted},
+		Expires: openapi_types.Date{Time: w.Expires}, Valid: w.Valid(s.svc.Now())}
 }
 
 func (s *Server) ConfirmItem(ctx context.Context, req ConfirmItemRequestObject) (ConfirmItemResponseObject, error) {
@@ -668,6 +712,9 @@ func problemFor(err error) (Problem, bool) {
 		untyped      *domain.UntypedChangeNameError
 		noReview     *application.ReviewNotFoundError
 		badReview    *domain.InvalidReviewRecordError
+		badWaiver    *domain.InvalidWaiverError
+		noWaiverItem *application.WaiverChangeMissingError
+		reserved     *application.ReservedInputError
 	)
 	switch {
 	case errors.As(err, &budget):
@@ -752,6 +799,14 @@ func problemFor(err error) (Problem, bool) {
 		return problem(409, "not-in-backlog", "Item not in the backlog", ProblemCodeNotInBacklog, "Only an item in the backlog can be confirmed. This one has moved on."), true
 	case errors.As(err, &noChange):
 		return problem(422, "change-missing", "No change to validate", ProblemCodeChangeMissing, "The item names no change. Link a change to the item, then confirm it."), true
+	case errors.As(err, &badWaiver):
+		p := problem(400, "invalid-waiver", "Invalid waiver", ProblemCodeInvalidWaiver, "A field of the waiver breaks its rules: the gate is in kebab-case, the reason and the author hold text on one line, and the duration is 1 to 30 days. Fix the field named in field, then record the waiver again.")
+		p.Field = &badWaiver.Field
+		return p, true
+	case errors.As(err, &noWaiverItem):
+		return problem(422, "change-missing", "No change to waive", ProblemCodeChangeMissing, "The item names no change or no project. Link a change and a project to the item, then record the waiver."), true
+	case errors.As(err, &reserved):
+		return problem(400, "reserved-input", "Reserved input name", ProblemCodeReservedInput, "An input name starts with nexus., which only the dashboard sets. No run was started. Remove that input, then start the run again; record a waiver from the change page."), true
 	case errors.As(err, &noReview):
 		return problem(404, "review-not-found", "No review yet", ProblemCodeReviewNotFound, "The change of the item has no EGM review record. Run the review of the change, then open this page again."), true
 	case errors.As(err, &badReview):

@@ -32,6 +32,9 @@ func (s *Service) StartRunFor(ctx context.Context, order RunOrder) (StartedRun, 
 	if s.Runs == nil || s.Links == nil {
 		return StartedRun{}, &StorageError{Op: startOp, Err: errNoRunStarter}
 	}
+	if err := reservedInput(order.Inputs); err != nil {
+		return StartedRun{}, err
+	}
 	change := order.Inputs["change"]
 	if err := checkDrafting(order.Workflow, order.Inputs); err != nil {
 		return StartedRun{}, err

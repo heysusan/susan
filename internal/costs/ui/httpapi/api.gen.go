@@ -59,6 +59,7 @@ const (
 	ProblemCodeInvalidRequest          ProblemCode = "invalid_request"
 	ProblemCodeInvalidServerName       ProblemCode = "invalid_server_name"
 	ProblemCodeInvalidServerUrl        ProblemCode = "invalid_server_url"
+	ProblemCodeInvalidWaiver           ProblemCode = "invalid_waiver"
 	ProblemCodeInvalidWebhook          ProblemCode = "invalid_webhook"
 	ProblemCodeItemAmbiguous           ProblemCode = "item_ambiguous"
 	ProblemCodeItemClosed              ProblemCode = "item_closed"
@@ -84,6 +85,7 @@ const (
 	ProblemCodeRequestAlreadyAnswered  ProblemCode = "request_already_answered"
 	ProblemCodeRequestNotAnswered      ProblemCode = "request_not_answered"
 	ProblemCodeRequestNotFound         ProblemCode = "request_not_found"
+	ProblemCodeReservedInput           ProblemCode = "reserved_input"
 	ProblemCodeResumeFailed            ProblemCode = "resume_failed"
 	ProblemCodeReviewNotFound          ProblemCode = "review_not_found"
 	ProblemCodeReviewUnreadable        ProblemCode = "review_unreadable"
@@ -150,6 +152,8 @@ func (e ProblemCode) Valid() bool {
 		return true
 	case ProblemCodeInvalidServerUrl:
 		return true
+	case ProblemCodeInvalidWaiver:
+		return true
 	case ProblemCodeInvalidWebhook:
 		return true
 	case ProblemCodeItemAmbiguous:
@@ -199,6 +203,8 @@ func (e ProblemCode) Valid() bool {
 	case ProblemCodeRequestNotAnswered:
 		return true
 	case ProblemCodeRequestNotFound:
+		return true
+	case ProblemCodeReservedInput:
 		return true
 	case ProblemCodeResumeFailed:
 		return true
@@ -317,6 +323,9 @@ type Problem struct {
 	// Code Stable machine-readable code.
 	Code   ProblemCode `json:"code"`
 	Detail *string     `json:"detail,omitempty"`
+
+	// Field The field of the body that breaks the rules, present with the code invalid_waiver.
+	Field *string `json:"field,omitempty"`
 
 	// Items Identifiers of the items that carry the change, present with the code item_ambiguous.
 	Items *[]string `json:"items,omitempty"`

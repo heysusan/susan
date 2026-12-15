@@ -48,6 +48,7 @@ type Service struct {
 	Events        Events               // optional: real-time updates for the dashboard
 	Progress      ChangeProgressReader // nil: items are read without progress
 	Reviews       ReviewRecordReader   // nil: ItemReview fails with a *StorageError
+	Waivers       WaiverRepository     // needed by GrantWaiver and ListWaivers
 	// Branches gives the build branch of an item on the forge (ForgeFacts); nil: items are read without it.
 	Branches interface {
 		BuildBranch(item *domain.Item) (BuildBranch, bool)
@@ -263,6 +264,9 @@ func (s *Service) Resume(ctx context.Context, id domain.RequestID) error {
 func (s *Service) StartRun(ctx context.Context, item domain.ItemID, spec StartSpec) (domain.RunID, error) {
 	if s.Runs == nil || s.Links == nil {
 		return "", &StorageError{Op: "start a run", Err: errNoRunStarter}
+	}
+	if err := reservedInput(spec.Inputs); err != nil {
+		return "", err
 	}
 	if err := checkDrafting(spec.Workflow, spec.Inputs); err != nil {
 		return "", err

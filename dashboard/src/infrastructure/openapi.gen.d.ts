@@ -225,6 +225,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/items/{id}/waivers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Lists the waivers of the change of an item
+         * @description Returns the waivers of the change of the item, newest first. `valid` is false once the expiry date is past. An item without change or project has none.
+         */
+        get: operations["listItemWaivers"];
+        put?: never;
+        /**
+         * Records a waiver of a gate for the change of an item
+         * @description Records a waiver of the gate for the change of the item, granted today (UTC) and expiring `days` days later, 30 when absent. The runs of the change receive it while it is valid.
+         */
+        post: operations["grantItemWaiver"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/items/{id}/pull-request": {
         parameters: {
             query?: never;
@@ -1110,8 +1136,10 @@ export interface components {
              * @description Stable machine-readable code.
              * @enum {string}
              */
-            code: "run_not_found" | "invalid_request" | "internal_error" | "server_not_found" | "invalid_server_name" | "invalid_server_url" | "server_name_taken" | "server_url_taken" | "workflow_not_found" | "run_has_no_server" | "server_not_registered" | "server_unreachable" | "item_not_found" | "invalid_item" | "request_not_found" | "invalid_ask" | "request_already_answered" | "resume_failed" | "request_not_answered" | "not_in_backlog" | "change_not_valid" | "change_missing" | "no_forge_repository" | "human_only" | "agent_type_forbidden" | "agent_cap_reached" | "unauthorized" | "invalid_webhook" | "state_not_found" | "run_not_started" | "unknown_status" | "cross_site_request" | "sign_in_required" | "route_not_relayed" | "operator_unreachable" | "operator_unauthorized" | "item_ambiguous" | "item_mismatch" | "invalid_month" | "run_finished" | "missing_parameter" | "run_active" | "project_already_set" | "item_closed" | "invalid_cursor" | "invalid_filter" | "milestone_unknown" | "repository_not_found" | "forge_unreachable" | "readiness_unavailable" | "preparation_outdated" | "preparation_refused" | "pull_request_not_ready" | "pull_request_refused" | "pull_requests_unavailable" | "budget_exhausted" | "budget_unreadable" | "budget_invalid" | "project_unknown" | "operator_refused" | "nothing_to_merge" | "forge_unavailable" | "change_name_untyped" | "review_not_found" | "review_unreadable";
+            code: "run_not_found" | "invalid_request" | "internal_error" | "server_not_found" | "invalid_server_name" | "invalid_server_url" | "server_name_taken" | "server_url_taken" | "workflow_not_found" | "run_has_no_server" | "server_not_registered" | "server_unreachable" | "item_not_found" | "invalid_item" | "request_not_found" | "invalid_ask" | "request_already_answered" | "resume_failed" | "request_not_answered" | "not_in_backlog" | "change_not_valid" | "change_missing" | "no_forge_repository" | "human_only" | "agent_type_forbidden" | "agent_cap_reached" | "unauthorized" | "invalid_webhook" | "state_not_found" | "run_not_started" | "unknown_status" | "cross_site_request" | "sign_in_required" | "route_not_relayed" | "operator_unreachable" | "operator_unauthorized" | "item_ambiguous" | "item_mismatch" | "invalid_month" | "run_finished" | "missing_parameter" | "run_active" | "project_already_set" | "item_closed" | "invalid_cursor" | "invalid_filter" | "milestone_unknown" | "repository_not_found" | "forge_unreachable" | "readiness_unavailable" | "preparation_outdated" | "preparation_refused" | "pull_request_not_ready" | "pull_request_refused" | "pull_requests_unavailable" | "budget_exhausted" | "budget_unreadable" | "budget_invalid" | "project_unknown" | "operator_refused" | "nothing_to_merge" | "forge_unavailable" | "change_name_untyped" | "review_not_found" | "review_unreadable" | "invalid_waiver" | "reserved_input";
             detail?: string;
+            /** @description The field of the body that breaks the rules, present with the code invalid_waiver. */
+            field?: string;
             /** @description Identifiers of the items that carry the change, present with the code item_ambiguous. */
             items?: string[];
             /** @description Identifier of the run, present with `run_not_started` when the run started and then could not be linked to its item. */
@@ -1256,6 +1284,33 @@ export interface components {
              * @enum {string|null}
              */
             severity: "blocking" | "non-blocking" | "nitpick" | null;
+        };
+        /** @description A waiver of a gate of a change, valid from its grant day to its expiry day included, in UTC. */
+        Waiver: {
+            gate: string;
+            reason: string;
+            /** @description The name the person typed; nothing authenticates it. */
+            author: string;
+            /** Format: date */
+            granted: string;
+            /** Format: date */
+            expires: string;
+            /** @description False once the expiry date is past. */
+            valid: boolean;
+        };
+        WaiverList: {
+            /** @description Newest first. */
+            waivers: components["schemas"]["Waiver"][];
+        };
+        WaiverCreation: {
+            /** @description Name of the gate in kebab-case, for example scope. */
+            gate: string;
+            /** @description One line of text. */
+            reason: string;
+            /** @description One line of text. */
+            author: string;
+            /** @description Duration of the waiver, 1 to 30 days; 30 when absent. */
+            days?: number;
         };
         /** @description The EGM review record of a change (egm-review.json). */
         ReviewRecord: {
@@ -1916,7 +1971,7 @@ export interface operations {
                     "application/json": components["schemas"]["RunStart"];
                 };
             };
-            /** @description The body is missing or malformed, or project or workflow is empty. */
+            /** @description The body is missing or malformed, or project or workflow is empty, or an input name starts with nexus. (`reserved_input`); no run was started. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -2459,7 +2514,7 @@ export interface operations {
                     "application/json": components["schemas"]["StartedRun"];
                 };
             };
-            /** @description The body is missing or malformed. */
+            /** @description The body is missing or malformed, or an input name starts with nexus. (`reserved_input`); no run was started. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -2546,6 +2601,101 @@ export interface operations {
                 };
             };
             /** @description The review record is not a JSON object with a findings array (`review_unreadable`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            500: components["responses"]["InternalError"];
+        };
+    };
+    listItemWaivers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The waivers of the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WaiverList"];
+                };
+            };
+            /** @description No item has this identifier (`item_not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            500: components["responses"]["InternalError"];
+        };
+    };
+    grantItemWaiver: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WaiverCreation"];
+            };
+        };
+        responses: {
+            /** @description The waiver is recorded. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Waiver"];
+                };
+            };
+            /** @description The body is missing or malformed, or a field breaks the rules of a waiver (`invalid_waiver`, with `field`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A browser sends the request from another site (`cross_site_request`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No item has this identifier (`item_not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The item names no change or no project (`change_missing`); nothing is recorded. */
             422: {
                 headers: {
                     [name: string]: unknown;

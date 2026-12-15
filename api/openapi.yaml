@@ -64,7 +64,9 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/RunStart' }
         '400':
-          description: The body is missing or malformed, or project or workflow is empty.
+          description: >-
+            The body is missing or malformed, or project or workflow is empty, or an input name starts with nexus.
+            (`reserved_input`); no run was started.
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
@@ -501,7 +503,9 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/StartedRun' }
         '400':
-          description: The body is missing or malformed.
+          description: >-
+            The body is missing or malformed, or an input name starts with nexus. (`reserved_input`); no run was
+            started.
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
@@ -565,6 +569,71 @@ paths:
               schema: { $ref: '#/components/schemas/Problem' }
         '422':
           description: The review record is not a JSON object with a findings array (`review_unreadable`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /items/{id}/waivers:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, minLength: 1 }
+    get:
+      operationId: listItemWaivers
+      tags: [items]
+      summary: Lists the waivers of the change of an item
+      description: >-
+        Returns the waivers of the change of the item, newest first. `valid` is false once the expiry date is past. An item
+        without change or project has none.
+      responses:
+        '200':
+          description: The waivers of the change.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WaiverList' }
+        '404':
+          description: No item has this identifier (`item_not_found`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '500': { $ref: '#/components/responses/InternalError' }
+    post:
+      operationId: grantItemWaiver
+      tags: [items]
+      summary: Records a waiver of a gate for the change of an item
+      description: >-
+        Records a waiver of the gate for the change of the item, granted today (UTC) and expiring `days` days later, 30
+        when absent. The runs of the change receive it while it is valid.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WaiverCreation' }
+      responses:
+        '201':
+          description: The waiver is recorded.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Waiver' }
+        '400':
+          description: >-
+            The body is missing or malformed, or a field breaks the rules of a waiver (`invalid_waiver`, with `field`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '403':
+          description: A browser sends the request from another site (`cross_site_request`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '404':
+          description: No item has this identifier (`item_not_found`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '422':
+          description: The item names no change or no project (`change_missing`); nothing is recorded.
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
@@ -2087,8 +2156,11 @@ components:
         code:
           type: string
           description: Stable machine-readable code.
-          enum: [run_not_found, invalid_request, internal_error, server_not_found, invalid_server_name, invalid_server_url, server_name_taken, server_url_taken, workflow_not_found, run_has_no_server, server_not_registered, server_unreachable, item_not_found, invalid_item, request_not_found, invalid_ask, request_already_answered, resume_failed, request_not_answered, not_in_backlog, change_not_valid, change_missing, no_forge_repository, human_only, agent_type_forbidden, agent_cap_reached, unauthorized, invalid_webhook, state_not_found, run_not_started, unknown_status, cross_site_request, sign_in_required, route_not_relayed, operator_unreachable, operator_unauthorized, item_ambiguous, item_mismatch, invalid_month, run_finished, missing_parameter, run_active, project_already_set, item_closed, invalid_cursor, invalid_filter, milestone_unknown, repository_not_found, forge_unreachable, readiness_unavailable, preparation_outdated, preparation_refused, pull_request_not_ready, pull_request_refused, pull_requests_unavailable, budget_exhausted, budget_unreadable, budget_invalid, project_unknown, operator_refused, nothing_to_merge, forge_unavailable, change_name_untyped, review_not_found, review_unreadable]
+          enum: [run_not_found, invalid_request, internal_error, server_not_found, invalid_server_name, invalid_server_url, server_name_taken, server_url_taken, workflow_not_found, run_has_no_server, server_not_registered, server_unreachable, item_not_found, invalid_item, request_not_found, invalid_ask, request_already_answered, resume_failed, request_not_answered, not_in_backlog, change_not_valid, change_missing, no_forge_repository, human_only, agent_type_forbidden, agent_cap_reached, unauthorized, invalid_webhook, state_not_found, run_not_started, unknown_status, cross_site_request, sign_in_required, route_not_relayed, operator_unreachable, operator_unauthorized, item_ambiguous, item_mismatch, invalid_month, run_finished, missing_parameter, run_active, project_already_set, item_closed, invalid_cursor, invalid_filter, milestone_unknown, repository_not_found, forge_unreachable, readiness_unavailable, preparation_outdated, preparation_refused, pull_request_not_ready, pull_request_refused, pull_requests_unavailable, budget_exhausted, budget_unreadable, budget_invalid, project_unknown, operator_refused, nothing_to_merge, forge_unavailable, change_name_untyped, review_not_found, review_unreadable, invalid_waiver, reserved_input]
         detail: { type: string }
+        field:
+          type: string
+          description: The field of the body that breaks the rules, present with the code invalid_waiver.
         items:
           type: array
           items: { type: string }
@@ -2295,6 +2367,33 @@ components:
           type: [string, 'null']
           enum: [blocking, non-blocking, nitpick, null]
           description: Null when neither the label nor the raw severity classifies the finding.
+    Waiver:
+      description: A waiver of a gate of a change, valid from its grant day to its expiry day included, in UTC.
+      type: object
+      required: [gate, reason, author, granted, expires, valid]
+      properties:
+        gate: { type: string }
+        reason: { type: string }
+        author: { type: string, description: "The name the person typed; nothing authenticates it." }
+        granted: { type: string, format: date }
+        expires: { type: string, format: date }
+        valid: { type: boolean, description: "False once the expiry date is past." }
+    WaiverList:
+      type: object
+      required: [waivers]
+      properties:
+        waivers:
+          type: array
+          description: Newest first.
+          items: { $ref: '#/components/schemas/Waiver' }
+    WaiverCreation:
+      type: object
+      required: [gate, reason, author]
+      properties:
+        gate: { type: string, description: "Name of the gate in kebab-case, for example scope." }
+        reason: { type: string, description: "One line of text." }
+        author: { type: string, description: "One line of text." }
+        days: { type: integer, description: "Duration of the waiver, 1 to 30 days; 30 when absent." }
     ReviewRecord:
       type: object
       description: The EGM review record of a change (egm-review.json).

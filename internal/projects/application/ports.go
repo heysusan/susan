@@ -63,6 +63,13 @@ type ChangeProgressReader interface {
 	Retain(keep []ChangeRef)
 }
 
+// WaiverRepository holds the waivers granted on the dashboard. OfChange returns those of a change of a project, newest
+// first.
+type WaiverRepository interface {
+	Add(ctx context.Context, w domain.Waiver) error
+	OfChange(ctx context.Context, project, change string) ([]domain.Waiver, error)
+}
+
 // ReviewRecordReader reads the EGM review record of a change of a project; found is false when the change has none.
 type ReviewRecordReader interface {
 	ReviewRecord(ctx context.Context, project, change string) (record domain.ReviewRecord, found bool, err error)

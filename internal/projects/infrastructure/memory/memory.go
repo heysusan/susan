@@ -33,6 +33,7 @@ type Store struct {
 	confirmed map[domain.ItemID]domain.Creator
 	links     []runLink         // in the order they were linked
 	favorites map[string]string // owner in lower case -> the first spelling added
+	waivers   []domain.Waiver   // in the order they were added
 }
 
 type runLink struct {
@@ -62,7 +63,35 @@ var (
 	_ application.Confirmations     = (*Confirmations)(nil)
 	_ application.RunLinks          = (*RunLinks)(nil)
 	_ application.FavoriteClients   = (*FavoriteClients)(nil)
+	_ application.WaiverRepository  = (*WaiverRepository)(nil)
 )
+
+// WaiverRepository holds the waivers in memory.
+type WaiverRepository struct{ s *Store }
+
+// Waivers returns the waiver repository of the store.
+func (s *Store) Waivers() *WaiverRepository { return &WaiverRepository{s} }
+
+// Add records a waiver.
+func (r *WaiverRepository) Add(_ context.Context, w domain.Waiver) error {
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	r.s.waivers = append(r.s.waivers, w)
+	return nil
+}
+
+// OfChange returns the waivers of a change of a project, newest added first.
+func (r *WaiverRepository) OfChange(_ context.Context, project, change string) ([]domain.Waiver, error) {
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	var out []domain.Waiver
+	for i := len(r.s.waivers) - 1; i >= 0; i-- {
+		if w := r.s.waivers[i]; w.Project == project && w.Change == change {
+			out = append(out, w)
+		}
+	}
+	return out, nil
+}
 
 type ItemRepository struct{ s *Store }
 

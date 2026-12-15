@@ -320,3 +320,13 @@ func (e *MergePendingError) Unwrap() error { return e.Err }
 type ReviewNotFoundError struct{ Item domain.ItemID }
 
 func (*ReviewNotFoundError) Error() string { return "The change of the item has no EGM review record." }
+
+// WaiverChangeMissingError means the item of a waiver names no change or no project.
+type WaiverChangeMissingError struct{ Item domain.ItemID }
+
+func (*WaiverChangeMissingError) Error() string { return "The item names no change or no project." }
+
+// ReservedInputError means an input of a run order has a name that starts with nexus., which only the dashboard sets.
+type ReservedInputError struct{ Input string }
+
+func (*ReservedInputError) Error() string { return "An input name starts with nexus., which is reserved." }
