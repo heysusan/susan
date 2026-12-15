@@ -98,6 +98,10 @@ func run() int {
 		to = recipient.Operator(settings.Endpoint, tlsConfig)
 		log.Warn("nexus-agent parle à l'opérateur sans collecteur : cette configuration est faite pour le développement local, le conteneur détient l'identité du plan de contrôle")
 	}
+	if err := writeWaivers(log, settings); err != nil {
+		log.Error("the waiver registry could not be written: awf does not start", "cause", err)
+		return exitLaunch
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()

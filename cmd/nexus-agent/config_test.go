@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/gplanchat/susan/internal/agent/infrastructure/awfexec"
 )
 
 func env(values map[string]string) func(string) string {
@@ -125,6 +127,39 @@ func TestInputsComeFromTheFilesOfTheMountedSecretWithTheirExactContent(t *testin
 	if len(got) != 3 || got["change"] != "add-login" || got["prompt"] != "ligne 1\nligne 2\n" || got["branch"] != "main" {
 		t.Errorf("entrées : %+v", s.Inputs)
 	}
+}
+
+// Spec run-agent, « Waiver registry of the clone »: no input whose name starts with `nexus.` reaches awf, from the
+// inputs directory or from the --input options, and `nexus.waivers` goes to Settings.Waivers.
+func TestReservedInputsAreNotPassedToAwf(t *testing.T) {
+	const registry = "- {change: add-login, gate: scope, reason: \"r\", author: \"a\", granted: 2026-12-01, expires: 2026-12-31}\n"
+	cases := map[string]struct {
+		args   []string
+		values map[string]string
+	}{
+		"inputs directory": {nil, withInputsDir(t, map[string]string{"change": "add-login", "nexus.waivers": registry})},
+		"input option":     {[]string{"--input", "nexus.waivers=" + registry}, withInputsDir(t, map[string]string{"change": "add-login"})},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			s, err := parse(c.args, env(c.values))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(s.Inputs) != 1 || s.Inputs[0].Name != "change" || s.Inputs[0].Value != "add-login" {
+				t.Errorf("awf inputs: %+v", s.Inputs)
+			}
+			if s.Waivers != registry {
+				t.Errorf("waivers: %q", s.Waivers)
+			}
+		})
+	}
+	t.Run("every nexus. input is split out", func(t *testing.T) {
+		awf, waivers := splitReserved([]awfexec.Input{{Name: "change", Value: "c"}, {Name: "nexus.other", Value: "x"}, {Name: "nexus.waivers", Value: "w"}})
+		if len(awf) != 1 || awf[0].Name != "change" || waivers != "w" {
+			t.Errorf("awf: %+v, waivers: %q", awf, waivers)
+		}
+	})
 }
 
 func TestAnInputsDirectoryThatCannotBeReadIsAUsageErrorWithoutItsPath(t *testing.T) {

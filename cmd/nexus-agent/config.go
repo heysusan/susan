@@ -46,6 +46,22 @@ type Settings struct {
 	PluginMarker              string // NEXUS_AGENT_PLUGIN_MARKER : fichier que nexus-plugin crée en démarrant ; vide : son chargement n'est pas contrôlé
 	Heartbeat                 time.Duration
 	Inputs                    []awfexec.Input
+	Waivers                   string // input nexus.waivers: the waiver registry lines written in the clone, never passed to awf
+}
+
+// splitReserved separates the inputs whose name starts with "nexus." from the awf inputs and returns the value of
+// nexus.waivers.
+func splitReserved(inputs []awfexec.Input) (awf []awfexec.Input, waivers string) {
+	for _, in := range inputs {
+		switch {
+		case in.Name == "nexus.waivers":
+			waivers = in.Value // the last one wins, as for any duplicate input name
+		case strings.HasPrefix(in.Name, "nexus."):
+		default:
+			awf = append(awf, in)
+		}
+	}
+	return awf, waivers
 }
 
 func parse(args []string, getenv func(string) string) (Settings, error) {
@@ -107,6 +123,7 @@ func parse(args []string, getenv func(string) string) (Settings, error) {
 		}
 		s.Inputs = append(inputs, s.Inputs...)
 	}
+	s.Inputs, s.Waivers = splitReserved(s.Inputs)
 	if s.StatesDir == "" {
 		base := getenv("XDG_DATA_HOME")
 		if base == "" {
