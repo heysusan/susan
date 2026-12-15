@@ -44,6 +44,10 @@ func ParseReviewRecord(content []byte) (ReviewRecord, error) {
 	}
 	record := ReviewRecord{Findings: make([]ReviewFinding, 0, len(raw.Findings))}
 	for _, fields := range raw.Findings {
+		if fields == nil {
+			// A null finding is not an object: the record is refused like one whose finding is a number.
+			return ReviewRecord{}, &InvalidReviewRecordError{Err: &json.UnmarshalTypeError{Value: "null finding", Type: reflect.TypeOf(ReviewFinding{})}}
+		}
 		// A value of another type reads as the empty string: the read of the record is tolerant.
 		text := func(name string) string {
 			s, _ := fields[name].(string)

@@ -104,7 +104,7 @@ func TestReviewRecordWithoutFindings(t *testing.T) {
 
 // Spec review-record, scenario "Corrupt record": a content that is not an object with a findings array is no record.
 func TestReviewRecordInvalid(t *testing.T) {
-	for _, content := range []string{`{`, `null`, ` null `, `[]`, `"x"`, `{"findings":{}}`, `{"findings":[1]}`} {
+	for _, content := range []string{`{`, `null`, ` null `, `[]`, `"x"`, `{"findings":{}}`, `{"findings":[1]}`, `{"findings":[null]}`} {
 		t.Run(content, func(t *testing.T) {
 			_, err := domain.ParseReviewRecord([]byte(content))
 			var invalid *domain.InvalidReviewRecordError
