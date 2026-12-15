@@ -126,3 +126,10 @@ func (*InvalidReviewRecordError) Error() string {
 }
 
 func (e *InvalidReviewRecordError) Unwrap() error { return e.Err }
+
+// InvalidWaiverError means a field of a waiver breaks its rules. Field is gate, reason, author or days.
+type InvalidWaiverError struct{ Field string }
+
+func (*InvalidWaiverError) Error() string {
+	return "The waiver is invalid: use a kebab-case gate, a reason and an author on one line, and 1 to 30 days."
+}
