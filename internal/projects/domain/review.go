@@ -23,7 +23,10 @@ type ReviewFinding struct {
 }
 
 // ReviewRecord is the EGM review record of a change.
-type ReviewRecord struct{ Findings []ReviewFinding }
+type ReviewRecord struct {
+	Run, Commit, Status string
+	Findings            []ReviewFinding
+}
 
 // ReviewCounts is the number of findings of a review record in each severity.
 type ReviewCounts struct{ Blocking, NonBlocking, Nitpick int }
@@ -37,12 +40,18 @@ func ParseReviewRecord(content []byte) (ReviewRecord, error) {
 		return ReviewRecord{}, &InvalidReviewRecordError{Err: &json.UnmarshalTypeError{Value: "not an object", Type: reflect.TypeOf(ReviewRecord{})}}
 	}
 	var raw struct {
+		Run      any              `json:"run"`
+		Commit   any              `json:"commit"`
+		Status   any              `json:"status"`
 		Findings []map[string]any `json:"findings"`
 	}
 	if err := json.Unmarshal(content, &raw); err != nil {
 		return ReviewRecord{}, &InvalidReviewRecordError{Err: err}
 	}
-	record := ReviewRecord{Findings: make([]ReviewFinding, 0, len(raw.Findings))}
+	run, _ := raw.Run.(string)
+	commit, _ := raw.Commit.(string)
+	status, _ := raw.Status.(string)
+	record := ReviewRecord{Run: run, Commit: commit, Status: status, Findings: make([]ReviewFinding, 0, len(raw.Findings))}
 	for _, fields := range raw.Findings {
 		if fields == nil {
 			// A null finding is not an object: the record is refused like one whose finding is a number.

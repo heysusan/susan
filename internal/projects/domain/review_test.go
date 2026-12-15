@@ -2,6 +2,7 @@ package domain_test
 
 import (
 	"errors"
+	"os"
 	"testing"
 
 	"github.com/gplanchat/susan/internal/projects/domain"
@@ -131,5 +132,34 @@ func TestReviewCounts(t *testing.T) {
 	}}
 	if got, want := record.Counts(), (domain.ReviewCounts{Blocking: 2, NonBlocking: 1, Nitpick: 3}); got != want {
 		t.Errorf("Counts() = %+v, want %+v", got, want)
+	}
+}
+
+// Spec change-reviews, requirement "Review read from the drafting branch", scenarios "Review waiting for a decision",
+// "Status outside the known values" and "Record without status": run, commit and status are read as the strings the
+// file gives, empty when absent or not a string.
+func TestReviewRecordHeader(t *testing.T) {
+	fixture, err := os.ReadFile("testdata/egm-review.json")
+	if err != nil {
+		t.Fatalf("read fixture: %v", err)
+	}
+	cases := []struct {
+		name, content, run, commit, status string
+	}{
+		{"review waiting for a decision", string(fixture), "320cffbb-a0d2-467e-a50a-117ab6cc9740", "c8da49204b3a1b948a90b772e64c2a791d31a8fb", "waiting"},
+		{"status outside the known values", `{"status":"reviewing","findings":[]}`, "", "", "reviewing"},
+		{"status that is not a string", `{"status":3}`, "", "", ""},
+		{"record without status", `{}`, "", "", ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			record, err := domain.ParseReviewRecord([]byte(c.content))
+			if err != nil {
+				t.Fatalf("ParseReviewRecord: %v", err)
+			}
+			if record.Run != c.run || record.Commit != c.commit || record.Status != c.status {
+				t.Errorf("run, commit, status = %q, %q, %q, want %q, %q, %q", record.Run, record.Commit, record.Status, c.run, c.commit, c.status)
+			}
+		})
 	}
 }
