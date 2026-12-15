@@ -271,12 +271,16 @@ func (s *Service) StartRun(ctx context.Context, item domain.ItemID, spec StartSp
 	if err := checkDrafting(spec.Workflow, spec.Inputs); err != nil {
 		return "", err
 	}
-	if _, found, err := s.Items.Find(ctx, item); err != nil {
+	found, ok, err := s.Items.Find(ctx, item)
+	if err != nil {
 		return "", &StorageError{Op: "start a run", Err: err}
-	} else if !found {
+	} else if !ok {
 		return "", &ItemNotFoundError{ItemID: item}
 	}
 	if err := s.checkNoActiveRun(ctx, item); err != nil {
+		return "", err
+	}
+	if spec.Inputs, err = s.withWaivers(ctx, found.Project(), found.Change(), spec.Inputs); err != nil {
 		return "", err
 	}
 	started, _, err := s.startAndLink(ctx, spec, func(context.Context, domain.RunID) (domain.ItemID, error) { return item, nil })
@@ -374,7 +378,19 @@ func (s *Service) resume(ctx context.Context, q *domain.Request) error {
 			return &ResumeFailedError{RequestID: q.ID(), Err: &StateNotReceivedError{Run: q.Run()}}
 		}
 	}
-	order := ResumeOrder{Run: q.Run(), Step: q.ResumeStep(), Inputs: map[string]string{fmt.Sprintf("reponse_%d", q.Sequence()): q.Response()}}
+	var project, change string
+	item, found, err := s.Items.Find(ctx, q.Item())
+	if err != nil {
+		return &StorageError{Op: "resume a run", Err: err}
+	}
+	if found {
+		project, change = item.Project(), item.Change()
+	}
+	inputs, err := s.withWaivers(ctx, project, change, map[string]string{fmt.Sprintf("reponse_%d", q.Sequence()): q.Response()})
+	if err != nil {
+		return err
+	}
+	order := ResumeOrder{Run: q.Run(), Step: q.ResumeStep(), Inputs: inputs}
 	if err := s.Resumer.Resume(ctx, order); err != nil {
 		return &ResumeFailedError{RequestID: q.ID(), Err: err}
 	}

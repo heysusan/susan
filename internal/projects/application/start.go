@@ -39,9 +39,14 @@ func (s *Service) StartRunFor(ctx context.Context, order RunOrder) (StartedRun, 
 	if err := checkDrafting(order.Workflow, order.Inputs); err != nil {
 		return StartedRun{}, err
 	}
+	waived := change
 	if order.Item != "" {
-		if _, err := s.givenItem(ctx, order.Item, order.Project, change); err != nil {
+		item, err := s.givenItem(ctx, order.Item, order.Project, change)
+		if err != nil {
 			return StartedRun{}, err
+		}
+		if waived == "" {
+			waived = item.Change()
 		}
 	} else if change != "" {
 		ids, err := s.candidates(ctx, order.Project, change)
@@ -95,7 +100,11 @@ func (s *Service) StartRunFor(ctx context.Context, order RunOrder) (StartedRun, 
 		created = true
 		return view.Item.ID(), nil
 	}
-	run, item, err := s.startAndLink(ctx, StartSpec{Project: order.Project, Workflow: order.Workflow, Inputs: order.Inputs}, resolve)
+	inputs, err := s.withWaivers(ctx, order.Project, waived, order.Inputs)
+	if err != nil {
+		return StartedRun{}, err
+	}
+	run, item, err := s.startAndLink(ctx, StartSpec{Project: order.Project, Workflow: order.Workflow, Inputs: inputs}, resolve)
 	if err != nil {
 		return StartedRun{}, err
 	}

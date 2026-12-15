@@ -62,6 +62,33 @@ func (s *Service) ListWaivers(ctx context.Context, id domain.ItemID) ([]domain.W
 	return ws, nil
 }
 
+// withWaivers copies inputs without the names starting with nexus., then adds nexus.waivers: the registry lines of the
+// waivers of change valid at s.Now(), in the order of OfChange, each ending with a newline. No valid waiver, no input.
+func (s *Service) withWaivers(ctx context.Context, project, change string, inputs map[string]string) (map[string]string, error) {
+	out := maps.Clone(inputs)
+	if out == nil {
+		out = map[string]string{}
+	}
+	maps.DeleteFunc(out, func(name, _ string) bool { return strings.HasPrefix(name, "nexus.") })
+	if project == "" || change == "" || s.Waivers == nil {
+		return out, nil
+	}
+	ws, err := s.Waivers.OfChange(ctx, project, change)
+	if err != nil {
+		return nil, &StorageError{Op: "read the waivers of a change", Err: err}
+	}
+	var lines strings.Builder
+	for _, w := range ws {
+		if w.Valid(s.Now()) {
+			lines.WriteString(w.RegistryLine() + "\n")
+		}
+	}
+	if lines.Len() > 0 {
+		out["nexus.waivers"] = lines.String()
+	}
+	return out, nil
+}
+
 // reservedInput returns a *ReservedInputError for the first input whose name starts with nexus.: only the dashboard
 // sets those.
 func reservedInput(inputs map[string]string) error {
