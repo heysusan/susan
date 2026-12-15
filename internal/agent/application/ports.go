@@ -22,7 +22,12 @@ type Process interface {
 
 // Resumption désigne la reprise d'un run suspendu : l'exécution d'awf dont le fichier d'état vient d'être restauré, et
 // l'étape où elle reprend.
-type Resumption struct{ Execution, From string }
+type Resumption struct{ Execution, From, AnswerInput string }
+
+// AnswerInputReader donne l'input que nomme la ligne de demande de la dernière étape terminée d'un fichier d'état.
+type AnswerInputReader interface {
+	AnswerInput(state []byte) (string, error)
+}
 
 // Launcher lance awf : `awf run`, ou `awf resume` quand resume n'est pas nil.
 type Launcher interface {

@@ -716,6 +716,56 @@ func TestAResumeRestoresTheStateFileThenResumesAwfAtTheStep(t *testing.T) {
 	}
 }
 
+type fakeAnswerInputs struct {
+	name string
+	mu   sync.Mutex
+	read []byte
+}
+
+func (f *fakeAnswerInputs) AnswerInput(state []byte) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.read = state
+	return f.name, nil
+}
+
+func (f *fakeAnswerInputs) state() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return string(f.read)
+}
+
+// Spec run-agent, « Answer under the input the question names » : à la reprise, le launcher reçoit l'input que nomme la
+// dernière demande du fichier d'état restauré.
+func TestResumptionCarriesAnswerInput(t *testing.T) {
+	for name, input := range map[string]string{
+		"Review decision":        "egm_decision",
+		"Question without input": "",
+	} {
+		t.Run(name, func(t *testing.T) {
+			fetch := &stateSession{fakeSession: newSession(), state: &application.RestoredState{Content: []byte("state of the run"), Valid: true}}
+			session, proc := newSession(), newProcess()
+			launcher := &fakeLauncher{process: proc}
+			fake := &fakeAnswerInputs{name: input}
+			cfg := resuming()
+			cfg.States = &fakeStore{}
+			cfg.AnswerInputs = fake
+			done := start(cfg, launcher, &fakeRecipient{script: []any{fetch, session}})
+			eventually(t, "awf relancé", func() bool { return launcher.starts.Load() == 1 })
+
+			want := application.Resumption{Execution: "exec-1", From: "use", AnswerInput: input}
+			if resume := launcher.resumed.Load(); resume == nil || *resume != want {
+				t.Errorf("reprise : %+v, attendu %+v", resume, want)
+			}
+			if fake.state() != "state of the run" {
+				t.Errorf("état lu : %q", fake.state())
+			}
+			proc.done <- domain.Result{}
+			wait(t, done)
+		})
+	}
+}
+
 // Spec run-agent, « Fichier d'état indisponible » : awf n'est pas lancé, le destinataire reçoit un échec dont le code
 // nomme la restauration.
 func TestWithoutTheStateFileAwfIsNotLaunchedAndAFailureIsDelivered(t *testing.T) {

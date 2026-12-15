@@ -19,22 +19,23 @@ type Config struct {
 	Token          string // jeton court du run, transmis dans Hello
 	Version        string
 	AwfVersion     string
-	HeartbeatEvery time.Duration // 10 s
-	BackoffMin     time.Duration // 1 s
-	BackoffMax     time.Duration // 30 s
-	OutboxSize     int           // messages non acquittés gardés en mémoire, 1 000
-	KillAfter      time.Duration // délai entre l'arrêt demandé et l'arrêt forcé d'awf, 30 s
-	DeliveryWait   time.Duration // délai de livraison : attente, après la fin d'awf, de la confirmation que l'opérateur a tout acquitté, 30 s
-	StartWait      time.Duration // délai de démarrage : attente du destinataire avant de lancer awf, 30 s
-	DrainAfterExit time.Duration // attente des derniers événements du fichier d'état après la fin d'awf, 0 : aucune
-	PluginMarker   string        // fichier que le plugin crée en démarrant ; vide : le chargement n'est pas contrôlé
-	PluginWait     time.Duration // attente de ce témoin après le lancement d'awf, 10 s
-	ResumeFrom     string        // étape de reprise d'un run suspendu ; vide : `awf run`
-	States         StateStore    // restaure le fichier d'état du run à reprendre ; requis avec ResumeFrom
-	Suspension     Suspension    // lit le fichier d'état d'un run suspendu ; nil : aucun fichier n'est remis
-	Push           Pusher        // pousse la branche du clone à la fin d'awf ; nil : run sans dépôt, rien n'est poussé
-	Secrets        []string      // valeurs masquées dans la sortie d'une étape en échec (jeton du run, clé du modèle, entrées)
-	Evidence       Evidence      // ce que le pod d'un run en échec perdra avec lui (rapports d'awf, message du modèle) ; nil : rien
+	HeartbeatEvery time.Duration     // 10 s
+	BackoffMin     time.Duration     // 1 s
+	BackoffMax     time.Duration     // 30 s
+	OutboxSize     int               // messages non acquittés gardés en mémoire, 1 000
+	KillAfter      time.Duration     // délai entre l'arrêt demandé et l'arrêt forcé d'awf, 30 s
+	DeliveryWait   time.Duration     // délai de livraison : attente, après la fin d'awf, de la confirmation que l'opérateur a tout acquitté, 30 s
+	StartWait      time.Duration     // délai de démarrage : attente du destinataire avant de lancer awf, 30 s
+	DrainAfterExit time.Duration     // attente des derniers événements du fichier d'état après la fin d'awf, 0 : aucune
+	PluginMarker   string            // fichier que le plugin crée en démarrant ; vide : le chargement n'est pas contrôlé
+	PluginWait     time.Duration     // attente de ce témoin après le lancement d'awf, 10 s
+	ResumeFrom     string            // étape de reprise d'un run suspendu ; vide : `awf run`
+	States         StateStore        // restaure le fichier d'état du run à reprendre ; requis avec ResumeFrom
+	AnswerInputs   AnswerInputReader // nomme l'input de la réponse à la reprise ; nil : aucun input nommé
+	Suspension     Suspension        // lit le fichier d'état d'un run suspendu ; nil : aucun fichier n'est remis
+	Push           Pusher            // pousse la branche du clone à la fin d'awf ; nil : run sans dépôt, rien n'est poussé
+	Secrets        []string          // valeurs masquées dans la sortie d'une étape en échec (jeton du run, clé du modèle, entrées)
+	Evidence       Evidence          // ce que le pod d'un run en échec perdra avec lui (rapports d'awf, message du modèle) ; nil : rien
 	Sleep          func(time.Duration)
 	Logger         *slog.Logger
 }
@@ -100,7 +101,7 @@ func (a *Agent) Run(ctx context.Context) (domain.Result, error) {
 	}
 	var resume *Resumption
 	if a.cfg.ResumeFrom != "" {
-		execution, err := a.restore(ctx, first)
+		execution, input, err := a.restore(ctx, first)
 		first = nil // le flux de la restauration est fermé
 		if err != nil {
 			// awf n'est pas lancé : le destinataire reçoit un échec dont le code nomme la restauration.
@@ -110,7 +111,7 @@ func (a *Agent) Run(ctx context.Context) (domain.Result, error) {
 			a.deliver(ctx)
 			return failed, &RestoreFailed{Cause: err}
 		}
-		resume = &Resumption{Execution: execution, From: a.cfg.ResumeFrom}
+		resume = &Resumption{Execution: execution, From: a.cfg.ResumeFrom, AnswerInput: input}
 	}
 	process, err := a.launcher.Start(ctx, resume)
 	if err != nil {
@@ -182,14 +183,15 @@ func (a *Agent) Run(ctx context.Context) (domain.Result, error) {
 const ExitRestore = 73
 
 // restore demande au destinataire le fichier d'état du run à reprendre, sur le flux que await a ouvert, et le restaure
-// dans le stockage d'awf. Il ferme ce flux et rend l'identifiant d'exécution du fichier.
-func (a *Agent) restore(ctx context.Context, s Session) (string, error) {
+// dans le stockage d'awf. Il ferme ce flux et rend l'identifiant d'exécution du fichier et l'input que nomme sa dernière
+// demande (vide sans AnswerInputs).
+func (a *Agent) restore(ctx context.Context, s Session) (string, string, error) {
 	defer s.Close() //nolint:errcheck // le flux ne sert qu'à cette demande
 	if err := s.Send(Message{Hello: &Hello{RunID: a.cfg.RunID, Token: a.cfg.Token, AgentVersion: a.cfg.Version, AwfVersion: a.cfg.AwfVersion}}); err != nil {
-		return "", err
+		return "", "", err
 	}
 	if err := s.Send(Message{StateQuery: true}); err != nil {
-		return "", err
+		return "", "", err
 	}
 	type answer struct {
 		state *RestoredState
@@ -207,17 +209,25 @@ func (a *Agent) restore(ctx context.Context, s Session) (string, error) {
 	}()
 	select {
 	case <-ctx.Done():
-		return "", ctx.Err()
+		return "", "", ctx.Err()
 	case <-time.After(a.cfg.StartWait):
-		return "", &StateTimedOut{}
+		return "", "", &StateTimedOut{}
 	case ans := <-got:
 		if ans.err != nil {
-			return "", ans.err
+			return "", "", ans.err
 		}
 		if !ans.state.Valid {
-			return "", &StateInvalid{}
+			return "", "", &StateInvalid{}
 		}
-		return a.cfg.States.Restore(ans.state.Content)
+		execution, err := a.cfg.States.Restore(ans.state.Content)
+		if err != nil || a.cfg.AnswerInputs == nil {
+			return execution, "", err
+		}
+		input, err := a.cfg.AnswerInputs.AnswerInput(ans.state.Content)
+		if err != nil {
+			return "", "", err
+		}
+		return execution, input, nil
 	}
 }
 
