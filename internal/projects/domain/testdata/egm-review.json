@@ -1,0 +1,180 @@
+{
+  "change": "dashboard-review",
+  "run": "320cffbb-a0d2-467e-a50a-117ab6cc9740",
+  "commit": "c8da49204b3a1b948a90b772e64c2a791d31a8fb",
+  "blockers": 7,
+  "majors": 7,
+  "nits": 7,
+  "report": "openspec/changes/dashboard-review/egm-review.md",
+  "status": "waiting",
+  "findings": [
+    {
+      "reviewer": "zoom-out",
+      "severity": "Blocker",
+      "label": "issue (blocking)",
+      "scope": "design.md#D3",
+      "finding": "The \"ask\" line is not checked against a tracked file; path C:\\tmp stays escaped.",
+      "recommendation": "State what happens when the clone tracks .awf/commands.yaml."
+    },
+    {
+      "reviewer": "zoom-out",
+      "severity": "Major",
+      "label": "issue (non-blocking)",
+      "scope": "tasks.md#1.1",
+      "finding": "Task 1.1 has no command to verify.",
+      "recommendation": "Name the run that shows each result."
+    },
+    {
+      "reviewer": "zoom-out",
+      "severity": "Nit",
+      "label": "nitpick (non-blocking)",
+      "scope": "proposal.md",
+      "finding": "Two sentences repeat the same fact.",
+      "recommendation": "Remove one."
+    },
+    {
+      "reviewer": "comprehension",
+      "severity": "Blocker",
+      "label": "issue (blocking)",
+      "scope": "design.md#D3",
+      "finding": "The \"ask\" line is not checked against a tracked file; path C:\\tmp stays escaped.",
+      "recommendation": "State what happens when the clone tracks .awf/commands.yaml."
+    },
+    {
+      "reviewer": "comprehension",
+      "severity": "Major",
+      "label": "issue (non-blocking)",
+      "scope": "tasks.md#1.1",
+      "finding": "Task 1.1 has no command to verify.",
+      "recommendation": "Name the run that shows each result."
+    },
+    {
+      "reviewer": "comprehension",
+      "severity": "Nit",
+      "label": "nitpick (non-blocking)",
+      "scope": "proposal.md",
+      "finding": "Two sentences repeat the same fact.",
+      "recommendation": "Remove one."
+    },
+    {
+      "reviewer": "design",
+      "severity": "Blocker",
+      "label": "issue (blocking)",
+      "scope": "design.md#D3",
+      "finding": "The \"ask\" line is not checked against a tracked file; path C:\\tmp stays escaped.",
+      "recommendation": "State what happens when the clone tracks .awf/commands.yaml."
+    },
+    {
+      "reviewer": "design",
+      "severity": "Major",
+      "label": "issue (non-blocking)",
+      "scope": "tasks.md#1.1",
+      "finding": "Task 1.1 has no command to verify.",
+      "recommendation": "Name the run that shows each result."
+    },
+    {
+      "reviewer": "design",
+      "severity": "Nit",
+      "label": "nitpick (non-blocking)",
+      "scope": "proposal.md",
+      "finding": "Two sentences repeat the same fact.",
+      "recommendation": "Remove one."
+    },
+    {
+      "reviewer": "structural",
+      "severity": "Blocker",
+      "label": "issue (blocking)",
+      "scope": "design.md#D3",
+      "finding": "The \"ask\" line is not checked against a tracked file; path C:\\tmp stays escaped.",
+      "recommendation": "State what happens when the clone tracks .awf/commands.yaml."
+    },
+    {
+      "reviewer": "structural",
+      "severity": "Major",
+      "label": "issue (non-blocking)",
+      "scope": "tasks.md#1.1",
+      "finding": "Task 1.1 has no command to verify.",
+      "recommendation": "Name the run that shows each result."
+    },
+    {
+      "reviewer": "structural",
+      "severity": "Nit",
+      "label": "nitpick (non-blocking)",
+      "scope": "proposal.md",
+      "finding": "Two sentences repeat the same fact.",
+      "recommendation": "Remove one."
+    },
+    {
+      "reviewer": "style",
+      "severity": "Blocker",
+      "label": "issue (blocking)",
+      "scope": "design.md#D3",
+      "finding": "The \"ask\" line is not checked against a tracked file; path C:\\tmp stays escaped.",
+      "recommendation": "State what happens when the clone tracks .awf/commands.yaml."
+    },
+    {
+      "reviewer": "style",
+      "severity": "Major",
+      "label": "issue (non-blocking)",
+      "scope": "tasks.md#1.1",
+      "finding": "Task 1.1 has no command to verify.",
+      "recommendation": "Name the run that shows each result."
+    },
+    {
+      "reviewer": "style",
+      "severity": "Nit",
+      "label": "nitpick (non-blocking)",
+      "scope": "proposal.md",
+      "finding": "Two sentences repeat the same fact.",
+      "recommendation": "Remove one."
+    },
+    {
+      "reviewer": "implementation-readiness",
+      "severity": "Blocker",
+      "label": "issue (blocking)",
+      "scope": "design.md#D3",
+      "finding": "The \"ask\" line is not checked against a tracked file; path C:\\tmp stays escaped.",
+      "recommendation": "State what happens when the clone tracks .awf/commands.yaml."
+    },
+    {
+      "reviewer": "implementation-readiness",
+      "severity": "Major",
+      "label": "issue (non-blocking)",
+      "scope": "tasks.md#1.1",
+      "finding": "Task 1.1 has no command to verify.",
+      "recommendation": "Name the run that shows each result."
+    },
+    {
+      "reviewer": "implementation-readiness",
+      "severity": "Nit",
+      "label": "nitpick (non-blocking)",
+      "scope": "proposal.md",
+      "finding": "Two sentences repeat the same fact.",
+      "recommendation": "Remove one."
+    },
+    {
+      "reviewer": "codebase-details",
+      "severity": "Blocker",
+      "label": "issue (blocking)",
+      "scope": "design.md#D3",
+      "finding": "The \"ask\" line is not checked against a tracked file; path C:\\tmp stays escaped.",
+      "recommendation": "State what happens when the clone tracks .awf/commands.yaml."
+    },
+    {
+      "reviewer": "codebase-details",
+      "severity": "Major",
+      "label": "issue (non-blocking)",
+      "scope": "tasks.md#1.1",
+      "finding": "Task 1.1 has no command to verify.",
+      "recommendation": "Name the run that shows each result."
+    },
+    {
+      "reviewer": "codebase-details",
+      "severity": "Nit",
+      "label": "nitpick (non-blocking)",
+      "scope": "proposal.md",
+      "finding": "Two sentences repeat the same fact.",
+      "recommendation": "Remove one."
+    }
+  ]
+}

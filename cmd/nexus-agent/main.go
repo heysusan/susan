@@ -50,6 +50,9 @@ func (l launcher) Start(ctx context.Context, resume *application.Resumption) (ap
 func main() { os.Exit(run()) }
 
 func run() int {
+	if len(os.Args) > 1 && os.Args[1] == "ask" {
+		return askCommand(os.Args[2:], os.Stdout, os.Stderr)
+	}
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	settings, err := parse(os.Args[1:], osEnv)
 	if err != nil {
