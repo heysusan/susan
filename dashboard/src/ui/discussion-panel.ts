@@ -4,7 +4,8 @@ import type { AnswerOutcome } from '../application/requests';
 import type { LoadFailure, View } from '../application/usecases';
 import type { BacklogItem } from '../domain/backlog';
 import { type ConversationEntry, openQuestions } from '../domain/conversation';
-import { ANSWER_RECORDED, answerNotRecorded, answerRequired, conversationReadFailure, CORRECTIONS_REQUIRED, NO_OPEN_QUESTION } from './board-messages';
+import { ANSWER_RECORDED, answerNotRecorded, answerRequired, conversationReadFailure, CORRECTIONS_REQUIRED, NO_OPEN_QUESTION, RESOLVE_HINT } from './board-messages';
+import { revisionOf } from '../domain/board';
 import { h } from './dom';
 import { NOT_RESUMED, withRefusal } from './requests-messages';
 
@@ -13,7 +14,7 @@ let panelIds = 0;
 export interface DiscussionHandlers {
   /** « Fermer », « Annuler » or Escape. */
   readonly close: () => void;
-  /** The trimmed text of « Corrections à apporter », never empty. */
+  /** The trimmed text of « Corrections à apporter »; empty only while the review of the change reads revise with Blockers. */
   readonly revise: (request: string) => void;
 }
 
@@ -50,7 +51,7 @@ export class DiscussionPanel {
     );
     closeButton.addEventListener('click', handlers.close);
     if (follow === null) {
-      this.body.append(this.reviseForm(handlers));
+      this.body.append(this.reviseForm(item, handlers));
     } else {
       this.body.append(this.notice, h('div'));
       this.subscription = follow.state$().subscribe((state) => this.show(state, follow));
@@ -81,23 +82,26 @@ export class DiscussionPanel {
     this.subscription?.unsubscribe();
   }
 
-  private reviseForm(handlers: DiscussionHandlers): HTMLFormElement {
+  private reviseForm(item: BacklogItem, handlers: DiscussionHandlers): HTMLFormElement {
     const { id } = this;
-    const input = h('textarea', { id: `${id}-field`, rows: '3' });
+    const blocking = item.progress?.known === true ? (item.progress.review?.blocking ?? 0) : 0;
+    const optional = revisionOf(item.progress) === 'resolve';
+    const hint = h('p', { class: 'hint', id: `${id}-hint` }, RESOLVE_HINT(blocking));
+    const input = h('textarea', optional ? { id: `${id}-field`, rows: '3', 'aria-describedby': hint.id } : { id: `${id}-field`, rows: '3' });
     this.input = input;
     const error = h('p', { class: 'error', id: `${id}-error`, hidden: '' });
     const cancel = h('button', { type: 'button', class: 'pos-chip' }, 'Annuler');
     const form = h(
       'form',
       { novalidate: '' },
-      h('div', {}, h('label', { for: input.id }, 'Corrections à apporter'), input, error),
+      h('div', {}, h('label', { for: input.id }, 'Corrections à apporter'), ...(optional ? [hint] : []), input, error),
       h('div', { class: 'offer' }, h('button', { type: 'submit', class: 'pos-button primary' }, 'Lancer la révision'), cancel),
     );
     cancel.addEventListener('click', handlers.close);
     form.addEventListener('submit', (e) => {
       e.preventDefault();
       const request = input.value.trim();
-      if (request === '') {
+      if (request === '' && !optional) {
         error.textContent = CORRECTIONS_REQUIRED;
         error.hidden = false;
         input.setAttribute('aria-invalid', 'true');

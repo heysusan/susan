@@ -829,6 +829,22 @@ describe('<nexus-board-page>', () => {
     expect(errorOf(input)).toContain(CORRECTIONS_REQUIRED);
   });
 
+  it('launches flow-resolve with the Blockers and no fixes for an empty field on a review to revise (Blockers to resolve)', async () => {
+    await mount(() => {
+      gateway.items = [item('Export CSV', {
+        id: 'item-1', change: 'export-csv',
+        progress: known({ draftingBranch: true, review: { status: 'revise', blocking: 1, nonBlocking: 0, nitpick: 0 } }),
+      })];
+    });
+    await click(card('Export CSV'), 'Traiter les remarques');
+    const p = panel();
+    await submit(p);
+
+    expect(gateway.started).toEqual([
+      ['item-1', { project: 'susan', workflow: 'openspec-tdd/flow-resolve', inputs: { change: 'export-csv', findings: 'blocking' } }],
+    ]);
+  });
+
   it('follows each launching button with « Pas encore d\'estimation » (Estimate unavailable)', async () => {
     await mount(() => {
       gateway.items = [

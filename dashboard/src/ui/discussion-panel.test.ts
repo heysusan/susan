@@ -20,6 +20,8 @@ import type { Run, RunStatus } from '../domain/run';
 import { MercureConnection } from '../infrastructure/mercure-connection';
 import { type EventSourceLike, MercureFeed } from '../infrastructure/mercure-feed';
 import { SHEET } from './board-page-style';
+import { CORRECTIONS_REQUIRED, RESOLVE_HINT } from './board-messages';
+import { DiscussionPanel } from './discussion-panel';
 import { configureBudget } from './budget-services';
 import { configureCosts } from './costs-services';
 import { configureRequests } from './requests-services';
@@ -617,5 +619,44 @@ describe('style of the discussion panel (Panel at phone width)', () => {
     const properties = reduced.flatMap(({ rule }) => [rule.style.getPropertyValue('transition-property'), rule.style.getPropertyValue('transition')]).filter((v) => v !== '');
     expect(properties.length, 'a transition of the panel under reduced motion').toBeGreaterThan(0);
     properties.forEach((v) => v.replace(/!important/, '').split(',').forEach((part) => expect(part.trim().split(/\s+/)[0]).toBe('opacity')));
+  });
+});
+
+describe('Revision form of the discussion panel (Revision of a change)', () => {
+  /** A panel in revision mode for `progress`, in the document, with the texts its `revise` handler receives. */
+  const revisionPanel = (progress: ChangeProgress): { element: HTMLElement; revised: string[] } => {
+    const revised: string[] = [];
+    const p = new DiscussionPanel(item('Export CSV', { id: 'item-1', change: 'export-csv', progress }), { close: () => undefined, revise: (r) => revised.push(r) });
+    document.body.append(p.element);
+    return { element: p.element, revised };
+  };
+  const submitForm = (scope: HTMLElement): void => {
+    const form = scope.querySelector('form');
+    expect(form, 'the revision form').not.toBeNull();
+    form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  };
+  const errorShown = (scope: HTMLElement): string =>
+    [...scope.querySelectorAll<HTMLElement>('.error')].filter((e) => !e.hidden).map((e) => text(e)).join(' ');
+
+  it('calls revise with an empty text, shows no error and names 1 bloquant in its hint on a review to revise (Blockers to resolve)', () => {
+    const { element, revised } = revisionPanel(known({ draftingBranch: true, review: { status: 'revise', blocking: 1, nonBlocking: 0, nitpick: 0 } }));
+
+    expect(text(element)).toContain('1 bloquant');
+    expect(text(element)).toContain(RESOLVE_HINT(1));
+    submitForm(element);
+
+    expect(revised).toEqual(['']);
+    expect(errorShown(element)).toBe('');
+    expect(element.querySelector('textarea')!.getAttribute('aria-invalid')).toBeNull();
+  });
+
+  it('calls no revise and says that the corrections are required for an empty field on a change without review (Empty field)', () => {
+    const { element, revised } = revisionPanel(known({ draftingBranch: true }));
+
+    submitForm(element);
+
+    expect(revised).toEqual([]);
+    expect(errorShown(element)).toContain(CORRECTIONS_REQUIRED);
+    expect(element.querySelector('textarea')!.getAttribute('aria-invalid')).toBe('true');
   });
 });

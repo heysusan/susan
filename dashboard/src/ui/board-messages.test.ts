@@ -15,6 +15,7 @@ import {
   NO_ESTIMATE,
   NOTHING_TO_MERGE,
   progressReason,
+  RESOLVE_HINT,
   reviewLine,
   RUN_ACTIVE,
   stageLine,
@@ -316,6 +317,20 @@ describe('Answer from the discussion panel', () => {
   it('names the question and says the server refused the answer for a rejected answer (Answer fails)', () => {
     expect(answerNotRecorded('Pour quel public ?', 'rejected')).toBe(
       "Votre réponse à « Pour quel public ? » n'est pas enregistrée : le serveur a refusé la réponse. Rechargez la page, la question a peut-être changé ; votre réponse reste dans le formulaire.",
+    );
+  });
+});
+
+describe('Revision of a change', () => {
+  it('names the single Blocker of the review in the hint of an optional field (Blockers to resolve)', () => {
+    expect(RESOLVE_HINT(1)).toBe(
+      'Laissez le champ vide pour corriger le 1 bloquant de la relecture, ou écrivez les corrections à faire à sa place.',
+    );
+  });
+
+  it('names the Blockers of the review in the plural above 1 (Blockers to resolve)', () => {
+    expect(RESOLVE_HINT(2)).toBe(
+      'Laissez le champ vide pour corriger les 2 bloquants de la relecture, ou écrivez les corrections à faire à leur place.',
     );
   });
 });

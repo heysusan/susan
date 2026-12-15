@@ -95,6 +95,13 @@ export function formatEstimate(estimate: Estimate | null): string {
 
 export const CORRECTIONS_REQUIRED = 'Saisissez les corrections à apporter au change.';
 
+/** The hint of « Corrections à apporter » while the review of the change reads revise with `blocking` Blockers. */
+export function RESOLVE_HINT(blocking: number): string {
+  return blocking === 1
+    ? 'Laissez le champ vide pour corriger le 1 bloquant de la relecture, ou écrivez les corrections à faire à sa place.'
+    : `Laissez le champ vide pour corriger les ${blocking} bloquants de la relecture, ou écrivez les corrections à faire à leur place.`;
+}
+
 export const RUN_ACTIVE =
   "Aucun nouveau run n'a démarré : un run de cette idée est déjà en cours, lancé depuis une autre page. Rechargez la page pour le suivre.";
 
