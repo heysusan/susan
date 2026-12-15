@@ -7,6 +7,7 @@ import {
   COLUMNS,
   designStageOf,
   pullRequestToOpen,
+  revisionOf,
   type ActionOffer,
   type ChangeProgress,
 } from './board';
@@ -184,16 +185,35 @@ describe('cardOffers', () => {
       ]);
     });
 
-    it('offers review, disabled, then accept, primary, and revise, and nothing else, at the draft stage (Accept a drafted change)', () => {
+    it('offers review, enabled and secondary, then accept, alone primary, then revise, at the draft stage (Review of a draft)', () => {
       expect(cardOffers(item({ progress: known({ draftingBranch: true }) }), none, local)).toEqual([
-        offer({ action: 'review', primary: false, enabled: false, reason: 'review-not-in-runs' }),
+        offer({ action: 'review', primary: false }),
         offer({ action: 'accept' }),
         offer({ action: 'revise', primary: false }),
       ]);
     });
 
-    it('offers merge, primary, while the acceptance waits for its merge (Accepted in a run)', () => {
+    it('enables review with no reason at the draft stage of export-csv (Review that cannot run on the cluster)', () => {
+      const review = cardOffers(item({ change: 'export-csv', progress: known({ draftingBranch: true }) }), none, local).find((o) => o.action === 'review');
+      expect(review).toEqual(offer({ action: 'review', primary: false }));
+    });
+
+    it('never disables review for an item without project (Disabled actions before the acceptance)', () => {
+      expect(cardOffers(item({ project: null, progress: known({ draftingBranch: true }) }), none, local)).toContainEqual(
+        offer({ action: 'review', primary: false }),
+      );
+    });
+
+    it('offers merge alone, primary, while the acceptance waits for its merge (Offers before the acceptance)', () => {
       expect(cardOffers(item({ progress: known({ draftingBranch: true, accepted: 'branch' }) }), none, local)).toEqual([offer({ action: 'merge' })]);
+    });
+
+    it.each([launched, running, pending])('offers no review at the draft stage while the run is active (Offers before the acceptance)', (run) => {
+      expect(cardOffers(item({ runs: ['r1'], progress: known({ draftingBranch: true }) }), run, local)).toEqual([]);
+    });
+
+    it('offers no review at the draft stage without local writes (Offers before the acceptance)', () => {
+      expect(cardOffers(item({ progress: known({ draftingBranch: true }) }), none, { localWrites: false })).toEqual([]);
     });
 
     it('offers confirm once accepted (Accepted on main)', () => {
@@ -413,6 +433,28 @@ describe('cardOffers', () => {
     for (const card of cards) {
       expect(cardOffers(card, completed, local).filter((o) => o.primary).length).toBeLessThanOrEqual(1);
     }
+  });
+});
+
+describe('revisionOf (Revision of a change)', () => {
+  const reviewed = (status: string, blocking: number): ChangeProgress =>
+    known({ draftingBranch: true, review: { status, blocking, nonBlocking: 2, nitpick: 3 } });
+
+  it('resolves a review that reads revise with 1 blocking finding (Blockers to resolve)', () => {
+    expect(revisionOf(reviewed('revise', 1))).toBe('resolve');
+  });
+
+  it('updates on a review that reads revise with no blocking finding', () => {
+    expect(revisionOf(reviewed('revise', 0))).toBe('update');
+  });
+
+  it('updates on a review accepted despite 1 blocking finding (Review accepted despite its Blockers)', () => {
+    expect(revisionOf(reviewed('accepted', 1))).toBe('update');
+  });
+
+  it('updates when the change has no review (Fixes written)', () => {
+    expect(revisionOf(known({ draftingBranch: true }))).toBe('update');
+    expect(revisionOf(null)).toBe('update');
   });
 });
 

@@ -19,7 +19,13 @@ export type ChangeProgress =
       readonly changeBranch: string | null;
       readonly changeBranchUrl: string | null;
       /** The findings of the EGM review record of the change in each severity; null when the change has none. */
-      readonly review: { readonly blocking: number; readonly nonBlocking: number; readonly nitpick: number } | null;
+      readonly review: {
+        /** The status of the review record; null when the record has none. */
+        readonly status: string | null;
+        readonly blocking: number;
+        readonly nonBlocking: number;
+        readonly nitpick: number;
+      } | null;
     }
   | { readonly known: false; readonly reason: 'untracked-project' | 'forge-unavailable' };
 
@@ -49,7 +55,13 @@ export function designStageOf(progress: ChangeProgress): DesignStage | null {
   return progress.known ? DESIGN_STAGE[progress.accepted] : null;
 }
 
-export type ArchiveStage = 'none' | 'to-merge' | 'archived';
+/** The workflow that revises a change: resolve while its review reads revise with Blockers, update otherwise. */
+export function revisionOf(progress: ChangeProgress | null): 'resolve' | 'update' {
+  const review = progress?.known === true ? progress.review : null;
+  return review !== null && review.status === 'revise' && review.blocking > 0 ? 'resolve' : 'update';
+}
+
+export type ArchiveStage ='none' | 'to-merge' | 'archived';
 
 const ARCHIVE_STAGE: Record<Place, ArchiveStage> = { none: 'none', branch: 'to-merge', main: 'archived' };
 
@@ -142,9 +154,7 @@ export function cardOffers(
       // ponytail: a design card always has a known progress here (no active run, unknown excluded above).
       switch (p === null ? null : designStageOf(p)) {
         case 'draft':
-          // ponytail: flow-review of pack 0.11.0 runs on docs/propose-<change> in a run, but it puts its Blockers to a person,
-          // and the board cannot show them yet. Pass null instead of 'review-not-in-runs' with change dashboard-review.
-          return [offer('review', 'review-not-in-runs', 0, false), offer('accept'), offer('revise', null, 0, false)];
+          return [offer('review', null, 0, false), offer('accept'), offer('revise', null, 0, false)];
         case 'accepted-on-branch':
           return [offer('merge')];
         case 'accepted':

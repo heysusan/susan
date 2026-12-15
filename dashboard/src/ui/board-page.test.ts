@@ -440,7 +440,7 @@ describe('<nexus-board-page>', () => {
     expect(visibleText(card('Export CSV', column('design')))).toContain('Acceptation à fusionner');
   });
 
-  it('reads « Brouillon » and offers « Accepter » as primary, « Traiter les remarques », and « Faire relire » disabled with its reason (Offers before the acceptance)', async () => {
+  it('reads « Brouillon » and offers « Accepter » as primary, « Traiter les remarques », and « Faire relire » enabled and secondary (Offers before the acceptance)', async () => {
     await mount(() => {
       gateway.items = [item('Export CSV', { progress: known({ draftingBranch: true, draftingBranchUrl: DRAFTING_URL }) })];
     });
@@ -452,9 +452,8 @@ describe('<nexus-board-page>', () => {
     expect(buttonOf(c, 'Traiter les remarques')!.classList.contains('pos-chip')).toBe(true);
     const review = buttonOf(c, 'Faire relire');
     expect(review, 'the button « Faire relire »').toBeDefined();
-    expect(review!.disabled).toBe(true);
+    expect(review!.disabled).toBe(false);
     expect(review!.classList.contains('pos-chip')).toBe(true);
-    expect(text(c)).toContain('/flow:review export-csv');
   });
 
   it('sends flow-sync with the change when you click « Mettre à jour les spécifications » on a delivered card', async () => {
