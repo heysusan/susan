@@ -1,12 +1,14 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/gplanchat/susan/internal/agent/application"
@@ -69,6 +71,56 @@ func TestThePushIsAskedOnlyWithAPushDirectory(t *testing.T) {
 	}
 	if pusherOf(Settings{PushDir: "/state/work/.git"}) == nil {
 		t.Error("un run avec dépôt ne demande pas de push")
+	}
+}
+
+// Spec run-agent « Answer under the input the question names » : à la reprise, l'input nommé par la question reçoit la
+// valeur de l'input reponse_<n> de plus haut rang ; sans input nommé, les inputs passent tels quels.
+func TestLaunchAddsAnswerInput(t *testing.T) {
+	for name, c := range map[string]struct {
+		answerInput string
+		inputs      []awfexec.Input
+		want        []string
+	}{
+		"Review decision: reponse_1=revise gives also egm_decision=revise": {
+			"egm_decision", []awfexec.Input{{Name: "reponse_1", Value: "revise"}},
+			[]string{"--input", "reponse_1=revise", "--input", "egm_decision=revise"},
+		},
+		"reponse_1 and reponse_2 take reponse_2": {
+			"egm_decision", []awfexec.Input{{Name: "reponse_1", Value: "proceed"}, {Name: "reponse_2", Value: "abandon"}},
+			[]string{"--input", "reponse_1=proceed", "--input", "reponse_2=abandon", "--input", "egm_decision=abandon"},
+		},
+		"reponse_2 and reponse_10 take reponse_10 (numeric rank)": {
+			"egm_decision", []awfexec.Input{{Name: "reponse_10", Value: "revise"}, {Name: "reponse_2", Value: "proceed"}},
+			[]string{"--input", "reponse_10=revise", "--input", "reponse_2=proceed", "--input", "egm_decision=revise"},
+		},
+		"Question without input: inputs unchanged": {
+			"", []awfexec.Input{{Name: "reponse_2", Value: "B"}},
+			[]string{"--input", "reponse_2=B"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			argsFile, binary := filepath.Join(dir, "args"), filepath.Join(dir, "awf")
+			script := "#!/usr/bin/env bash\nprintf '%s\\n' \"$@\" > " + argsFile + "\n"
+			if err := os.WriteFile(binary, []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			l := launcher{binary: binary, spec: awfexec.Spec{Workflow: "openspec-tdd/flow-review", Inputs: c.inputs, Dir: dir}}
+			process, err := l.Start(context.Background(), &application.Resumption{Execution: "exec-1", From: "check", AnswerInput: c.answerInput})
+			if err != nil {
+				t.Fatalf("start: %v", err)
+			}
+			process.Wait()
+			raw, err := os.ReadFile(argsFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := append([]string{"resume", "exec-1", "--from", "check"}, c.want...)
+			if got := strings.Fields(string(raw)); !slices.Equal(got, want) {
+				t.Errorf("arguments %v, attendu %v", got, want)
+			}
+		})
 	}
 }
 

@@ -9,6 +9,8 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -43,8 +45,23 @@ func (l launcher) Start(ctx context.Context, resume *application.Resumption) (ap
 	spec := l.spec
 	if resume != nil {
 		spec.ResumeRun, spec.ResumeFrom = resume.Execution, resume.From
+		if answer, ok := latestAnswer(spec.Inputs); ok && resume.AnswerInput != "" {
+			spec.Inputs = append(slices.Clip(spec.Inputs), awfexec.Input{Name: resume.AnswerInput, Value: answer})
+		}
 	}
 	return awfexec.Start(ctx, l.binary, spec)
+}
+
+// latestAnswer gives the value of the reponse_<n> input of highest n.
+func latestAnswer(inputs []awfexec.Input) (string, bool) {
+	rank, value := -1, ""
+	for _, in := range inputs {
+		n, err := strconv.Atoi(strings.TrimPrefix(in.Name, "reponse_"))
+		if err == nil && strings.HasPrefix(in.Name, "reponse_") && n > rank {
+			rank, value = n, in.Value
+		}
+	}
+	return value, rank >= 0
 }
 
 func main() { os.Exit(run()) }
