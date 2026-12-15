@@ -293,30 +293,77 @@ func TestChangeReaderNoNumberedTask(t *testing.T) {
 	}
 }
 
+func TestChangeReaderReviewCounts(t *testing.T) {
+	forge := newChangeForge()
+	forge.branch("main")
+	drafting := forge.branch(draftingBranch)
+	forge.files[drafting][tasksPath] = tasksFile(0, 12)
+	forge.files[drafting][reviewPath] = reviewFile("Blocker", "Blocker", "Major", "Nit", "Minor", "Nit")
+
+	got := read(t, newChangeReader(forge, startClock()), "export-csv")
+
+	want := projapp.ChangeProgress{
+		Known: true, DraftingBranch: true, Accepted: projapp.PlaceNone, Archived: projapp.PlaceNone,
+		Tasks: &projapp.TaskCount{Done: 0, Total: 12}, DraftingBranchURL: "https://forge.test/" + repo + "/src/branch/" + draftingBranch,
+		Review: &projdomain.ReviewCounts{Blocking: 2, NonBlocking: 1, Nitpick: 3},
+	}
+	assertProgress(t, got, want)
+}
+
+func TestChangeReaderReviewAbsent(t *testing.T) {
+	forge := newChangeForge()
+	forge.files[forge.branch("main")][tasksPath] = tasksFile(0, 12)
+	forge.branch(draftingBranch)
+
+	got := read(t, newChangeReader(forge, startClock()), "export-csv")
+
+	if got.Review != nil {
+		t.Errorf("Review = %+v, want nil: no branch holds the review record", got.Review)
+	}
+}
+
+func TestChangeReaderReviewCorrupt(t *testing.T) {
+	forge := newChangeForge()
+	forge.branch("main")
+	drafting := forge.branch(draftingBranch)
+	forge.files[drafting][tasksPath] = tasksFile(3, 12)
+	forge.files[drafting][reviewPath] = "{"
+
+	got := read(t, newChangeReader(forge, startClock()), "export-csv")
+
+	want := projapp.ChangeProgress{
+		Known: true, DraftingBranch: true, Accepted: projapp.PlaceNone, Archived: projapp.PlaceNone,
+		Tasks: &projapp.TaskCount{Done: 3, Total: 12}, DraftingBranchURL: "https://forge.test/" + repo + "/src/branch/" + draftingBranch,
+	}
+	assertProgress(t, got, want)
+}
+
 func TestChangeReaderCallCount(t *testing.T) {
-	t.Run("only main exists: 7 calls", func(t *testing.T) {
+	t.Run("only main exists: 8 calls", func(t *testing.T) {
 		forge := newChangeForge()
 		forge.branch("main")
 
 		read(t, newChangeReader(forge, startClock()), "export-csv")
 
-		if forge.calls != 7 {
-			t.Errorf("forge calls = %d, want 7 (4 heads, acceptance, archive and tasks on main)", forge.calls)
+		if forge.calls != 8 {
+			t.Errorf("forge calls = %d, want 8 (4 heads, acceptance, archive, tasks and review on main)", forge.calls)
 		}
 	})
-	t.Run("every branch and file present: 11 calls at most", func(t *testing.T) {
+	t.Run("every branch and file present: 13 calls at most", func(t *testing.T) {
 		forge := newChangeForge()
 		for _, branch := range []string{"main", draftingBranch, "feat/export-csv", changeBranch} {
 			sha := forge.branch(branch)
 			forge.files[sha][tasksPath] = tasksFile(3, 12)
 			forge.files[sha][acceptancePath] = "accepted: true\n"
 			forge.entries[sha][archiveDir] = []string{"2026-12-01-export-csv"}
+			forge.files[sha][reviewPath] = reviewFile("Blocker")
 		}
 
 		read(t, newChangeReader(forge, startClock()), "export-csv")
 
-		if forge.calls < 3 || forge.calls > 11 {
-			t.Errorf("forge calls = %d, want between 3 and 11", forge.calls)
+		// The upper bound is the ceiling of the ponytail: comment of ChangeReader.Progress.
+		if forge.calls < 3 || forge.calls > 13 {
+			t.Errorf("forge calls = %d, want between 3 and 13", forge.calls)
 		}
 	})
 }
@@ -490,6 +537,10 @@ func assertProgress(t *testing.T, got, want projapp.ChangeProgress) {
 		t.Errorf("Tasks = %+v, want %+v", got.Tasks, want.Tasks)
 	}
 	got.Tasks, want.Tasks = nil, nil
+	if (got.Review == nil) != (want.Review == nil) || (got.Review != nil && *got.Review != *want.Review) {
+		t.Errorf("Review = %+v, want %+v", got.Review, want.Review)
+	}
+	got.Review, want.Review = nil, nil
 	if got != want {
 		t.Errorf("progress = %+v, want %+v", got, want)
 	}
@@ -743,7 +794,7 @@ func TestChangeReaderReadsTheForgeConcurrently(t *testing.T) {
 type unloadedDirectory struct{}
 
 func (unloadedDirectory) Repository(string) (string, bool) { return "", false }
-func (unloadedDirectory) Loaded() bool                      { return false }
+func (unloadedDirectory) Loaded() bool                     { return false }
 
 // Right after a restart, before the list of the projects is read from the operator, a project is not untracked: its
 // progress is unknown for the moment, and the card says to reload instead of telling to declare the project.

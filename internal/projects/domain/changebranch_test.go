@@ -2,6 +2,7 @@ package domain_test
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"slices"
 	"testing"
@@ -74,4 +75,24 @@ func TestIsChangeBranch(t *testing.T) {
 			t.Errorf("IsChangeBranch(%q) = %v, want %v", name, got, want)
 		}
 	}
+}
+
+// Design D1: drafting refuses an empty or untyped change name, and names it in a typed field.
+func TestCheckDraftingNameRefusesUntyped(t *testing.T) {
+	for _, change := range []string{"export-csv", "feat-", ""} {
+		t.Run("untyped "+change, func(t *testing.T) {
+			var untyped *domain.UntypedChangeNameError
+			if err := domain.CheckDraftingName(change); !errors.As(err, &untyped) {
+				t.Fatalf("CheckDraftingName(%q) = %v, want *UntypedChangeNameError", change, err)
+			}
+			if untyped.Change != change {
+				t.Errorf("Change = %q, want %q", untyped.Change, change)
+			}
+		})
+	}
+	t.Run("typed", func(t *testing.T) {
+		if err := domain.CheckDraftingName("feat-export-csv"); err != nil {
+			t.Errorf("CheckDraftingName(feat-export-csv) = %v, want nil", err)
+		}
+	})
 }

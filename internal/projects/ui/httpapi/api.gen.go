@@ -416,6 +416,7 @@ const (
 	ProblemCodeBudgetInvalid           ProblemCode = "budget_invalid"
 	ProblemCodeBudgetUnreadable        ProblemCode = "budget_unreadable"
 	ProblemCodeChangeMissing           ProblemCode = "change_missing"
+	ProblemCodeChangeNameUntyped       ProblemCode = "change_name_untyped"
 	ProblemCodeChangeNotValid          ProblemCode = "change_not_valid"
 	ProblemCodeCrossSiteRequest        ProblemCode = "cross_site_request"
 	ProblemCodeForgeUnavailable        ProblemCode = "forge_unavailable"
@@ -488,6 +489,8 @@ func (e ProblemCode) Valid() bool {
 	case ProblemCodeBudgetUnreadable:
 		return true
 	case ProblemCodeChangeMissing:
+		return true
+	case ProblemCodeChangeNameUntyped:
 		return true
 	case ProblemCodeChangeNotValid:
 		return true
@@ -913,7 +916,7 @@ type CapsUpdate struct {
 	Tokens *int64 `json:"tokens,omitempty"`
 }
 
-// ChangeProgress Progress of a change as the forge holds it. When `known` is false, `reason` says why and every other field is null; when it is true, `reason` is null.
+// ChangeProgress Progress of a change as the forge holds it. When `known` is false, `reason` says why and every field but `known` and `reason` is null; when it is true, `reason` is null.
 type ChangeProgress struct {
 	// Accepted Where the accepted change folder is.
 	Accepted *Place `json:"accepted"`
@@ -934,6 +937,13 @@ type ChangeProgress struct {
 	DraftingBranchUrl *string               `json:"draftingBranchUrl"`
 	Known             bool                  `json:"known"`
 	Reason            *ChangeProgressReason `json:"reason"`
+
+	// Review Findings of the EGM review record of the change (egm-review.json) in each severity; an unclassified finding counts in none. Null when the change has no record or when `known` is false.
+	Review *struct {
+		Blocking    int `json:"blocking"`
+		Nitpick     int `json:"nitpick"`
+		NonBlocking int `json:"nonBlocking"`
+	} `json:"review"`
 
 	// Tasks Checked and total numbered tasks of the tasks.md of the change; null when it has none.
 	Tasks *struct {
@@ -4213,6 +4223,20 @@ func (response StartItemRun409ApplicationProblemPlusJSONResponse) VisitStartItem
 	return err
 }
 
+type StartItemRun422ApplicationProblemPlusJSONResponse Problem
+
+func (response StartItemRun422ApplicationProblemPlusJSONResponse) VisitStartItemRunResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type StartItemRun500ApplicationProblemPlusJSONResponse struct {
 	InternalErrorApplicationProblemPlusJSONResponse
 }
@@ -5137,6 +5161,20 @@ func (response StartRun409ApplicationProblemPlusJSONResponse) VisitStartRunRespo
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartRun422ApplicationProblemPlusJSONResponse Problem
+
+func (response StartRun422ApplicationProblemPlusJSONResponse) VisitStartRunResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(422)
 	_, err := buf.WriteTo(w)
 	return err
 }

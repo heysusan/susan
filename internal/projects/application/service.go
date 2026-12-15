@@ -263,6 +263,9 @@ func (s *Service) StartRun(ctx context.Context, item domain.ItemID, spec StartSp
 	if s.Runs == nil || s.Links == nil {
 		return "", &StorageError{Op: "start a run", Err: errNoRunStarter}
 	}
+	if err := checkDrafting(spec.Workflow, spec.Inputs); err != nil {
+		return "", err
+	}
 	if _, found, err := s.Items.Find(ctx, item); err != nil {
 		return "", &StorageError{Op: "start a run", Err: err}
 	} else if !found {

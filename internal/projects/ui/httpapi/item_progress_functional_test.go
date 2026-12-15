@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/gplanchat/susan/internal/projects/application"
+	"github.com/gplanchat/susan/internal/projects/domain"
 )
 
 // progressReader is an in-memory ChangeProgressReader: it returns progress, or fails with err when err is set.
@@ -27,7 +28,10 @@ type forgeDown struct{}
 
 func (forgeDown) Error() string { return "The forge does not answer." }
 
-const draftingURL = "https://forge.example/gplanchat/susan/src/branch/docs/propose-add-auth"
+const (
+	draftingURL     = "https://forge.example/gplanchat/susan/src/branch/docs/propose-add-auth"
+	changeBranchURL = "https://forge.example/gplanchat/susan/src/branch/feat/export"
+)
 
 // createItem creates an item of change add-auth, of project when it is not empty, and returns its identifier.
 func createItem(t *testing.T, r *rig, project string) string {
@@ -60,7 +64,9 @@ func reads(t *testing.T, r *rig, id string) map[string]map[string]any {
 }
 
 // Scenarios: Change drafted, not accepted; Accepted in a run, not merged; Item without project
-// (project-items « Change progress of an item », « Freshness of the change progress »).
+// (project-items « Change progress of an item », « Freshness of the change progress »); Typed change being applied,
+// Change not yet applied (project-items « Change branch of the progress »); Reviewed change, Change not reviewed
+// (review-record « Review counts of a change »).
 func TestItemProgressInReads(t *testing.T) {
 	t.Run("an item with a change and a project returns the progress of the forge in every read", func(t *testing.T) {
 		r := newRig(t)
@@ -73,7 +79,30 @@ func TestItemProgressInReads(t *testing.T) {
 		want := map[string]any{
 			"known": true, "reason": nil, "draftingBranch": true, "accepted": "branch", "archived": "none",
 			"tasks":             map[string]any{"done": float64(0), "total": float64(12)},
-			"draftingBranchUrl": draftingURL, "changeBranch": nil, "changeBranchUrl": nil,
+			"draftingBranchUrl": draftingURL, "changeBranchUrl": nil, "changeBranch": nil, "review": nil,
+		}
+		for read, item := range reads(t, r, id) {
+			if got := item["progress"]; !reflect.DeepEqual(got, want) {
+				t.Errorf("%s returns the progress %v, want %v", read, got, want)
+			}
+		}
+	})
+
+	t.Run("a typed change branch and its review counts reach every read", func(t *testing.T) {
+		r := newRig(t)
+		r.svc.Progress = &progressReader{progress: application.ChangeProgress{
+			Known: true, DraftingBranch: true, Accepted: application.PlaceBranch, Archived: application.PlaceNone,
+			Tasks: &application.TaskCount{Done: 5, Total: 12}, DraftingBranchURL: draftingURL,
+			ChangeBranch: "feat/export", ChangeBranchURL: changeBranchURL,
+			Review: &domain.ReviewCounts{Blocking: 2, NonBlocking: 1, Nitpick: 3},
+		}}
+		id := createItem(t, r, "susan")
+
+		want := map[string]any{
+			"known": true, "reason": nil, "draftingBranch": true, "accepted": "branch", "archived": "none",
+			"tasks":             map[string]any{"done": float64(5), "total": float64(12)},
+			"draftingBranchUrl": draftingURL, "changeBranchUrl": changeBranchURL, "changeBranch": "feat/export",
+			"review": map[string]any{"blocking": float64(2), "nonBlocking": float64(1), "nitpick": float64(3)},
 		}
 		for read, item := range reads(t, r, id) {
 			if got := item["progress"]; !reflect.DeepEqual(got, want) {
@@ -119,7 +148,7 @@ func TestItemProgressForgeUnavailable(t *testing.T) {
 
 	want := map[string]any{
 		"known": false, "reason": "forge-unavailable", "draftingBranch": nil, "accepted": nil, "archived": nil,
-		"tasks": nil, "draftingBranchUrl": nil, "changeBranch": nil, "changeBranchUrl": nil,
+		"tasks": nil, "draftingBranchUrl": nil, "changeBranchUrl": nil, "changeBranch": nil, "review": nil,
 	}
 	for read, item := range reads(t, r, id) {
 		if got := item["progress"]; !reflect.DeepEqual(got, want) {

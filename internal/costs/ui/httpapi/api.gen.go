@@ -44,6 +44,7 @@ const (
 	ProblemCodeBudgetInvalid           ProblemCode = "budget_invalid"
 	ProblemCodeBudgetUnreadable        ProblemCode = "budget_unreadable"
 	ProblemCodeChangeMissing           ProblemCode = "change_missing"
+	ProblemCodeChangeNameUntyped       ProblemCode = "change_name_untyped"
 	ProblemCodeChangeNotValid          ProblemCode = "change_not_valid"
 	ProblemCodeCrossSiteRequest        ProblemCode = "cross_site_request"
 	ProblemCodeForgeUnavailable        ProblemCode = "forge_unavailable"
@@ -116,6 +117,8 @@ func (e ProblemCode) Valid() bool {
 	case ProblemCodeBudgetUnreadable:
 		return true
 	case ProblemCodeChangeMissing:
+		return true
+	case ProblemCodeChangeNameUntyped:
 		return true
 	case ProblemCodeChangeNotValid:
 		return true

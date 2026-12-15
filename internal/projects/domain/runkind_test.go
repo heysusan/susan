@@ -38,3 +38,23 @@ func TestKindOfWorkflow(t *testing.T) {
 		})
 	}
 }
+
+// Spec project-items, requirement "Kind of a flow-resolve run link", scenario "Findings resolved before the
+// acceptance": a run of the pack's flow-resolve gives a drafting link, so it does not start the item.
+func TestKindOfWorkflowFlowResolve(t *testing.T) {
+	cases := []struct {
+		name     string
+		workflow string
+		want     domain.RunKind
+	}{
+		{"flow-resolve of the pack is a drafting workflow", "openspec-tdd/flow-resolve", domain.DraftingRun},
+		{"flow-resolve without the pack prefix is a work workflow", "flow-resolve", domain.WorkRun},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := domain.KindOfWorkflow(c.workflow); got != c.want {
+				t.Errorf("KindOfWorkflow(%q) = %q, want %q", c.workflow, got, c.want)
+			}
+		})
+	}
+}

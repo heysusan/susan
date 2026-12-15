@@ -35,7 +35,7 @@ beforeEach(async () => {
 });
 
 const known = (over: Partial<Extract<ChangeProgress, { known: true }>> = {}): ChangeProgress => ({
-  known: true, draftingBranch: false, accepted: 'none', archived: 'none', tasks: null, draftingBranchUrl: null, changeBranch: null, changeBranchUrl: null, ...over,
+  known: true, draftingBranch: false, accepted: 'none', archived: 'none', tasks: null, draftingBranchUrl: null, changeBranch: null, changeBranchUrl: null, review: null, ...over,
 });
 
 const item = (id: string, over: Partial<KanbanItem> = {}): KanbanItem => ({

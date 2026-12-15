@@ -110,3 +110,19 @@ func (*ProjectAlreadySetError) Error() string {
 type ItemClosedError struct{ ItemID ItemID }
 
 func (*ItemClosedError) Error() string { return "The item is closed already." }
+
+// UntypedChangeNameError means a change name to draft has no type prefix of pack openspec-tdd. Change is that name.
+type UntypedChangeNameError struct{ Change string }
+
+func (*UntypedChangeNameError) Error() string {
+	return "The change name has no type prefix: start it with a type of the openspec-tdd pack, then a dash."
+}
+
+// InvalidReviewRecordError means egm-review.json is not a JSON object with a findings array. Err is the cause.
+type InvalidReviewRecordError struct{ Err error }
+
+func (*InvalidReviewRecordError) Error() string {
+	return "The EGM review record is not a JSON object with a findings array."
+}
+
+func (e *InvalidReviewRecordError) Unwrap() error { return e.Err }

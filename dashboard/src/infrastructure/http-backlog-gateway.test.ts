@@ -36,19 +36,32 @@ describe('HttpBacklogGateway', () => {
     const known = {
       known: true, reason: null, draftingBranch: true, accepted: 'branch', archived: 'none', tasks: { done: 5, total: 12 },
       draftingBranchUrl: 'https://forge/docs/propose-export-csv', changeBranch: 'feat/export-csv', changeBranchUrl: 'https://forge/feat/export-csv',
+      review: null,
     };
     const unknown = {
       known: false, reason: 'forge-unavailable', draftingBranch: null, accepted: null, archived: null, tasks: null,
-      draftingBranchUrl: null, changeBranch: null, changeBranchUrl: null,
+      draftingBranchUrl: null, changeBranch: null, changeBranchUrl: null, review: null,
     };
     const { gateway } = recording(() => json({ items: [item({ id: 'k', progress: known }), item({ id: 'u', progress: unknown }), item({ id: 'n' })] }));
     const [k, u, n] = await firstValueFrom(gateway.list());
     expect(k?.progress).toEqual({
       known: true, draftingBranch: true, accepted: 'branch', archived: 'none', tasks: { done: 5, total: 12 },
       draftingBranchUrl: 'https://forge/docs/propose-export-csv', changeBranch: 'feat/export-csv', changeBranchUrl: 'https://forge/feat/export-csv',
+      review: null,
     });
     expect(u?.progress).toEqual({ known: false, reason: 'forge-unavailable' });
     expect(n?.progress).toBeNull();
+  });
+
+  it('maps the review counts of a change unchanged (review-record « Review counts of a change »)', async () => {
+    const progress = {
+      known: true, reason: null, draftingBranch: true, accepted: 'none', archived: 'none', tasks: null,
+      draftingBranchUrl: 'https://forge/docs/propose-export-csv', changeBranch: null, changeBranchUrl: null,
+      review: { blocking: 2, nonBlocking: 1, nitpick: 3 },
+    };
+    const { gateway } = recording(() => json({ items: [item({ id: 'r', progress })] }));
+    const [r] = await firstValueFrom(gateway.list());
+    expect(r?.progress).toMatchObject({ known: true, review: { blocking: 2, nonBlocking: 1, nitpick: 3 } });
   });
 
   it('gives a project with a JSON PATCH on /items/{id}', async () => {

@@ -2,6 +2,7 @@ package wiring
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"regexp"
 	"sync"
@@ -50,7 +51,7 @@ var numberedTask = regexp.MustCompile(`(?m)^- \[([ xX])\] [0-9]+\.[0-9]+ `)
 const archiveFolder = "openspec/changes/archive"
 
 // Progress reads the progress of a change, or returns the one kept for it.
-// ponytail: 3 to 11 forge calls per change on a cold cache; past a few dozen changes, read the branches once per repository.
+// ponytail: 3 to 13 forge calls per change on a cold cache; past a few dozen changes, read the branches once per repository.
 func (r *ChangeReader) Progress(ctx context.Context, project, change string) (projapp.ChangeProgress, error) {
 	repository, ok := r.repository(project)
 	if !ok {
@@ -85,13 +86,10 @@ func (r *ChangeReader) Progress(ctx context.Context, project, change string) (pr
 }
 
 func (r *ChangeReader) read(ctx context.Context, repository, change string) (projapp.ChangeProgress, error) {
-	mainBranch := r.Branch
-	if mainBranch == "" {
-		mainBranch = "main"
-	}
+	mainBranch := r.mainBranch()
 	draftingBranch, changeBranches := "docs/propose-"+change, projdomain.ChangeBranches(change)
-	// The forge answers each call in up to a few seconds: the heads are read together, then the three lookups below run
-	// together, each trying its branches in order. One after the other, the 3 to 11 calls missed the deadline of the progress.
+	// The forge answers each call in up to a few seconds: the heads are read together, then the four lookups below run
+	// together, each trying its branches in order. One after the other, the 3 to 13 calls missed the deadline of the progress.
 	branches := append([]string{mainBranch, draftingBranch}, changeBranches...)
 	shas := make([]string, len(branches))
 	found := make([]bool, len(branches))
@@ -183,11 +181,35 @@ func (r *ChangeReader) read(ctx context.Context, repository, change string) (pro
 		}
 		return nil
 	}
+	review := func() error {
+		record, found, err := r.reviewAt(ctx, repository, change, heads, []string{draftingBranch, mainBranch})
+		var invalid *projdomain.InvalidReviewRecordError
+		switch {
+		case errors.As(err, &invalid):
+			// A corrupt record leaves Review nil; the other fields still read.
+			slog.Warn("egm-review.json is not a review record", "repository", repository, "change", change, "err", err)
+			return nil
+		case err != nil:
+			return err
+		case found:
+			counts := record.Counts()
+			progress.Review = &counts
+		}
+		return nil
+	}
 	// Each lookup writes its own field of progress.
-	if err := concurrently(accepted, archive, tasks); err != nil {
+	if err := concurrently(accepted, archive, tasks, review); err != nil {
 		return projapp.ChangeProgress{}, err
 	}
 	return progress, nil
+}
+
+// mainBranch is the branch the dashboard validates on, main by default.
+func (r *ChangeReader) mainBranch() string {
+	if r.Branch == "" {
+		return "main"
+	}
+	return r.Branch
 }
 
 // concurrently runs the reads together and returns the first error, once all of them are over.

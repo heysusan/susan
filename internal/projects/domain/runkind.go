@@ -17,6 +17,7 @@ var draftingWorkflows = map[string]bool{
 	"openspec-tdd/flow-accept":  true,
 	"openspec-tdd/flow-archive": true,
 	"openspec-tdd/flow-sync":    true,
+	"openspec-tdd/flow-resolve": true,
 }
 
 // mergeWorkflow is the workflow that merges a change and deploys it, matched on its exact name.

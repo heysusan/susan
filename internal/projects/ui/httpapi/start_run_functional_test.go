@@ -328,3 +328,42 @@ func TestTheLogKeepsTheConnectionAddressNotTheForwardedOne(t *testing.T) {
 		t.Errorf("le journal doit porter l'adresse de la connexion et non X-Forwarded-For : %s", logs)
 	}
 }
+
+// Scenarios: Untyped idea drafted, Typed idea drafted (dashboard-api « Drafting launch with an untyped change name »).
+func TestUntypedChangeNameIsRefusedWith422(t *testing.T) {
+	for _, route := range []string{"POST /items/{id}/runs", "POST /runs"} {
+		launch := func(t *testing.T, change string) (*startRig, int, []byte) {
+			t.Helper()
+			r := newStartRig(t, clientToken("client-secret"))
+			id := r.seed(t, "p1", change)
+			body := map[string]any{"project": "p1", "workflow": "openspec-tdd/flow-propose", "inputs": map[string]string{"change": change}}
+			path := "/items/" + string(id) + "/runs"
+			if route == "POST /runs" {
+				body["item"], path = string(id), "/runs"
+			}
+			status, out, _ := r.do(t, "POST", path, body, client...)
+			return r, status, out
+		}
+
+		t.Run(route+": an untyped idea drafted answers 422 change_name_untyped and starts no run", func(t *testing.T) {
+			r, status, out := launch(t, "export-csv")
+			p := problemOf(t, status, out, 422, "change_name_untyped")
+			if detail, _ := p["detail"].(string); !strings.Contains(detail, "feat-") {
+				t.Errorf("detail %q does not name the prefix feat-", detail)
+			}
+			if n := r.started(); n != 0 {
+				t.Errorf("the run starter received %d runs, want 0", n)
+			}
+		})
+
+		t.Run(route+": a typed idea drafted starts its run", func(t *testing.T) {
+			r, status, out := launch(t, "feat-export-csv")
+			if status != 201 {
+				t.Fatalf("%s: %d %s, want 201", route, status, out)
+			}
+			if n := r.started(); n != 1 {
+				t.Errorf("the run starter received %d runs, want 1", n)
+			}
+		})
+	}
+}

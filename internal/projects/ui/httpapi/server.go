@@ -646,6 +646,7 @@ func problemFor(err error) (Problem, bool) {
 		budget       *application.BudgetRefusedError
 		nothing      *application.NothingToMergeError
 		forgeDown    *application.ForgeUnavailableError
+		untyped      *domain.UntypedChangeNameError
 	)
 	switch {
 	case errors.As(err, &budget):
@@ -730,6 +731,8 @@ func problemFor(err error) (Problem, bool) {
 		return problem(409, "not-in-backlog", "Item not in the backlog", ProblemCodeNotInBacklog, "Only an item in the backlog can be confirmed. This one has moved on."), true
 	case errors.As(err, &noChange):
 		return problem(422, "change-missing", "No change to validate", ProblemCodeChangeMissing, "The item names no change. Link a change to the item, then confirm it."), true
+	case errors.As(err, &untyped):
+		return problem(422, "change-name-untyped", "Change name without a type", ProblemCodeChangeNameUntyped, "The change name has no type prefix, and pack openspec-tdd refuses to draft it. No run was started. Capture the idea again with a name that starts with build-, chore-, ci-, docs-, feat-, fix-, perf-, refactor-, revert-, spike-, style- or test-, for example feat-export-csv."), true
 	case errors.As(err, &noForgeRepo):
 		return problem(422, "no-forge-repository", "No forge repository", ProblemCodeNoForgeRepository, "The project of the item has no repository on the forge of the cluster, or the branch the dashboard validates on (main by default) is missing there, so its change cannot be validated. Give the item a project that is a repository of the forge, owner/name."), true
 	case errors.As(err, &badChange):
@@ -822,6 +825,13 @@ func progressOf(p application.ChangeProgress) *ChangeProgress {
 			Done  int `json:"done"`
 			Total int `json:"total"`
 		}{Done: p.Tasks.Done, Total: p.Tasks.Total}
+	}
+	if r := p.Review; r != nil {
+		out.Review = &struct {
+			Blocking    int `json:"blocking"`
+			Nitpick     int `json:"nitpick"`
+			NonBlocking int `json:"nonBlocking"`
+		}{Blocking: r.Blocking, Nitpick: r.Nitpick, NonBlocking: r.NonBlocking}
 	}
 	return out
 }

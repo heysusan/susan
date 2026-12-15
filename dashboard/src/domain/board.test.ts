@@ -20,6 +20,7 @@ const known = (over: Partial<Extract<ChangeProgress, { known: true }>> = {}): Ch
   draftingBranchUrl: null,
   changeBranch: null,
   changeBranchUrl: null,
+  review: null,
   ...over,
 });
 
@@ -426,8 +427,8 @@ describe('cardOffers for an owner/repo without cluster project', () => {
 interface ColumnCase {
   readonly name: string;
   readonly status: ItemStatus;
-  /** The progress without its URLs and branch, which the column does not read. */
-  readonly progress: Omit<Extract<ChangeProgress, { known: true }>, 'draftingBranchUrl' | 'changeBranch' | 'changeBranchUrl'> | Extract<ChangeProgress, { known: false }> | null;
+  /** The progress without its URLs, branch and review counts, which the column does not read. */
+  readonly progress: Omit<Extract<ChangeProgress, { known: true }>, 'draftingBranchUrl' | 'changeBranch' | 'changeBranchUrl' | 'review'> | Extract<ChangeProgress, { known: false }> | null;
   readonly runs: number;
   readonly lastRun: { readonly kind: 'none' | 'listed' | 'not-found'; readonly status?: string };
   readonly column: string;
@@ -445,7 +446,7 @@ describe('Column of a card, shared with the Go board', () => {
       const progress: ChangeProgress | null =
         c.progress === null || !c.progress.known
           ? c.progress
-          : { draftingBranchUrl: null, changeBranch: null, changeBranchUrl: null, ...c.progress };
+          : { draftingBranchUrl: null, changeBranch: null, changeBranchUrl: null, review: null, ...c.progress };
       const runs = Array.from({ length: c.runs }, (_, k) => `run-${k}`);
       const runId = runs.at(-1) ?? 'run-x';
       const lastRun: LastRun =

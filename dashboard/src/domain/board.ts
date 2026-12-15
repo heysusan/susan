@@ -18,6 +18,8 @@ export type ChangeProgress =
       /** The build branch found on the forge: `<type>/<name>` of pack openspec-tdd 0.11.0, or `change/<change>` of an older pack. */
       readonly changeBranch: string | null;
       readonly changeBranchUrl: string | null;
+      /** The findings of the EGM review record of the change in each severity; null when the change has none. */
+      readonly review: { readonly blocking: number; readonly nonBlocking: number; readonly nitpick: number } | null;
     }
   | { readonly known: false; readonly reason: 'untracked-project' | 'forge-unavailable' };
 

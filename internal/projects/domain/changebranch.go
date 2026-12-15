@@ -42,3 +42,11 @@ func IsChangeBranch(branch string) bool {
 	}
 	return prefix == "change" || slices.Contains(ChangeTypes, prefix)
 }
+
+// CheckDraftingName returns &UntypedChangeNameError{Change: change} when change is empty or untyped (ChangeTypeOf).
+func CheckDraftingName(change string) error {
+	if _, _, ok := ChangeTypeOf(change); !ok {
+		return &UntypedChangeNameError{Change: change}
+	}
+	return nil
+}

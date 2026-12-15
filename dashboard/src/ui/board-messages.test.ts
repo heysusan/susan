@@ -92,6 +92,7 @@ describe('Disabled actions say why', () => {
       draftingBranchUrl: null,
       changeBranch: null,
       changeBranchUrl: null,
+      review: null,
     } as const;
     const apply: ActionOffer = { action: 'apply', primary: true, enabled: false, reason: 'all-tasks-done', openTasks: 0 };
     const message = disabledReason('all-tasks-done', apply, item({ status: 'ready', progress }));
@@ -164,7 +165,7 @@ describe('Stage lines name « Fusionner »', () => {
     status: 'in-progress',
     progress: {
       known: true, draftingBranch: false, accepted: 'main', archived: 'none', tasks: { done: 12, total: 12 },
-      draftingBranchUrl: null, changeBranch: 'feat/export-csv', changeBranchUrl: 'https://forge/feat/export-csv',
+      draftingBranchUrl: null, changeBranch: 'feat/export-csv', changeBranchUrl: 'https://forge/feat/export-csv', review: null,
     },
   });
 
@@ -200,6 +201,7 @@ describe('Applied change without pull request', () => {
       progress: {
         known: true, draftingBranch: false, accepted: 'main', archived: 'none', tasks: { done: 12, total: 12 },
         draftingBranchUrl: null, changeBranch, changeBranchUrl: changeBranch === null ? null : `https://forge/${changeBranch}`,
+        review: null,
       },
     });
 

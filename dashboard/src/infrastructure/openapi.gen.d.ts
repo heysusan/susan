@@ -1090,7 +1090,7 @@ export interface components {
              * @description Stable machine-readable code.
              * @enum {string}
              */
-            code: "run_not_found" | "invalid_request" | "internal_error" | "server_not_found" | "invalid_server_name" | "invalid_server_url" | "server_name_taken" | "server_url_taken" | "workflow_not_found" | "run_has_no_server" | "server_not_registered" | "server_unreachable" | "item_not_found" | "invalid_item" | "request_not_found" | "invalid_ask" | "request_already_answered" | "resume_failed" | "request_not_answered" | "not_in_backlog" | "change_not_valid" | "change_missing" | "no_forge_repository" | "human_only" | "agent_type_forbidden" | "agent_cap_reached" | "unauthorized" | "invalid_webhook" | "state_not_found" | "run_not_started" | "unknown_status" | "cross_site_request" | "sign_in_required" | "route_not_relayed" | "operator_unreachable" | "operator_unauthorized" | "item_ambiguous" | "item_mismatch" | "invalid_month" | "run_finished" | "missing_parameter" | "run_active" | "project_already_set" | "item_closed" | "invalid_cursor" | "invalid_filter" | "milestone_unknown" | "repository_not_found" | "forge_unreachable" | "readiness_unavailable" | "preparation_outdated" | "preparation_refused" | "pull_request_not_ready" | "pull_request_refused" | "pull_requests_unavailable" | "budget_exhausted" | "budget_unreadable" | "budget_invalid" | "project_unknown" | "operator_refused" | "nothing_to_merge" | "forge_unavailable";
+            code: "run_not_found" | "invalid_request" | "internal_error" | "server_not_found" | "invalid_server_name" | "invalid_server_url" | "server_name_taken" | "server_url_taken" | "workflow_not_found" | "run_has_no_server" | "server_not_registered" | "server_unreachable" | "item_not_found" | "invalid_item" | "request_not_found" | "invalid_ask" | "request_already_answered" | "resume_failed" | "request_not_answered" | "not_in_backlog" | "change_not_valid" | "change_missing" | "no_forge_repository" | "human_only" | "agent_type_forbidden" | "agent_cap_reached" | "unauthorized" | "invalid_webhook" | "state_not_found" | "run_not_started" | "unknown_status" | "cross_site_request" | "sign_in_required" | "route_not_relayed" | "operator_unreachable" | "operator_unauthorized" | "item_ambiguous" | "item_mismatch" | "invalid_month" | "run_finished" | "missing_parameter" | "run_active" | "project_already_set" | "item_closed" | "invalid_cursor" | "invalid_filter" | "milestone_unknown" | "repository_not_found" | "forge_unreachable" | "readiness_unavailable" | "preparation_outdated" | "preparation_refused" | "pull_request_not_ready" | "pull_request_refused" | "pull_requests_unavailable" | "budget_exhausted" | "budget_unreadable" | "budget_invalid" | "project_unknown" | "operator_refused" | "nothing_to_merge" | "forge_unavailable" | "change_name_untyped";
             detail?: string;
             /** @description Identifiers of the items that carry the change, present with the code item_ambiguous. */
             items?: string[];
@@ -1192,7 +1192,7 @@ export interface components {
          * @enum {string|null}
          */
         Place: "none" | "branch" | "main" | null;
-        /** @description Progress of a change as the forge holds it. When `known` is false, `reason` says why and every other field is null; when it is true, `reason` is null. */
+        /** @description Progress of a change as the forge holds it. When `known` is false, `reason` says why and every field but `known` and `reason` is null; when it is true, `reason` is null. */
         ChangeProgress: {
             known: boolean;
             /** @enum {string|null} */
@@ -1214,6 +1214,12 @@ export interface components {
             changeBranch: string | null;
             /** @description Page of the change branch on the forge; null when it does not exist. */
             changeBranchUrl: string | null;
+            /** @description Findings of the EGM review record of the change (egm-review.json) in each severity; an unclassified finding counts in none. Null when the change has no record or when `known` is false. */
+            review: {
+                blocking: number;
+                nonBlocking: number;
+                nitpick: number;
+            } | null;
         };
         ItemDetail: components["schemas"]["Item"] & {
             requests: components["schemas"]["Request"][];
@@ -1886,6 +1892,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description The workflow openspec-tdd/flow-propose drafts a change name without a type prefix (`change_name_untyped`); no run was started. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             500: components["responses"]["InternalError"];
             /** @description The run was not started (`run_not_started`, with `refusal`): the operator rejected it, or the dashboard could not read the repository or the runtime stack of the project, which the run needs for its clone. Or the run could not be linked to its item and was cancelled (`run_not_started`, with `run`). */
             502: {
@@ -2421,6 +2436,15 @@ export interface operations {
             };
             /** @description The last run of the item is still active (`run_active`). */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The workflow openspec-tdd/flow-propose drafts a change name without a type prefix (`change_name_untyped`); no run was started. */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

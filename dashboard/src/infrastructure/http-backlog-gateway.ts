@@ -25,6 +25,7 @@ const toProgress = (p: Schemas['ChangeProgress'] | undefined): ChangeProgress | 
     draftingBranchUrl: p.draftingBranchUrl,
     changeBranch: p.changeBranch,
     changeBranchUrl: p.changeBranchUrl,
+    review: p.review,
   };
 };
 

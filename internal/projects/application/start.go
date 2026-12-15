@@ -33,6 +33,9 @@ func (s *Service) StartRunFor(ctx context.Context, order RunOrder) (StartedRun, 
 		return StartedRun{}, &StorageError{Op: startOp, Err: errNoRunStarter}
 	}
 	change := order.Inputs["change"]
+	if err := checkDrafting(order.Workflow, order.Inputs); err != nil {
+		return StartedRun{}, err
+	}
 	if order.Item != "" {
 		if _, err := s.givenItem(ctx, order.Item, order.Project, change); err != nil {
 			return StartedRun{}, err
@@ -94,6 +97,17 @@ func (s *Service) StartRunFor(ctx context.Context, order RunOrder) (StartedRun, 
 		return StartedRun{}, err
 	}
 	return StartedRun{Run: run, Item: item, ItemCreated: created}, nil
+}
+
+// draftingWorkflow is the drafting workflow of pack openspec-tdd, the only one whose change name must be typed.
+const draftingWorkflow = "openspec-tdd/flow-propose"
+
+// checkDrafting returns a *domain.UntypedChangeNameError when workflow drafts a change whose name is empty or untyped.
+func checkDrafting(workflow string, inputs map[string]string) error {
+	if workflow != draftingWorkflow {
+		return nil
+	}
+	return domain.CheckDraftingName(inputs["change"])
 }
 
 // givenItem reads the item an order names and checks that it does not belong to another project or change.
