@@ -366,7 +366,9 @@ func (e *JobExecutor) job(spec application.StartSpec) (*batchv1.Job, error) {
 			return nil, err
 		}
 		withExecAccess(&job.Spec.Template.Spec, labels, spec.Run)
-		withModelKey(&job.Spec.Template.Spec)
+		if spec.Workflow != mergeWorkflow { // the merge runs no model: its agent holds no model credential
+			withModelKey(&job.Spec.Template.Spec)
+		}
 		if spec.Image != "" { // the image the project derives from nexus-runner with its tools; the other containers keep the base
 			job.Spec.Template.Spec.Containers[0].Image = spec.Image
 		}
@@ -383,6 +385,9 @@ func (e *JobExecutor) job(spec application.StartSpec) (*batchv1.Job, error) {
 
 // pushGrace is the time, in seconds, the push container has to hand the commits of the run to the forge.
 const pushGrace = 120
+
+// mergeWorkflow is the workflow that merges a change into main without a model.
+const mergeWorkflow = "merge-change"
 
 // withModelKey gives the agent, which runs awf and the model, the credential of the model from the credentials of the
 // project: the key of the API or the OAuth token of Claude Code, each optional since the project holds one of the two. No

@@ -581,3 +581,53 @@ func TestJournalsOnAClusterThatCannotAnswerGivesAnExecutorErrorWithItsCause(t *t
 		t.Errorf("got %v", err)
 	}
 }
+
+// Spec branch-merge, « Environment of the verification »: the agent container of a merge-change run holds no model
+// variable, and the workspace containers keep the forge account of the project. Any other run keeps both model variables.
+func TestMergeRunCredentials(t *testing.T) {
+	modelVariables := func(job batchv1.Job) []string {
+		var names []string
+		for _, e := range agentContainer(t, job).Env {
+			if e.Name == "ANTHROPIC_API_KEY" || e.Name == "CLAUDE_CODE_OAUTH_TOKEN" {
+				names = append(names, e.Name)
+			}
+		}
+		return names
+	}
+	forgeKeys := func(job batchv1.Job, container string) map[string]string {
+		keys := map[string]string{}
+		for _, c := range job.Spec.Template.Spec.InitContainers {
+			if c.Name != container {
+				continue
+			}
+			for _, e := range c.Env {
+				if e.ValueFrom != nil && e.ValueFrom.SecretKeyRef != nil && e.ValueFrom.SecretKeyRef.Name == kube.CredentialsSecret {
+					keys[e.Name] = e.ValueFrom.SecretKeyRef.Key
+				}
+			}
+		}
+		return keys
+	}
+
+	t.Run("a merge-change run has no model variable in its agent container and keeps forge-token in the push container", func(t *testing.T) {
+		spec := stackSpec(environment())
+		spec.Workflow = "merge-change"
+		job := started(t, spec)
+		if got := modelVariables(job); len(got) != 0 {
+			t.Errorf("the agent of merge-change has %v in its environment", got)
+		}
+		for _, container := range []string{"workspace-clone", "workspace-push"} {
+			if keys := forgeKeys(job, container); keys["FORGE_USER"] != "forge-user" || keys["FORGE_TOKEN"] != "forge-token" {
+				t.Errorf("%s reads %v from the credentials, want forge-user and forge-token", container, keys)
+			}
+		}
+	})
+
+	t.Run("a flow-apply run keeps both model variables", func(t *testing.T) {
+		spec := stackSpec(environment())
+		spec.Workflow = "flow-apply"
+		if got := modelVariables(started(t, spec)); !slices.Equal(got, []string{"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"}) {
+			t.Errorf("the agent of flow-apply has %v, want both model variables", got)
+		}
+	})
+}
