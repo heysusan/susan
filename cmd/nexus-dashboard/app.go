@@ -95,7 +95,7 @@ func build(cfg Config, forge application.Forge, log *slog.Logger) (*app, error) 
 		Resumer: wiring.Resumer{Links: links, Op: op, Stacks: stacks}, Activity: wiring.RunActivity{Op: op}, Budgets: op, Notifier: notifier(cfg, log),
 		Validator: validator, IDs: randomIDs{}, Log: log, Now: time.Now,
 		Settings:  application.Settings{BaseURL: cfg.BaseURL, Delays: cfg.Delays, AgentTickets: cfg.AgentTickets},
-		Directory: directory, Catalog: catalog, Favorites: db.Favorites(),
+		Directory: directory, Catalog: catalog, Favorites: db.Favorites(), Waivers: db.Waivers(),
 	}
 	var evict func(runsapp.EventPublisher) runsapp.EventPublisher
 	if progress := changeProgress(cfg, forge, directory); progress != nil {

@@ -520,3 +520,12 @@ func TestBuildWiresTheMergeOfACard(t *testing.T) {
 		t.Error("svc.BranchHeads is nil with a forge that reads branches: POST /items/{id}/merge answers 500")
 	}
 }
+
+// Spec dashboard-api « Waivers of a change »: build wires the waiver repository of the database, so that the change page
+// records and lists waivers instead of failing with 500.
+func TestWaiversWired(t *testing.T) {
+	d := newDashboard(t)
+	if d.app.svc.Waivers == nil {
+		t.Fatal("svc.Waivers is nil: GET and POST /items/{id}/waivers fail with 500")
+	}
+}
