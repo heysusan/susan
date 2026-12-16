@@ -275,3 +275,14 @@ func (e *GateNotConfiguredError) Unwrap() error { return e.Err }
 type DefaultBranchMissingError struct{ Repository string }
 
 func (*DefaultBranchMissingError) Error() string { return "The repository has no default branch." }
+
+// GateSetupError means the gate account could not be set on the repository of a gated project; the cause is chained.
+type GateSetupError struct {
+	Project domain.ProjectID
+	Err     error
+}
+
+func (*GateSetupError) Error() string {
+	return "The gate could not be set on the repository of the project."
+}
+func (e *GateSetupError) Unwrap() error { return e.Err }

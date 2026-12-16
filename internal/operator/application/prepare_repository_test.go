@@ -106,6 +106,7 @@ type memForge struct {
 	repositories  map[string]string
 	repoErr       error
 	collaborators []string
+	protected     []string // ProtectBranch calls, repository:branch:merger
 	issued        int
 	repoCalls     int
 	gate          chan struct{}
@@ -138,6 +139,15 @@ func (f *memForge) AddCollaborator(_ context.Context, repository, user string) e
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.collaborators = append(f.collaborators, repository+":"+user)
+	return nil
+}
+
+func (f *memForge) DefaultBranch(context.Context, string) (string, error) { return "main", nil }
+
+func (f *memForge) ProtectBranch(_ context.Context, repository, branch, merger string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.protected = append(f.protected, repository+":"+branch+":"+merger)
 	return nil
 }
 

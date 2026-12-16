@@ -111,8 +111,24 @@ type fakeForge struct {
 	accounts      []string
 	collaborators []string
 	issued        int
-	collaborator  error // returned by AddCollaborator when set
-	added         int   // calls of AddCollaborator
+	collaborator  error    // returned by AddCollaborator when set
+	added         int      // calls of AddCollaborator
+	branch        string   // default branch of every repository; empty: main
+	protectErr    error    // returned by ProtectBranch when set
+	calls         []string // AddCollaborator, DefaultBranch and ProtectBranch, in order
+}
+
+func (f *fakeForge) DefaultBranch(_ context.Context, repository string) (string, error) {
+	f.calls = append(f.calls, "DefaultBranch "+repository)
+	if f.branch == "" {
+		return "main", nil
+	}
+	return f.branch, nil
+}
+
+func (f *fakeForge) ProtectBranch(_ context.Context, repository, branch, merger string) error {
+	f.calls = append(f.calls, "ProtectBranch "+repository+" "+branch+" "+merger)
+	return f.protectErr
 }
 
 func (f *fakeForge) Repository(_ context.Context, repository string) (string, bool, error) {
@@ -128,6 +144,7 @@ func (f *fakeForge) EnsureAccount(_ context.Context, user string) error {
 
 func (f *fakeForge) AddCollaborator(_ context.Context, repository, user string) error {
 	f.added++
+	f.calls = append(f.calls, "AddCollaborator "+repository+" "+user)
 	if f.collaborator != nil {
 		return f.collaborator
 	}

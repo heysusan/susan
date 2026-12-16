@@ -39,6 +39,10 @@ type Forge interface {
 	Repository(ctx context.Context, repository string) (fullName string, found bool, err error)
 	EnsureAccount(ctx context.Context, user string) error
 	AddCollaborator(ctx context.Context, repository, user string) error
+	// DefaultBranch reads the default branch of a repository "owner/name" of the forge.
+	DefaultBranch(ctx context.Context, repository string) (string, error)
+	// ProtectBranch protects a branch of a repository: merger alone merges into it, nobody pushes to it.
+	ProtectBranch(ctx context.Context, repository, branch, merger string) error
 	IssueToken(ctx context.Context, user string) (string, error)
 }
 
@@ -67,6 +71,8 @@ type Preparer struct {
 	PullRequests PullRequestForge
 	// Random is the source of the attributed project ids; nil: crypto/rand.
 	Random io.Reader
+	// GateProjects are the projects whose default branch only GateAccount merges into.
+	GateProjects []domain.ProjectID
 
 	locks repositoryLocks
 }
@@ -168,7 +174,10 @@ func (p *Preparer) do(ctx context.Context, project domain.ProjectID, step domain
 		if repository.External() {
 			return nil
 		}
-		return p.Forge.AddCollaborator(ctx, repository.String(), user)
+		if err := p.Forge.AddCollaborator(ctx, repository.String(), user); err != nil {
+			return err
+		}
+		return p.EnsureGate(ctx, project, repository)
 	case domain.StepCredentials:
 		missing, err := p.Cluster.Missing(ctx, project)
 		if err != nil {
