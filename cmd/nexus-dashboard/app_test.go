@@ -564,6 +564,73 @@ func TestGateWiring(t *testing.T) {
 	}
 }
 
+// Spec project-items « Computed status » and forge-status « Pull request of the change branch » (design D7): the
+// ForgeFacts and the ChangeReader that build wires read Gated from the directory, so that a gated project's pull
+// requests and acceptance.yaml play no part in its status.
+func TestGateWiringFacts(t *testing.T) {
+	projects := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/projects" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"projects":[{"name":"susan","repository":"heysusan/susan-dev","gated":true},{"name":"gladia","repository":"heysusan/gladia","gated":false}]}`)
+	}))
+	t.Cleanup(projects.Close)
+	d := newDashboard(t)
+	cfg := d.cfg
+	cfg.DatabasePath = filepath.Join(t.TempDir(), "db.sqlite")
+	cfg.OperatorURL = projects.URL
+	a, err := build(cfg, gateForge{}, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { a.db.Close() })
+	if err := a.svc.Directory.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("the ForgeFacts of the status read Gated from the directory", func(t *testing.T) {
+		var found bool
+		for _, source := range a.svc.Facts.(application.CombineFacts) {
+			facts, ok := source.(application.ForgeFacts)
+			if !ok {
+				continue
+			}
+			found = true
+			if facts.Gated == nil {
+				t.Fatal("ForgeFacts.Gated is nil in svc.Facts: the pull requests of a gated project set its status")
+			}
+			if !facts.Gated("susan") || facts.Gated("gladia") {
+				t.Errorf("ForgeFacts.Gated(susan, gladia) = %v, %v, want true, false", facts.Gated("susan"), facts.Gated("gladia"))
+			}
+		}
+		if !found {
+			t.Fatal("svc.Facts holds no ForgeFacts")
+		}
+		branches, ok := a.svc.Branches.(application.ForgeFacts)
+		if !ok {
+			t.Fatalf("svc.Branches = %T, want application.ForgeFacts", a.svc.Branches)
+		}
+		if branches.Gated == nil || !branches.Gated("susan") {
+			t.Error("svc.Branches.Gated does not answer true for susan, which the directory lists as gated")
+		}
+	})
+
+	t.Run("the ChangeReader of the progress reads Gated from the directory", func(t *testing.T) {
+		reader, ok := a.svc.Progress.(*wiring.ChangeReader)
+		if !ok {
+			t.Fatalf("svc.Progress = %T, want *wiring.ChangeReader", a.svc.Progress)
+		}
+		if reader.Gated == nil {
+			t.Fatal("ChangeReader.Gated is nil: the progress of a gated project reads acceptance.yaml")
+		}
+		if !reader.Gated("susan") || reader.Gated("gladia") {
+			t.Errorf("ChangeReader.Gated(susan, gladia) = %v, %v, want true, false", reader.Gated("susan"), reader.Gated("gladia"))
+		}
+	})
+}
+
 // Spec dashboard-api « Waivers of a change »: build wires the waiver repository of the database, so that the change page
 // records and lists waivers instead of failing with 500.
 func TestWaiversWired(t *testing.T) {

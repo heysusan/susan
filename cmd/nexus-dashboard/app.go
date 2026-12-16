@@ -82,7 +82,7 @@ func build(cfg Config, forge application.Forge, log *slog.Logger) (*app, error) 
 	if err != nil {
 		return nil, err
 	}
-	forgeFacts := application.ForgeFacts{Sync: sync}
+	forgeFacts := application.ForgeFacts{Sync: sync, Gated: directory.Gated}
 	svc := &application.Service{
 		Items: db.Items(), Requests: db.Requests(), States: db.States(), Confirmations: db.Confirmations(), RunItems: links,
 		Facts: application.CombineFacts{
