@@ -212,3 +212,228 @@ func TestMergeSweep(t *testing.T) {
 		}
 	})
 }
+
+// sweepForge is a MergeRequests whose State reads merged once a MergeAt merged the commit, whose Open gives the merge
+// request 17, and whose MergeAt gives mergeErr, merges the first call, and answers MainMovedError to a later one at a
+// merged commit. When overlap is set, each MergeAt waits until two calls arrived, or one second.
+type sweepForge struct {
+	mu       sync.Mutex
+	merged   map[string]bool
+	mergeAts int
+	mergeErr error
+	overlap  *sync.WaitGroup
+}
+
+func (f *sweepForge) State(_ context.Context, _, _, commit string) (bool, string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.merged[commit] {
+		return true, commit, nil
+	}
+	return false, "", nil
+}
+
+func (f *sweepForge) Open(context.Context, string, string) (int, error) { return 17, nil }
+
+func (f *sweepForge) MergeAt(_ context.Context, _ string, _ int, commit string) (string, error) {
+	f.mu.Lock()
+	f.mergeAts++
+	f.mu.Unlock()
+	if f.overlap != nil {
+		f.overlap.Done()
+		waited := make(chan struct{})
+		go func() { f.overlap.Wait(); close(waited) }()
+		select {
+		case <-waited:
+		case <-time.After(time.Second):
+		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.mergeErr != nil {
+		return "", f.mergeErr
+	}
+	if f.merged[commit] {
+		return "", &projapp.MainMovedError{}
+	}
+	f.merged[commit] = true
+	return commit, nil
+}
+
+func (f *sweepForge) calls() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.mergeAts
+}
+
+// sweepGate is a GateReader that reads change/export-csv at m1 and no tooling path.
+type sweepGate struct{}
+
+func (sweepGate) DefaultHead(context.Context, string) (string, string, error) {
+	return "main", "ba5e002", nil
+}
+func (sweepGate) Head(context.Context, string, string) (string, bool, error) { return "m1", true, nil }
+func (sweepGate) Tooling(context.Context, string, string, string) ([]string, error) {
+	return nil, nil
+}
+
+// sweepStarter is a RunStarter that counts the runs it starts.
+type sweepStarter struct {
+	mu     sync.Mutex
+	starts int
+}
+
+func (s *sweepStarter) Start(context.Context, projapp.StartSpec) (projapp.OperatorRun, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.starts++
+	return projapp.OperatorRun{ID: projdomain.RunID("v" + string(rune('0'+s.starts)))}, nil
+}
+
+func (s *sweepStarter) Cancel(context.Context, projdomain.RunID) error { return nil }
+
+func (s *sweepStarter) count() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.starts
+}
+
+// sweepRig is a sweep over the real service, with item-1 of heysusan/susan-dev (project susan) and its merge run r1 on
+// change/export-csv, verified at m1.
+type sweepRig struct {
+	store   *memory.Store
+	forge   *sweepForge
+	starter *sweepStarter
+	follow  *wiring.MergeFollowUp
+}
+
+func newSweepRig(t *testing.T) *sweepRig {
+	t.Helper()
+	ctx := context.Background()
+	store := memory.New()
+	item, err := projdomain.NewItem(projdomain.ItemSpec{
+		ID: "item-1", Project: "heysusan/susan-dev", Change: "export-csv", Type: projdomain.Task, Title: "item-1",
+		Priority: projdomain.P2, Creator: projdomain.Creator{Kind: projdomain.Human, Name: "gregory"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Items().Save(ctx, item); err != nil {
+		t.Fatal(err)
+	}
+	links := store.Links()
+	if err := links.Link(ctx, "r1", "item-1", "r1", projdomain.MergeRun); err != nil {
+		t.Fatal(err)
+	}
+	if err := links.BeginMerge(ctx, "r1", "change/export-csv", "c0ffee1", "ba5e001", "img", 0, projdomain.GateEvent{}); err != nil {
+		t.Fatal(err)
+	}
+	if recorded, err := links.RecordMerge(ctx, "r1", projapp.MergeRecord{Outcome: projdomain.MergeVerified, Commit: "m1"}, projdomain.GateEvent{}); err != nil || !recorded {
+		t.Fatalf("record verified: recorded %v, error %v", recorded, err)
+	}
+	forge, starter := &sweepForge{merged: map[string]bool{}}, &sweepStarter{}
+	svc := &projapp.Service{
+		Items: store.Items(), Links: links, RunItems: links, MergeRecords: links, MergeRequests: forge,
+		GateEvents: links, GateReader: sweepGate{}, Runs: starter, BranchHeads: sweepGate{},
+		ProjectName: func(ref string) string {
+			if ref == "heysusan/susan-dev" {
+				return "susan"
+			}
+			return ref
+		},
+		Now: func() time.Time { return now }, Log: slog.New(slog.DiscardHandler),
+	}
+	op := newOp()
+	op.runs["r1"] = wiring.RunInfo{ID: "r1", Project: "susan", Workflow: "merge-change", State: "completed",
+		Push: wiring.Push{Status: "pushed", Commit: "m1"}}
+	return &sweepRig{store: store, forge: forge, starter: starter,
+		follow: &wiring.MergeFollowUp{Merges: links, Op: op, Finish: svc, Log: slog.New(slog.DiscardHandler)}}
+}
+
+func (r *sweepRig) outcome(t *testing.T) projdomain.MergeOutcome {
+	t.Helper()
+	record, _, err := r.store.Links().MergeOf(context.Background(), "r1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return record.Outcome
+}
+
+func (r *sweepRig) count(t *testing.T, stream string, kind projdomain.GateEventType) int {
+	t.Helper()
+	events, err := r.store.Links().Stream(context.Background(), stream)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, e := range events {
+		if e.Type == kind {
+			n++
+		}
+	}
+	return n
+}
+
+// Spec branch-merge, requirements "Merge follow-up resumed after a restart" and "Advance of a verified commit" (design
+// D4 and D5).
+func TestMergeSweepAdvances(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("a verified link left by an unreachable forge gets one advance per sweep", func(t *testing.T) {
+		r := newSweepRig(t)
+		r.forge.mergeErr = &projapp.ForgeUnavailableError{}
+
+		r.follow.Sweep(ctx)
+		r.follow.Sweep(ctx)
+
+		if r.forge.calls() != 2 || r.outcome(t) != projdomain.MergeVerified {
+			t.Errorf("after two sweeps: %d MergeAt and outcome %q, want 2 and verified", r.forge.calls(), r.outcome(t))
+		}
+	})
+
+	t.Run("restart between the verification and the advance: the sweep merges at m1 once", func(t *testing.T) {
+		r := newSweepRig(t)
+
+		r.follow.Sweep(ctx)
+		r.follow.Sweep(ctx)
+
+		if r.forge.calls() != 1 || r.outcome(t) != projdomain.MergeMerged {
+			t.Errorf("after two sweeps: %d MergeAt and outcome %q, want 1 and merged", r.forge.calls(), r.outcome(t))
+		}
+	})
+
+	t.Run("two overlapping sweeps on one verified link leave one merged, one main_advanced and no new run", func(t *testing.T) {
+		r := newSweepRig(t)
+		r.forge.overlap = &sync.WaitGroup{}
+		r.forge.overlap.Add(2)
+
+		var wg sync.WaitGroup
+		for range 2 {
+			wg.Go(func() { r.follow.Sweep(ctx) })
+		}
+		wg.Wait()
+
+		if r.outcome(t) != projdomain.MergeMerged {
+			t.Errorf("outcome = %q, want merged", r.outcome(t))
+		}
+		if n := r.count(t, "gate:susan/export-csv", projdomain.MainAdvanced); n != 1 {
+			t.Errorf("main_advanced events = %d, want 1", n)
+		}
+		if r.starter.count() != 0 {
+			t.Errorf("runs started = %d, want none", r.starter.count())
+		}
+	})
+
+	t.Run("the main_advanced of an item of heysusan/susan-dev goes to gate:susan/export-csv", func(t *testing.T) {
+		r := newSweepRig(t)
+
+		r.follow.Sweep(ctx)
+
+		if n := r.count(t, "gate:susan/export-csv", projdomain.MainAdvanced); n != 1 {
+			t.Errorf("main_advanced events in gate:susan/export-csv = %d, want 1", n)
+		}
+		if n := r.count(t, "gate:heysusan/susan-dev/export-csv", projdomain.MainAdvanced); n != 0 {
+			t.Errorf("main_advanced events in gate:heysusan/susan-dev/export-csv = %d, want none", n)
+		}
+	})
+}

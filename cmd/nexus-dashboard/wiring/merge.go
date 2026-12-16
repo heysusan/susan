@@ -56,8 +56,9 @@ func (m *MergeFollowUp) Sweep(ctx context.Context) {
 	}
 }
 
-// follow reads the run of a merge link without outcome and, once it has ended, applies FinishMerge.
-// A link that is not a merge, or that has an outcome, is left without an operator call.
+// follow reads the run of a merge link without outcome and, once it has ended, applies FinishMerge. A verified link goes
+// to FinishMerge with no operator call, for its advance. A link that is not a merge, or that has a final outcome, is left
+// without an operator call.
 func (m *MergeFollowUp) follow(ctx context.Context, run projdomain.RunID) {
 	ctx, cancel := context.WithTimeout(ctx, mergeDeadline)
 	defer cancel()
@@ -66,7 +67,11 @@ func (m *MergeFollowUp) follow(ctx context.Context, run projdomain.RunID) {
 		m.Log.Warn("merge follow-up: cannot read the merge record", "run", run, "err", err)
 		return
 	}
-	if !found || record.Outcome != "" {
+	if !found || (record.Outcome != "" && record.Outcome != projdomain.MergeVerified) {
+		return
+	}
+	if record.Outcome == projdomain.MergeVerified {
+		m.finish(ctx, run, record.Item, projapp.MergeRunEnd{})
 		return
 	}
 	info, found, err := m.Op.Run(ctx, string(run))
@@ -81,8 +86,12 @@ func (m *MergeFollowUp) follow(ctx context.Context, run projdomain.RunID) {
 	case "queued", "starting", "running":
 		return
 	}
-	end := projapp.MergeRunEnd{State: info.State, PushStatus: info.Push.Status, PushCommit: info.Push.Commit, FailedStep: info.FailedStep}
+	m.finish(ctx, run, record.Item, projapp.MergeRunEnd{State: info.State, PushStatus: info.Push.Status, PushCommit: info.Push.Commit,
+		PushMessage: info.PushMessage, FailedStep: info.FailedStep})
+}
+
+func (m *MergeFollowUp) finish(ctx context.Context, run projdomain.RunID, item projdomain.ItemID, end projapp.MergeRunEnd) {
 	if err := m.Finish.FinishMerge(ctx, run, end); err != nil {
-		m.Log.Warn("merge follow-up: no outcome recorded", "item", record.Item, "run", run, "err", err)
+		m.Log.Warn("merge follow-up: no outcome recorded", "item", item, "run", run, "err", err)
 	}
 }

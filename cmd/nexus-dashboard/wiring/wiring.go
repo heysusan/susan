@@ -19,6 +19,7 @@ type RunInfo struct {
 	Document                     []byte         // the body of the 201 answer of the operator to a submission, as is
 	CancelCause                  string         // why the run was asked to stop ("requested", "budget"); empty for a run never cancelled
 	Push                         Push           // what the workspace did of the branch of the clone, once the run ended
+	PushMessage                  string         // the message of the push report; "tree_mismatch: ..." for a tree verdict
 	FailedStep                   string         // the name of the last step whose status is failed, empty when none failed
 }
 

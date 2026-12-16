@@ -817,20 +817,50 @@ func TestMergeRequestTimeout(t *testing.T) {
 	})
 }
 
-// Spec branch-merge « Merge follow-up in the dashboard »: the run of the operator gives the push of the workspace and the
-// failed step, which decide the outcome of a merge.
+// Spec branch-merge « Merge follow-up in the dashboard » and « Integrity of the verified commit »: the run of the operator
+// gives the push of the workspace, its message and the failed step, which decide the outcome of a merge.
 func TestRunDetail(t *testing.T) {
-	c, _ := projectsServer(t, http.StatusOK, `{"id":"r1","project":"proj-a","workflow":"factory/merge-change","state":"failed",
-		"push":{"status":"pushed","branch":"change/export-csv","commit":"m1"},
-		"steps":[{"name":"head","status":"completed","started_at":null,"finished_at":null},
-		         {"name":"merge","status":"failed","started_at":null,"finished_at":null}]}`)
+	t.Run("a failed merge step and a pushed commit are read", func(t *testing.T) {
+		c, _ := projectsServer(t, http.StatusOK, `{"id":"r1","project":"proj-a","workflow":"factory/merge-change","state":"failed",
+			"push":{"status":"pushed","branch":"change/export-csv","commit":"m1"},
+			"steps":[{"name":"head","status":"completed","started_at":null,"finished_at":null},
+			         {"name":"merge","status":"failed","started_at":null,"finished_at":null}]}`)
 
-	info, found, err := c.Run(context.Background(), "r1")
+		info, found, err := c.Run(context.Background(), "r1")
 
-	if err != nil || !found {
-		t.Fatalf("found %v, err %v", found, err)
-	}
-	if info.Push != (wiring.Push{Status: "pushed", Commit: "m1"}) || info.FailedStep != "merge" {
-		t.Errorf("Push = %+v, FailedStep = %q, want {pushed m1} and merge", info.Push, info.FailedStep)
-	}
+		if err != nil || !found {
+			t.Fatalf("found %v, err %v", found, err)
+		}
+		if info.Push != (wiring.Push{Status: "pushed", Commit: "m1"}) || info.FailedStep != "merge" {
+			t.Errorf("Push = %+v, FailedStep = %q, want {pushed m1} and merge", info.Push, info.FailedStep)
+		}
+	})
+
+	t.Run("a push failed with tree_mismatch gives its message", func(t *testing.T) {
+		c, _ := projectsServer(t, http.StatusOK, `{"id":"r1","project":"proj-a","workflow":"factory/merge-change","state":"completed",
+			"push":{"status":"failed","branch":"change/export-csv","commit":"","message":"tree_mismatch: x"},"steps":[]}`)
+
+		info, found, err := c.Run(context.Background(), "r1")
+
+		if err != nil || !found {
+			t.Fatalf("found %v, err %v", found, err)
+		}
+		if info.PushMessage != "tree_mismatch: x" || info.Push.Status != "failed" {
+			t.Errorf("PushMessage = %q, Push = %+v, want tree_mismatch: x and failed", info.PushMessage, info.Push)
+		}
+	})
+
+	t.Run("a push unchanged keeps its commit", func(t *testing.T) {
+		c, _ := projectsServer(t, http.StatusOK, `{"id":"r1","project":"proj-a","workflow":"factory/merge-change","state":"completed",
+			"push":{"status":"unchanged","branch":"change/export-csv","commit":"m1"},"steps":[]}`)
+
+		info, found, err := c.Run(context.Background(), "r1")
+
+		if err != nil || !found {
+			t.Fatalf("found %v, err %v", found, err)
+		}
+		if info.Push != (wiring.Push{Status: "unchanged", Commit: "m1"}) {
+			t.Errorf("Push = %+v, want {unchanged m1}", info.Push)
+		}
+	})
 }

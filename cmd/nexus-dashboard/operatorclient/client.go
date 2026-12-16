@@ -123,8 +123,9 @@ type runBody struct {
 		Cause string `json:"cause"`
 	} `json:"cancellation"`
 	Push struct {
-		Status string `json:"status"`
-		Commit string `json:"commit"`
+		Status  string `json:"status"`
+		Commit  string `json:"commit"`
+		Message string `json:"message"`
 	} `json:"push"`
 	Steps []struct {
 		Name   string `json:"name"`
@@ -134,7 +135,7 @@ type runBody struct {
 
 func (b runBody) info() wiring.RunInfo {
 	info := wiring.RunInfo{ID: b.ID, Project: b.Project, Workflow: b.Workflow, State: b.State,
-		Push: wiring.Push{Status: b.Push.Status, Commit: b.Push.Commit}}
+		Push: wiring.Push{Status: b.Push.Status, Commit: b.Push.Commit}, PushMessage: b.Push.Message}
 	if b.Cancellation != nil {
 		info.CancelCause = b.Cancellation.Cause
 	}
