@@ -20,6 +20,7 @@ import (
 	"github.com/gplanchat/susan/internal/operator/infrastructure/compose"
 	"github.com/gplanchat/susan/internal/operator/infrastructure/controlplane"
 	"github.com/gplanchat/susan/internal/operator/infrastructure/docker"
+	"github.com/gplanchat/susan/internal/operator/infrastructure/forgejo"
 	"github.com/gplanchat/susan/internal/operator/infrastructure/sqlite"
 	"github.com/gplanchat/susan/internal/operator/ui/httpapi"
 )
@@ -57,6 +58,29 @@ type DockerConfig struct {
 	Forge ForgeSettings
 	// Gate is the token file of the gate account and the gated projects.
 	Gate GateSettings
+	// ForgeAdminTokenFile is NEXUS_OPERATOR_FORGE_ADMIN_TOKEN_FILE: the admin token of the forge, used to set the gate.
+	ForgeAdminTokenFile string
+}
+
+// dockerGate gives the preparer that sets the gate on the forge, or nil when the gate cannot be set.
+// An unreadable or empty token file is logged: the operator still serves, without the gate.
+func dockerGate(cfg DockerConfig, merger *forgejo.Merger, readFile func(string) ([]byte, error), log *slog.Logger) *application.Preparer {
+	if cfg.ForgeAdminTokenFile == "" || merger == nil {
+		return nil
+	}
+	raw, err := readFile(cfg.ForgeAdminTokenFile)
+	token := strings.TrimSpace(string(raw))
+	if err == nil && token == "" {
+		err = errEmptyToken
+	}
+	if err != nil {
+		log.Warn("the admin token of the forge could not be read, no gate is set", "variable", "NEXUS_OPERATOR_FORGE_ADMIN_TOKEN_FILE", "cause", err)
+		return nil
+	}
+	return &application.Preparer{
+		Forge:        &forgejo.Admin{BaseURL: merger.BaseURL, Client: merger.Client, Token: token},
+		GateProjects: cfg.Gate.Projects, Log: log,
+	}
 }
 
 // parseDocker reads the settings of the docker engine. The required ones are named by the UsageError when one is missing.
@@ -71,6 +95,7 @@ func parseDocker(getenv func(string) string, readFile func(string) ([]byte, erro
 	}
 	cfg.Forge = parseForge(getenv)
 	cfg.Gate = parseGate(getenv)
+	cfg.ForgeAdminTokenFile = strings.TrimSpace(getenv("NEXUS_OPERATOR_FORGE_ADMIN_TOKEN_FILE"))
 	cfg.ExecAddr = or(getenv("NEXUS_OPERATOR_EXEC_ADDR"), ":7444")
 	if _, port, err := net.SplitHostPort(cfg.ExecAddr); err == nil {
 		if host, _, err := net.SplitHostPort(cfg.Endpoint); err == nil {

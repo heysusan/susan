@@ -20,6 +20,7 @@ import (
 
 	"github.com/gplanchat/susan/internal/operator/application"
 	"github.com/gplanchat/susan/internal/operator/domain"
+	"github.com/gplanchat/susan/internal/operator/infrastructure/forgejo"
 )
 
 func dockerSettings(dir string, extra map[string]string) map[string]string {
@@ -301,4 +302,84 @@ func TestSweepAboveAMinuteFails(t *testing.T) {
 	if err != nil || cfg.Sweep != time.Minute {
 		t.Errorf("NEXUS_OPERATOR_SWEEP=60s : %v, %v, want one minute accepted", cfg.Sweep, err)
 	}
+}
+
+// Spec branch-merge, « Gate account on the forge »: the docker engine sets the gate with the admin token of the forge.
+func TestDockerGate(t *testing.T) {
+	client := &http.Client{Timeout: 3 * time.Second}
+	merger := &forgejo.Merger{BaseURL: "https://forge.example", Client: client}
+	gated := GateSettings{Projects: []domain.ProjectID{"susan", "gladia"}}
+
+	t.Run("a merger and a readable token file give a preparer with the admin adapter of the merger", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "forge-admin-token")
+		if err := os.WriteFile(path, []byte("admin-token\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		p := dockerGate(DockerConfig{ForgeAdminTokenFile: path, Gate: gated}, merger, os.ReadFile, slog.New(slog.DiscardHandler))
+		if p == nil {
+			t.Fatal("no preparer")
+		}
+		admin, ok := p.Forge.(*forgejo.Admin)
+		if !ok {
+			t.Fatalf("forge : %T", p.Forge)
+		}
+		if admin.BaseURL != merger.BaseURL || admin.Client != client || admin.Token != "admin-token" {
+			t.Errorf("admin : %+v", admin)
+		}
+		if !slices.Equal(p.GateProjects, gated.Projects) {
+			t.Errorf("gated projects : %v", p.GateProjects)
+		}
+	})
+
+	t.Run("without the token file variable or without a merger there is no preparer", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "forge-admin-token")
+		if err := os.WriteFile(path, []byte("admin-token"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if p := dockerGate(DockerConfig{Gate: gated}, merger, os.ReadFile, slog.New(slog.DiscardHandler)); p != nil {
+			t.Errorf("without the variable : %+v", p)
+		}
+		if p := dockerGate(DockerConfig{ForgeAdminTokenFile: path, Gate: gated}, nil, os.ReadFile, slog.New(slog.DiscardHandler)); p != nil {
+			t.Errorf("without a merger : %+v", p)
+		}
+	})
+
+	t.Run("an unreadable token file gives no preparer and a warning naming the variable", func(t *testing.T) {
+		for name, content := range map[string][]byte{"missing": nil, "empty": {}} {
+			path := filepath.Join(t.TempDir(), "forge-admin-token")
+			if content != nil {
+				if err := os.WriteFile(path, content, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var buf syncBuffer
+			log := slog.New(slog.NewJSONHandler(&buf, nil))
+			if p := dockerGate(DockerConfig{ForgeAdminTokenFile: path, Gate: gated}, merger, os.ReadFile, log); p != nil {
+				t.Errorf("%s file : %+v", name, p)
+			}
+			out := buf.String()
+			if !strings.Contains(out, `"level":"WARN"`) || !strings.Contains(out, `"variable":"NEXUS_OPERATOR_FORGE_ADMIN_TOKEN_FILE"`) {
+				t.Errorf("%s file, log : %q", name, out)
+			}
+		}
+	})
+
+	t.Run("the docker settings read the forge admin token file and never the admin token file", func(t *testing.T) {
+		values := dockerSettings(t.TempDir(), map[string]string{
+			"NEXUS_OPERATOR_FORGE_ADMIN_TOKEN_FILE": " /credentials/forge-admin-token ",
+			"NEXUS_OPERATOR_ADMIN_TOKEN_FILE":       "/credentials/admin-token",
+		})
+		var read []string
+		getenv := func(name string) string { read = append(read, name); return values[name] }
+		cfg, err := parseDocker(getenv, files)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.ForgeAdminTokenFile != "/credentials/forge-admin-token" {
+			t.Errorf("forge admin token file : %q", cfg.ForgeAdminTokenFile)
+		}
+		if slices.Contains(read, "NEXUS_OPERATOR_ADMIN_TOKEN_FILE") {
+			t.Errorf("NEXUS_OPERATOR_ADMIN_TOKEN_FILE was read : %v", read)
+		}
+	})
 }
