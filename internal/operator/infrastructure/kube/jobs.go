@@ -362,6 +362,9 @@ func (e *JobExecutor) job(spec application.StartSpec) (*batchv1.Job, error) {
 		}
 		opts := PodOptions{RepoURL: spec.Repository.URL, RepoRef: spec.Repository.Ref, CredentialsSecret: CredentialsSecret, CloneImage: e.cfg.Image, Push: true,
 			Author: application.ForgeUser(spec.Project)}
+		if spec.Workflow == mergeWorkflow {
+			opts.PushEnv = isolatedPushEnv(spec.Inputs)
+		}
 		if err := AddEnvironment(&job.Spec.Template.Spec, agentName, *spec.Environment, opts); err != nil {
 			return nil, err
 		}
@@ -388,6 +391,17 @@ const pushGrace = 120
 
 // mergeWorkflow is the workflow that merges a change into main without a model.
 const mergeWorkflow = "merge-change"
+
+// isolatedPushEnv turns on the isolated push of a merge-change run (see workspace.PushFunctions) with the inputs of the
+// verification. The report goes to the termination message of the push container, outside the workspace the agent writes.
+func isolatedPushEnv(in domain.Inputs) []corev1.EnvVar {
+	value := func(k string) string { v, _ := in.Value(k); return v }
+	return []corev1.EnvVar{
+		{Name: "PUSH_ISOLATED", Value: "1"}, {Name: "PUSH_BRANCH", Value: value("branch")},
+		{Name: "PUSH_EXPECTED_HEAD", Value: value("expected_head")}, {Name: "PUSH_BASE", Value: value("base")},
+		{Name: "PUSH_REPORT_FILE", Value: "/dev/termination-log"},
+	}
+}
 
 // withModelKey gives the agent, which runs awf and the model, the credential of the model from the credentials of the
 // project: the key of the API or the OAuth token of Claude Code, each optional since the project holds one of the two. No

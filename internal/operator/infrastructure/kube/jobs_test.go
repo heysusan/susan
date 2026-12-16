@@ -631,3 +631,45 @@ func TestMergeRunCredentials(t *testing.T) {
 		}
 	})
 }
+
+// Spec branch-merge, « Hostile workspace » and « Push report forged in the workspace »: the push container of a
+// merge-change run pushes in isolation the inputs of the verification and writes its report to the termination message of
+// the container, never into the workspace; the one of any other run pushes as before.
+func TestIsolatedPush(t *testing.T) {
+	isolated := []string{"PUSH_ISOLATED", "PUSH_BRANCH", "PUSH_EXPECTED_HEAD", "PUSH_BASE", "PUSH_REPORT_FILE"}
+	pushOf := func(t *testing.T, workflow string) corev1.Container {
+		t.Helper()
+		spec := stackSpec(environment())
+		spec.Workflow = workflow
+		spec.Inputs = domain.NewInputs(map[string]string{"branch": "change/export-csv", "expected_head": "m1", "base": "b1"})
+		for _, c := range started(t, spec).Spec.Template.Spec.InitContainers {
+			if c.Name == "workspace-push" {
+				return c
+			}
+		}
+		t.Fatal("no workspace-push container")
+		return corev1.Container{}
+	}
+
+	t.Run("the push container of a merge-change run has the isolated push, its three inputs and the termination log as report file", func(t *testing.T) {
+		env := envOf(pushOf(t, "merge-change"))
+		want := map[string]string{
+			"PUSH_ISOLATED": "1", "PUSH_BRANCH": "change/export-csv", "PUSH_EXPECTED_HEAD": "m1", "PUSH_BASE": "b1",
+			"PUSH_REPORT_FILE": "/dev/termination-log",
+		}
+		for name, value := range want {
+			if e, ok := env[name]; !ok || e.Value != value || e.ValueFrom != nil {
+				t.Errorf("%s = %+v, want %q", name, e, value)
+			}
+		}
+	})
+
+	t.Run("the push container of a flow-apply run has none of the variables of the isolated push", func(t *testing.T) {
+		env := envOf(pushOf(t, "flow-apply"))
+		for _, name := range isolated {
+			if e, ok := env[name]; ok {
+				t.Errorf("the push of flow-apply has %+v", e)
+			}
+		}
+	})
+}

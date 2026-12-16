@@ -147,16 +147,24 @@ func (e *Executor) startWorkspace(ctx context.Context, spec application.StartSpe
 	}
 	host := e.host()
 	host["Mounts"] = []map[string]any{{"Type": "volume", "Source": StateVolume(spec.Run), "Target": stateDir}}
+	wsEnv := []string{
+		"REPO_URL=" + spec.Repository.URL, "REPO_REF=" + spec.Repository.Ref, "REPO_DIR=" + workDir,
+		"STATE_DIR=" + stateDir, "CREDENTIALS_DIR=" + credentialsDir,
+		// A transfer slower than 1 kB/s for a minute stops: a stuck push does not keep the container forever.
+		"GIT_HTTP_LOW_SPEED_LIMIT=1000", "GIT_HTTP_LOW_SPEED_TIME=60",
+	}
+	if spec.Workflow == mergeWorkflow {
+		// The isolated push (see workspace.PushFunctions) with the inputs of the verification; its report goes to the /tmp of
+		// the workspace container, which no other container shares.
+		value := func(k string) string { v, _ := spec.Inputs.Value(k); return v }
+		wsEnv = append(wsEnv, "PUSH_ISOLATED=1", "PUSH_BRANCH="+value("branch"), "PUSH_EXPECTED_HEAD="+value("expected_head"),
+			"PUSH_BASE="+value("base"), "PUSH_REPORT_FILE=/tmp/nexus-push-report")
+	}
 	created, err := e.create(ctx, ws, map[string]any{
 		"Image":      e.cfg.Image,
 		"Entrypoint": []string{"sh", "-c", workspaceScript},
 		"Cmd":        []string{},
-		"Env": []string{
-			"REPO_URL=" + spec.Repository.URL, "REPO_REF=" + spec.Repository.Ref, "REPO_DIR=" + workDir,
-			"STATE_DIR=" + stateDir, "CREDENTIALS_DIR=" + credentialsDir,
-			// A transfer slower than 1 kB/s for a minute stops: a stuck push does not keep the container forever.
-			"GIT_HTTP_LOW_SPEED_LIMIT=1000", "GIT_HTTP_LOW_SPEED_TIME=60",
-		},
+		"Env":        wsEnv,
 		"Labels":     labels(spec),
 		"HostConfig": host,
 	})

@@ -2,6 +2,7 @@ package kube_test
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -153,4 +154,32 @@ func equal(a, b []string) bool {
 		}
 	}
 	return true
+}
+
+// Spec branch-merge, « Hostile workspace »: the push container receives PushEnv after its own environment, which turns on
+// the isolated push of a merge-change run.
+func TestIsolatedPushEnvOfThePushContainer(t *testing.T) {
+	pushEnv := []corev1.EnvVar{{Name: "PUSH_ISOLATED", Value: "1"}, {Name: "PUSH_BRANCH", Value: "change/export-csv"}}
+	pod := corev1.PodSpec{Containers: []corev1.Container{{Name: "agent"}}}
+	if err := kube.AddEnvironment(&pod, "agent", environment(), kube.PodOptions{RepoURL: "https://forge.test/r.git", RepoRef: "main",
+		Push: true, PushEnv: pushEnv}); err != nil {
+		t.Fatal(err)
+	}
+	var push *corev1.Container
+	for i, c := range pod.InitContainers {
+		if c.Name == "workspace-push" {
+			push = &pod.InitContainers[i]
+		}
+	}
+	if push == nil {
+		t.Fatalf("no workspace-push in %v", names(pod.InitContainers))
+	}
+	if n := len(push.Env); n < len(pushEnv) || !slices.Equal(push.Env[n-len(pushEnv):], pushEnv) {
+		t.Errorf("the push container ends its environment with %v, want %v appended", push.Env, pushEnv)
+	}
+	for _, c := range pod.InitContainers {
+		if c.Name == "workspace-clone" && slices.ContainsFunc(c.Env, func(e corev1.EnvVar) bool { return e.Name == "PUSH_ISOLATED" }) {
+			t.Errorf("the clone container receives PushEnv: %v", c.Env)
+		}
+	}
 }

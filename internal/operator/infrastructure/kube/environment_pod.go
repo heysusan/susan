@@ -40,6 +40,8 @@ type PodOptions struct {
 	Sidecars bool
 	// Author, when set, is the name of the commits of the agent: the forge account of the project, with ForgeEmail.
 	Author string
+	// PushEnv is added to the environment of the push container: the isolated push of a merge-change run.
+	PushEnv []corev1.EnvVar
 }
 
 // environmentParts is what an environment adds to a pod.
@@ -223,7 +225,7 @@ func pushContainer(o PodOptions) corev1.Container {
 	c.Name = pushName
 	c.Command = []string{"sh", "-c", pushScript}
 	c.RestartPolicy = ptr.To(corev1.ContainerRestartPolicyAlways)
-	c.Env = slices.DeleteFunc(c.Env, func(e corev1.EnvVar) bool { return e.Name == "REPO_REF" })
+	c.Env = append(slices.DeleteFunc(c.Env, func(e corev1.EnvVar) bool { return e.Name == "REPO_REF" }), o.PushEnv...)
 	return c
 }
 

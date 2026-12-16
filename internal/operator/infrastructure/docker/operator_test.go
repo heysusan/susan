@@ -167,3 +167,50 @@ func TestAStackTheDockerEngineCannotServeFailsTheRequest(t *testing.T) {
 		}
 	}
 }
+
+// Spec branch-merge, « Hostile workspace » and « Push report forged in the workspace »: the workspace container, which runs
+// the push on the docker engine, pushes a merge-change run in isolation with the inputs of the verification and writes its
+// report to a file of its own /tmp, which no other container shares; the one of any other run pushes as before.
+func TestIsolatedPush(t *testing.T) {
+	workspaceOf := func(t *testing.T, workflow string) map[string]string {
+		t.Helper()
+		engine := newEngine(t)
+		exec := docker.NewExecutor(docker.Config{
+			Socket: engine.socket, Image: "nexus-runner:local", Network: "nexus-local", Endpoint: "operator:7443", ExecEndpoint: "http://operator:7444",
+			Credentials: credentialFiles(t, "susan", map[string]string{"anthropic-api-key": modelKey, "forge-user": "susan-bot", "forge-token": forgeToken}),
+		}, fixedTokens{})
+		spec := stackRun("run-9")
+		spec.Workflow = workflow
+		spec.Inputs = domain.NewInputs(map[string]string{"branch": "change/export-csv", "expected_head": "m1", "base": "b1"})
+		if err := exec.Start(context.Background(), spec); err != nil {
+			t.Fatal(err)
+		}
+		ws := engine.container(docker.WorkspaceName("run-9"))
+		if ws == nil {
+			t.Fatal("no workspace container")
+		}
+		return envOf(ws.Config)
+	}
+
+	t.Run("the workspace container of a merge-change run has the isolated push, its three inputs and a report file in its /tmp", func(t *testing.T) {
+		env := workspaceOf(t, "merge-change")
+		want := map[string]string{
+			"PUSH_ISOLATED": "1", "PUSH_BRANCH": "change/export-csv", "PUSH_EXPECTED_HEAD": "m1", "PUSH_BASE": "b1",
+			"PUSH_REPORT_FILE": "/tmp/nexus-push-report",
+		}
+		for name, value := range want {
+			if got, ok := env[name]; !ok || got != value {
+				t.Errorf("%s = %q (set: %v), want %q", name, got, ok, value)
+			}
+		}
+	})
+
+	t.Run("the workspace container of a flow-apply run has none of the variables of the isolated push", func(t *testing.T) {
+		env := workspaceOf(t, "openspec-tdd/flow-apply")
+		for _, name := range []string{"PUSH_ISOLATED", "PUSH_BRANCH", "PUSH_EXPECTED_HEAD", "PUSH_BASE", "PUSH_REPORT_FILE"} {
+			if got, ok := env[name]; ok {
+				t.Errorf("the workspace of flow-apply has %s=%q", name, got)
+			}
+		}
+	})
+}
