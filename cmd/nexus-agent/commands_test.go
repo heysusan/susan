@@ -89,3 +89,20 @@ func TestCommandsFileKept(t *testing.T) {
 		t.Errorf("log = %q, want the warning about the commands file without ask:", logged)
 	}
 }
+
+// Requirement « Questions of the openspec-tdd pack filed as requests »: the agent declares the ask command in the clone of
+// its run before awf starts; a run without a working copy writes nothing.
+func TestCommandsFileDeclaredForTheRun(t *testing.T) {
+	dir := newClone(t)
+	log, _ := bufferLogger()
+	if err := declareAskOf(log, Settings{WorkDir: dir}); err != nil {
+		t.Fatalf("declareAskOf() error = %v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(dir, ".awf", "commands.yaml"))
+	if err != nil || string(got) != askLine {
+		t.Fatalf(".awf/commands.yaml = %q, %v; want %q", got, err, askLine)
+	}
+	if err := declareAskOf(log, Settings{}); err != nil {
+		t.Fatalf("declareAskOf() without a working copy: error = %v, want nil", err)
+	}
+}

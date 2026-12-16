@@ -77,3 +77,12 @@ func excludeCommandsFile(path string) error {
 	}
 	return nil
 }
+
+// declareAskOf declares the ask command in the clone of the run, before awf starts; a run without a working copy has no
+// clone to declare it in.
+func declareAskOf(log *slog.Logger, s Settings) error {
+	if s.WorkDir == "" {
+		return nil
+	}
+	return declareAsk(s.WorkDir, log)
+}

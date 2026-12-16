@@ -98,6 +98,9 @@ func run() int {
 		to = recipient.Operator(settings.Endpoint, tlsConfig)
 		log.Warn("nexus-agent parle à l'opérateur sans collecteur : cette configuration est faite pour le développement local, le conteneur détient l'identité du plan de contrôle")
 	}
+	if err := declareAskOf(log, settings); err != nil {
+		log.Error("the ask command could not be declared in the clone: the questions of the pack are not filed as requests", "cause", err)
+	}
 	if err := writeWaivers(log, settings); err != nil {
 		log.Error("the waiver registry could not be written: awf does not start", "cause", err)
 		return exitLaunch
