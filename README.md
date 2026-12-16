@@ -70,6 +70,55 @@ A new change name starts with a type and a dash (`build-`, `chore-`, `ci-`, `doc
 
 On nexus, and on a Solo stack with `FORGEJO_URL` set, « Prêt » validates the change in the repository of its card on the forge, at the head of `main`: the chart sets `NEXUS_DASHBOARD_CHANGE_SOURCE` to `forge`, and `compose.yaml` does the same when `FORGEJO_URL` is set. `openspec validate <change> --strict` runs on `openspec/config.yaml`, the folder of the change and the main spec of each capability the change touches, read at one commit. Any repository of the forge works, and a merge of the acceptance with « Fusionner » is seen at once, with no `git pull`. A card whose project has no repository on the forge fails with 422 `no_forge_repository`. On a Solo stack without `FORGEJO_URL`, « Prêt » validates the change in the working copy `NEXUS_DASHBOARD_REPO_DIR`, on the branch checked out there: after a merge of the acceptance, you run `git pull` in that copy, and until then « Prêt » fails with 422 `change_not_valid`.
 
+## Merge gate
+
+A gated project is a project listed in `NEXUS_OPERATOR_GATE_PROJECTS` of the operator, comma-separated: chart value `gate.projects` on nexus, `NEXUS_GATE_PROJECTS` on a Solo stack. On a gated project, the factory is the only path to `main`: a verification run, then an advance of `main` made by the forge account `nexus-gate`. A project that is not listed keeps the merge of the section above, with the project token.
+
+### What « Fusionner » does on a gated project
+
+The card offers « Fusionner » in place of « Accepter », for the drafting branch and for the build branch alike. Only an acceptor can start it: an author listed in `NEXUS_DASHBOARD_ACCEPTORS` (chart value `gate.acceptors`, forge logins, comma-separated), or `local` while `NEXUS_DASHBOARD_SSO` is off. For any other author, the route answers 403 `not_an_acceptor` and no run starts.
+
+1. The dashboard reads the head of the branch and the head of `main`, called `base`. When the branch changes a tooling path, a file under `.awf/` outside `.awf/briefs/` and `.awf/status/`, and `main` does not hold the same content, the route answers 409 `tooling_changed` with the paths and starts no run. Drop those changes from the branch, then click « Fusionner » again.
+2. The run `merge-change` merges `base` into the branch, then runs the `deps` and `test` commands of each hexagon of `.awf/factory.json` read at `base`, in the image `runtime.image` read at `base`. The run holds no model key. Its push container computes the merge again in a new repository, and pushes only when both trees match; otherwise the run fails with `tree_mismatch`.
+3. Once the head of the branch on the forge is the commit the push reported, the item reads `verified`, and the operator fast-forwards `main` to that commit at once, as `nexus-gate`.
+4. When `main` moved during the verification, the dashboard starts a new verification of the same verified commit without a click, 3 times at most per click. Past the third, the card shows `reverification_limit` and offers « Fusionner » again. A commit pushed to the branch after the verification stops the new verification with `branch_moved`, and needs a new click.
+
+« Historique de la porte » on the card lists the gate events of the change, most recent first: each request, refusal, verification and advance, with its time, its commit and its author. It shows the step at which `main` stopped.
+
+Once a project is gated, nobody pushes its `main`, you included: `/flow:accept`, `/flow:archive` and `/flow:sync` run from a workstation fail on the push. Use « Fusionner » on the board instead.
+
+### The account `nexus-gate`
+
+Create the account `nexus-gate` once by hand on the forge, with a token of scope `write:repository` only; the operator never creates it. Store the token:
+
+- on nexus, in the Secret `nexus-gate` of the operator namespace, key `token` (chart value `gate.tokenSecret`); the operator mounts it on `/run/nexus/gate/token`;
+- on a Solo stack, in `<NEXUS_CREDENTIALS_DIR>/nexus-gate-token`, which the operator reads at `/credentials/nexus-gate-token`.
+
+Without the token, a merge of a gated project answers 502 `gate_not_configured`.
+
+To rotate the token, create a new token of `nexus-gate` on the forge, write it into the Secret `nexus-gate` or into the file, then delete the old token on the forge. The operator reads the file at each call: no restart is needed.
+
+### The branch protection
+
+At each start and at the preparation of a project, the operator adds `nexus-gate` as a collaborator of each gated project and protects its default branch: the push allow-list is empty, the merge allow-list holds `nexus-gate` alone, and `apply_to_admins` is set. The forge then rejects every push to `main`, forced or not, from a run, from you and from a forge administrator, and every merge by another account.
+
+To set the protection, the operator needs the admin token of the forge:
+
+- on nexus, both `NEXUS_OPERATOR_ADMIN_TOKEN_FILE` and the admin token of the forge (`NEXUS_OPERATOR_FORGE_ADMIN_TOKEN_FILE`) are set; without one of them, the operator sets no protection;
+- on a Solo stack, the admin token of the forge is in `<NEXUS_CREDENTIALS_DIR>/forge-admin-token`.
+
+Without the protection, the dashboard still requires an acceptor, but `main` stays open to the project token, which every run holds. Before the first « Fusionner » of a gated project, read `GET /repos/<owner>/<repo>/branch_protections/main` on the forge and check that `nexus-gate` is alone in its merge allow-list.
+
+On Forgejo 17.0.1, the protection has one limit: a forge administrator can still delete it (the API answers 204). The operator sets it again at its next start.
+
+### The NetworkPolicy of a gated deployment
+
+On nexus, the dashboard takes the acceptor from the identity header that Traefik sets, and a pod that calls the Service of the dashboard directly can set that header itself. The chart render therefore fails when `gate.projects` is not empty and `dashboard.networkPolicy.enabled` is false: enable it, with its `ingressNamespace`. On a Solo stack, the dashboard publishes its port on `127.0.0.1` only and the run containers sit on another network, so no run reaches it.
+
+### Git versions of the images
+
+The verification merges with the git of the image `runtime.image`, and the push container merges again with the git of the runner image (`nexus-runner` on nexus, `nexus-runner:local` on a Solo stack). On 2026-12-16, both run `git version 2.47.3`. Two versions whose merge strategies differ give a false `tree_mismatch`: the verification fails and `main` does not move. The images derive from `debian:stable-slim`, so a rebuild can change the version: after you rebuild one of them, check that `git --version` gives the same version in both.
+
 ## Model prices
 
 `internal/costs/infrastructure/prices/prices.json` holds the price of each model in euros per million tokens: input, output and cache read, as decimal strings. Each entry is dated: it applies from its `since` date (`YYYY-MM-DD`, 00:00 UTC), and a run is priced with the latest entry of its model on or before its start. To record a change of price, add a new entry for the model with its `since` and its `source` (the provider's price page and the exchange rate used), and keep the old one so that past runs keep their price. The dashboard embeds the file and reads it at startup, so a change ships with the next release. A model absent from the file shows its tokens and reads « prix inconnu », with no amount.
