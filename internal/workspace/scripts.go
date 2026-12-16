@@ -58,6 +58,13 @@ git -C "$REPO_DIR" update-ref ` + BaseRef + ` HEAD`
 // default branch the forge declares, never a detached HEAD, and nothing when the branch holds no commit the forge lacks. It
 // targets REPO_URL, not the remote of the clone, and runs no hook: the workflow can write in .git, and the token is in the
 // environment of the push.
+//
+// With PUSH_ISOLATED=1 (a merge-change run), push calls push_isolated: it fetches PUSH_BRANCH from the clone into a new
+// repository that reads no configuration and runs no hook of the clone, checks that its tree is the merge of
+// PUSH_EXPECTED_HEAD and PUSH_BASE (git merge-tree), pushes a commit it builds from those two alone, and writes one line,
+// status, branch, commit and message separated by tabs, to PUSH_REPORT_FILE, never under REPO_DIR. The workflow merges with
+// the git of runtime.image and push_isolated recomputes the merge with the git of the runner image: both ran git 2.47.3 on
+// 2026-12-16 (task 1.2). Keep them aligned, since two versions can merge differently and give a false tree_mismatch.
 const PushFunctions = `g() { git -C "$REPO_DIR" -c safe.directory='*' "$@"; }
 push_result() {
   printf 'status=%s\nbranch=%s\ncommit=%s\nmessage=%s\n' "$1" "$2" "$3" "$(printf '%s' "$4" | tail -n 5 | tr '\n' ' ')" >"$REPO_DIR/` + PushResultFile + `.tmp"
@@ -65,10 +72,78 @@ push_result() {
   mv "$REPO_DIR/` + PushResultFile + `.tmp" "$REPO_DIR/` + PushResultFile + `"
   printf 'push: %s %s %s %s\n' "$1" "$2" "$3" "$4"
 }
+push_report() {
+  prefix=$(printf '%s\t%s\t%s\t' "$1" "$2" "$3")
+  room=$((4000 - ${#prefix}))
+  [ "$room" -gt 0 ] || room=1
+  msg=$(printf '%s' "$4" | tail -n 5 | tr '\t\n' '  ' | cut -b "1-$room")
+  printf '%s%s\n' "$prefix" "$msg" >"$PUSH_REPORT_FILE"
+  printf 'push: %s %s %s %s\n' "$1" "$2" "$3" "$msg"
+}
+push_isolated() (
+  export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+  gi() { git -C "$tmp" -c core.hooksPath=/dev/null -c credential.helper= -c ` + CredentialHelper + ` "$@"; }
+  if ! head=$(g symbolic-ref -q --short HEAD); then
+    push_report detached "" "" "The run ended on a detached HEAD: nothing is pushed."
+    return 0
+  fi
+  tmp=$(mktemp -d)
+  trap 'rm -rf "$tmp"' EXIT
+  git -C "$tmp" init -q
+  default=$(gi ls-remote --symref "$REPO_URL" HEAD 2>/dev/null | ` + DefaultBranchAwk + `)
+  [ -n "$default" ] || default=main
+  if [ "$head" = "$default" ]; then
+    push_report default_branch "$head" "" "The run ended on the default branch $head: nothing is pushed."
+    return 0
+  fi
+  if [ "$head" != "$PUSH_BRANCH" ]; then
+    push_report failed "$head" "" "The run ended on another branch than the one it verifies."
+    return 0
+  fi
+  if ! out=$(gi -c safe.directory='*' fetch -q --no-tags "$REPO_DIR" "refs/heads/$PUSH_BRANCH" 2>&1); then
+    push_report failed "$PUSH_BRANCH" "" "$out"
+    return 0
+  fi
+  ws=$(gi rev-parse FETCH_HEAD)
+  mismatch="tree_mismatch: the tree of the commit is not the merge of expected_head and base."
+  if ! gi cat-file -e "$PUSH_EXPECTED_HEAD^{commit}" 2>/dev/null || ! gi cat-file -e "$PUSH_BASE^{commit}" 2>/dev/null ||
+    ! want=$(gi merge-tree --write-tree "$PUSH_EXPECTED_HEAD" "$PUSH_BASE" 2>/dev/null) ||
+    [ "$(gi rev-parse "$ws^{tree}")" != "$want" ]; then
+    push_report failed "$PUSH_BRANCH" "" "$mismatch"
+    return 0
+  fi
+  if gi merge-base --is-ancestor "$PUSH_EXPECTED_HEAD" "$PUSH_BASE"; then
+    commit=$PUSH_BASE
+  elif gi merge-base --is-ancestor "$PUSH_BASE" "$PUSH_EXPECTED_HEAD"; then
+    commit=$PUSH_EXPECTED_HEAD
+  else
+    commit=$(GIT_AUTHOR_NAME='Susan verification' GIT_COMMITTER_NAME='Susan verification' \
+      GIT_AUTHOR_EMAIL=verification@susan.invalid GIT_COMMITTER_EMAIL=verification@susan.invalid \
+      GIT_AUTHOR_DATE=$(gi show -s --format=%ad --date=raw "$PUSH_BASE") \
+      GIT_COMMITTER_DATE=$(gi show -s --format=%cd --date=raw "$PUSH_BASE") \
+      gi commit-tree "$want" -p "$PUSH_EXPECTED_HEAD" -p "$PUSH_BASE" -m "Merge the default branch at base (Susan verification)")
+  fi
+  remote=$(gi ls-remote "$REPO_URL" "refs/heads/$PUSH_BRANCH" 2>/dev/null | cut -f 1)
+  if [ "$remote" = "$commit" ]; then
+    push_report unchanged "$PUSH_BRANCH" "$commit" "The branch $PUSH_BRANCH already holds the verified commit: nothing is pushed."
+    return 0
+  fi
+  if out=$(LC_ALL=C gi push --porcelain "$REPO_URL" "$commit:refs/heads/$PUSH_BRANCH" 2>&1); then
+    push_report pushed "$PUSH_BRANCH" "$commit" "The verified commit is on $PUSH_BRANCH."
+  elif printf '%s\n' "$out" | grep -q '^!'; then
+    push_report rejected "$PUSH_BRANCH" "$commit" "$out"
+  else
+    push_report failed "$PUSH_BRANCH" "$commit" "$out"
+  fi
+)
 push() {
   kill "${sleeper:-}" 2>/dev/null
   if [ -n "${pushed:-}" ]; then return 0; fi
   pushed=1
+  if [ "${PUSH_ISOLATED:-}" = 1 ]; then
+    push_isolated
+    return 0
+  fi
   commit=$(g rev-parse HEAD)
   if ! branch=$(g symbolic-ref -q --short HEAD); then
     push_result detached "" "$commit" "The run ended on a detached HEAD: nothing is pushed."
