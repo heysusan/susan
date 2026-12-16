@@ -38,14 +38,17 @@ Entrées :
 |---|---|
 | `branch` | la branche à vérifier, par exemple `change/export-csv` ou `docs/propose-export-csv` |
 | `expected_head` | le commit attendu en tête de la branche, lu sur la forge au lancement |
+| `base` | le commit de la branche par défaut à fusionner, lu sur la forge au lancement |
 
 Étapes, dans l'ordre :
 
 | Étape | Ce qu'elle fait | En cas d'échec |
 |---|---|---|
 | `head` | compare `refs/remotes/origin/<branch>` à `expected_head` | message `HEAD : …`, rien n'est fusionné |
-| `merge` | passe sur `branch` et y fusionne `refs/remotes/origin/<défaut>`, où `<défaut>` vient de `git config nexus.defaultBranch` (`main` sans réglage) | affiche les fichiers en conflit, annule la fusion, message `MERGE : …` |
-| `test` | pour chaque hexagone de `.awf/factory.json`, lance `deps` quand la clé existe, puis `tdd-gate.sh green <hexagone>` | ramène la branche à `expected_head` par `git reset --hard`, message `TEST : …` |
+| `merge` | passe sur `branch` et y fusionne le commit `base`, même si la branche par défaut a bougé depuis | affiche les fichiers en conflit, annule la fusion, message `MERGE : …` |
+| `test` | lit `.awf/factory.json` du commit `base` par `git show`, puis, pour chaque hexagone, lance `deps` quand la clé existe et sa commande `test` par `bash -c` | ramène la branche à `expected_head` par `git reset --hard`, message `TEST : …` ; c'est aussi le cas quand `base` n'a pas de `.awf/factory.json` ou qu'un hexagone n'y a pas de commande `test` |
+
+Les commandes `deps` et `test` viennent de `base`, jamais de la branche vérifiée : une branche qui change sa commande `test` dans `.awf/factory.json` ne change pas ce que lance sa vérification. Le changement prend effet une fois la branche fusionnée dans la branche par défaut.
 
 Terminaux : `done` (code 0) après `test`, avec le commit de fusion en tête de `branch` ; chaque étape en échec se termine avec le code 1 et son message. Dans ce cas la branche reste à `expected_head`, et l'espace de travail ne pousse aucun commit nouveau. Le nom de l'étape en échec donne la cause.
 
