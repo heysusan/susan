@@ -1136,12 +1136,14 @@ export interface components {
              * @description Stable machine-readable code.
              * @enum {string}
              */
-            code: "run_not_found" | "invalid_request" | "internal_error" | "server_not_found" | "invalid_server_name" | "invalid_server_url" | "server_name_taken" | "server_url_taken" | "workflow_not_found" | "run_has_no_server" | "server_not_registered" | "server_unreachable" | "item_not_found" | "invalid_item" | "request_not_found" | "invalid_ask" | "request_already_answered" | "resume_failed" | "request_not_answered" | "not_in_backlog" | "change_not_valid" | "change_missing" | "no_forge_repository" | "human_only" | "agent_type_forbidden" | "agent_cap_reached" | "unauthorized" | "invalid_webhook" | "state_not_found" | "run_not_started" | "unknown_status" | "cross_site_request" | "sign_in_required" | "route_not_relayed" | "operator_unreachable" | "operator_unauthorized" | "item_ambiguous" | "item_mismatch" | "invalid_month" | "run_finished" | "missing_parameter" | "run_active" | "project_already_set" | "item_closed" | "invalid_cursor" | "invalid_filter" | "milestone_unknown" | "repository_not_found" | "forge_unreachable" | "readiness_unavailable" | "preparation_outdated" | "preparation_refused" | "pull_request_not_ready" | "pull_request_refused" | "pull_requests_unavailable" | "budget_exhausted" | "budget_unreadable" | "budget_invalid" | "project_unknown" | "operator_refused" | "nothing_to_merge" | "forge_unavailable" | "change_name_untyped" | "review_not_found" | "review_unreadable" | "invalid_waiver" | "reserved_input";
+            code: "run_not_found" | "invalid_request" | "internal_error" | "server_not_found" | "invalid_server_name" | "invalid_server_url" | "server_name_taken" | "server_url_taken" | "workflow_not_found" | "run_has_no_server" | "server_not_registered" | "server_unreachable" | "item_not_found" | "invalid_item" | "request_not_found" | "invalid_ask" | "request_already_answered" | "resume_failed" | "request_not_answered" | "not_in_backlog" | "change_not_valid" | "change_missing" | "no_forge_repository" | "human_only" | "agent_type_forbidden" | "agent_cap_reached" | "unauthorized" | "invalid_webhook" | "state_not_found" | "run_not_started" | "unknown_status" | "cross_site_request" | "sign_in_required" | "route_not_relayed" | "operator_unreachable" | "operator_unauthorized" | "item_ambiguous" | "item_mismatch" | "invalid_month" | "run_finished" | "missing_parameter" | "run_active" | "project_already_set" | "item_closed" | "invalid_cursor" | "invalid_filter" | "milestone_unknown" | "repository_not_found" | "forge_unreachable" | "readiness_unavailable" | "preparation_outdated" | "preparation_refused" | "pull_request_not_ready" | "pull_request_refused" | "pull_requests_unavailable" | "budget_exhausted" | "budget_unreadable" | "budget_invalid" | "project_unknown" | "operator_refused" | "nothing_to_merge" | "forge_unavailable" | "change_name_untyped" | "review_not_found" | "review_unreadable" | "invalid_waiver" | "reserved_input" | "tooling_changed" | "not_an_acceptor";
             detail?: string;
             /** @description The field of the body that breaks the rules, present with the code invalid_waiver. */
             field?: string;
             /** @description Identifiers of the items that carry the change, present with the code item_ambiguous. */
             items?: string[];
+            /** @description Tooling paths that the branch changes, present with the code tooling_changed. */
+            paths?: string[];
             /** @description Identifier of the run, present with `run_not_started` when the run started and then could not be linked to its item. */
             run?: string;
             /** @description Agent ticket cap of the sprint, present with the code agent_cap_reached. */
@@ -2861,7 +2863,7 @@ export interface operations {
                     "application/json": components["schemas"]["StartedRun"];
                 };
             };
-            /** @description A browser sends the request from another site (`cross_site_request`), or the request is off a loopback host while the dashboard is not behind the sign-in (`sign_in_required`). */
+            /** @description A browser sends the request from another site (`cross_site_request`), the request is off a loopback host while the dashboard is not behind the sign-in, or the request names no author on an item of a gated project (`sign_in_required`), or the author is not an acceptor of the gated project (`not_an_acceptor`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -2879,7 +2881,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description No branch of the item waits for a merge, or the forge does not list it (`nothing_to_merge`), or the last run of the item is still active (`run_active`). */
+            /** @description No branch of the item waits for a merge, or the forge does not list it (`nothing_to_merge`), the last run of the item is still active (`run_active`), or the branch changes tooling paths, listed in `paths` (`tooling_changed`). */
             409: {
                 headers: {
                     [name: string]: unknown;

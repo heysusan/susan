@@ -10,7 +10,9 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -357,9 +359,13 @@ func (s *Server) StartItemRun(ctx context.Context, req StartItemRunRequestObject
 	return StartItemRun201JSONResponse(StartedRun{RunId: string(run)}), nil
 }
 
-// MergeItem starts the merge run of the branch of an item that waits for a merge.
+// MergeItem starts the merge run of the branch of an item that waits for a merge, under the author of the request.
 func (s *Server) MergeItem(ctx context.Context, req MergeItemRequestObject) (MergeItemResponseObject, error) {
-	v, err := s.svc.StartMerge(ctx, domain.ItemID(req.Id), "", false)
+	author := ""
+	if r, _ := ctx.Value(requestKey{}).(*http.Request); r != nil {
+		author = s.requestAuthor(r)
+	}
+	v, err := s.svc.StartMerge(ctx, domain.ItemID(req.Id), author, author != "")
 	if err != nil {
 		return nil, err
 	}
@@ -715,6 +721,9 @@ func problemFor(err error) (Problem, bool) {
 		badWaiver    *domain.InvalidWaiverError
 		noWaiverItem *application.WaiverChangeMissingError
 		reserved     *application.ReservedInputError
+		tooling      *application.ToolingChangedError
+		notAcceptor  *application.NotAnAcceptorError
+		noAuthor     *application.AuthorMissingError
 	)
 	switch {
 	case errors.As(err, &budget):
@@ -745,6 +754,15 @@ func problemFor(err error) (Problem, bool) {
 		return problem(409, "run-finished", "Run already ended", ProblemCodeRunFinished, "The run ended before the cancellation. Nothing was stopped."), true
 	case errors.As(err, &active):
 		return problem(409, "run-active", "Run still active", ProblemCodeRunActive, "A run of this item is still active. Wait for its end, or cancel it from its page."), true
+	case errors.As(err, &tooling):
+		p := problem(409, "tooling-changed", "Tooling changed", ProblemCodeToolingChanged, "The branch changes tooling paths of the factory, listed in paths, so the factory does not verify it. No run was started. Take these paths out of the branch, or merge it by hand on the forge.")
+		paths := slices.Clone(tooling.Paths)
+		p.Paths = &paths
+		return p, true
+	case errors.As(err, &notAcceptor):
+		return problem(403, "not-an-acceptor", "Not an acceptor", ProblemCodeNotAnAcceptor, "The author of the request is not an acceptor of this gated project. No run was started. Ask an acceptor listed in NEXUS_DASHBOARD_ACCEPTORS to post the merge."), true
+	case errors.As(err, &noAuthor):
+		return problem(403, "sign-in-required", "Sign-in required", ProblemCodeSignInRequired, "The merge of an item of a gated project needs an author. No run was started. Sign in through the Forgejo sign-in, or open the dashboard on localhost, then post the merge again."), true
 	case errors.As(err, &nothing):
 		return problem(409, "nothing-to-merge", "Nothing to merge", ProblemCodeNothingToMerge, "No branch of this item waits for a merge, or the forge does not list it. No run was started. Check the progress of the change on its card."), true
 	case errors.As(err, &forgeDown):
@@ -978,3 +996,32 @@ func writeProblem(w http.ResponseWriter, p Problem) {
 }
 
 func asError[T error](err error, target *T) bool { return errors.As(err, target) }
+
+// requestAuthor is the author of a request (rule Author of a remark): the trimmed X-Auth-Request-Preferred-Username
+// when the sign-in is on, otherwise local on a loopback host, reached from a loopback address when the sign-in is on,
+// otherwise "" (no author).
+func (s *Server) requestAuthor(r *http.Request) string {
+	sso := s.svc.Settings.SSO
+	if name := strings.TrimSpace(r.Header.Get("X-Auth-Request-Preferred-Username")); sso && name != "" {
+		return name
+	}
+	if !loopback(r.Host) || (sso && !loopback(r.RemoteAddr)) {
+		return ""
+	}
+	return "local"
+}
+
+// loopback reports whether the host of addr, with or without a port, is localhost, a name under .localhost or a
+// loopback address.
+func loopback(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		host = addr // no port
+	}
+	host = strings.ToLower(strings.Trim(host, "[]"))
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}

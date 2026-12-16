@@ -36,20 +36,27 @@ func (h *heads) Head(_ context.Context, _, branch string) (string, bool, error) 
 }
 
 // gate is a fake GateReader whose heads are those of heads, whose default branch main is at ba5e001, and whose branches
-// change no tooling path.
-type gate struct{ *heads }
+// change the tooling paths of tooling (none when it is nil).
+type gate struct {
+	*heads
+	tooling []string
+}
 
 func (gate) DefaultHead(context.Context, string) (string, string, error) {
 	return "main", "ba5e001", nil
 }
 
-func (gate) Tooling(context.Context, string, string, string) ([]string, error) { return nil, nil }
+func (g *gate) Tooling(context.Context, string, string, string) ([]string, error) {
+	return g.tooling, nil
+}
 
 type mergeRig struct {
 	*rig
-	op    *operator
-	heads *heads
-	item  string
+	op      *operator
+	heads   *heads
+	gate    *gate
+	handler http.Handler
+	item    string
 }
 
 // newMergeRig serves the handler of newRig with a recording operator, the fake heads of docs/propose-export-csv and
@@ -62,19 +69,21 @@ func newMergeRig(t *testing.T, evidence domain.Evidence, progress application.Ch
 	h := &heads{shas: map[string]string{"docs/propose-export-csv": "d0c5000", "change/export-csv": "c0ffee1"}}
 	links := r.store.Links()
 	r.svc.Runs, r.svc.Links, r.svc.MergeRecords, r.svc.BranchHeads = op, links, links, h
-	r.svc.GateEvents, r.svc.GateReader = links, gate{h}
+	g := &gate{heads: h}
+	r.svc.GateEvents, r.svc.GateReader = links, g
 	r.svc.Facts = evidenceFacts{evidence}
 	r.svc.Progress = &progressReader{progress: progress}
 	server := httpapi.NewServer(r.svc, tokens{}, r.relay, slog.New(slog.NewTextHandler(r.logs, nil)))
 	server.LocalWrites = local
-	r.srv = httptest.NewServer(server.Handler())
+	handler := server.Handler()
+	r.srv = httptest.NewServer(handler)
 	t.Cleanup(r.srv.Close)
 	v, err := r.svc.CreateItem(context.Background(), application.NewItem{Type: domain.Task, Title: "Export CSV", Priority: domain.P1, Project: "susan", Change: "export-csv"},
 		domain.Creator{Kind: domain.Human, Name: "dashboard"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &mergeRig{rig: r, op: op, heads: h, item: string(v.Item.ID())}
+	return &mergeRig{rig: r, op: op, heads: h, gate: g, handler: handler, item: string(v.Item.ID())}
 }
 
 func (r *mergeRig) wantNoStart(t *testing.T) {
@@ -203,5 +212,98 @@ func TestMergeRoute(t *testing.T) {
 			t.Errorf("lastMerge = %v, want the run r0, the branch change/export-csv and conflict: %s", last, body)
 		}
 		assertMatches(t, "/components/schemas/Item", body)
+	})
+}
+
+// fromAddress sends the request on host from the remote address addr, without the headers of a browser.
+func (r *mergeRig) fromAddress(host, addr, method, path string) (int, []byte) {
+	req := httptest.NewRequest(method, path, nil)
+	req.Host, req.RemoteAddr = host, addr
+	rec := httptest.NewRecorder()
+	r.handler.ServeHTTP(rec, req)
+	return rec.Code, rec.Body.Bytes()
+}
+
+// gateEvents gives the gate events of susan/export-csv.
+func (r *mergeRig) gateEvents(t *testing.T) []domain.GateEvent {
+	t.Helper()
+	events, err := r.store.Links().Stream(context.Background(), domain.GateStream("susan", "export-csv"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return events
+}
+
+// gated makes susan a gated project whose only acceptor is alice, on a dashboard behind the sign-in.
+func (r *mergeRig) gated() {
+	r.svc.Gated = func(project string) bool { return project == "susan" }
+	r.svc.Settings.Acceptors, r.svc.Settings.SSO = []string{"alice"}, true
+}
+
+// Spec branch-merge « No verification of a branch that changes its tooling paths »; dashboard-api « Acceptor of the
+// merge of a gated project », « Merge route of an item ».
+func TestMergeRouteGate(t *testing.T) {
+	backlogAccepted := mergeProgress(0, 12, application.PlaceBranch, application.PlaceNone)
+	const user = "X-Auth-Request-Preferred-Username"
+
+	t.Run("Branch adds a workflow: 409 tooling_changed naming the path, and no start", func(t *testing.T) {
+		r := newMergeRig(t, domain.Evidence{}, backlogAccepted, nil)
+		r.gate.tooling = []string{".awf/workflows/merge-change.yaml"}
+
+		status, body := r.onHost(t, workstation, "POST", "/items/"+r.item+"/merge", nil)
+
+		p := problemOf(t, status, body, 409, "tooling_changed")
+		if paths, _ := p["paths"].([]any); len(paths) != 1 || paths[0] != ".awf/workflows/merge-change.yaml" {
+			t.Errorf("paths = %v, want [.awf/workflows/merge-change.yaml]: %s", p["paths"], body)
+		}
+		r.wantNoStart(t)
+	})
+
+	t.Run("Merge posted by a non-acceptor: bob behind the sign-in gets 403 not_an_acceptor, no run and no event", func(t *testing.T) {
+		r := newMergeRig(t, domain.Evidence{}, backlogAccepted, nil)
+		r.gated()
+
+		status, body := r.onHost(t, ingress, "POST", "/items/"+r.item+"/merge", nil, user, "bob")
+
+		problemOf(t, status, body, 403, "not_an_acceptor")
+		r.wantNoStart(t)
+		if events := r.gateEvents(t); len(events) != 0 {
+			t.Errorf("gate events = %+v, want none", events)
+		}
+	})
+
+	t.Run("Local author behind the sign-in: a loopback request without the header gets 403 not_an_acceptor and no run", func(t *testing.T) {
+		r := newMergeRig(t, domain.Evidence{}, backlogAccepted, nil)
+		r.gated()
+
+		status, body := r.fromAddress(workstation, "127.0.0.1:41000", "POST", "/items/"+r.item+"/merge")
+
+		problemOf(t, status, body, 403, "not_an_acceptor")
+		r.wantNoStart(t)
+	})
+
+	t.Run("Request without an author: another address without the header gets 403 sign_in_required and no run", func(t *testing.T) {
+		r := newMergeRig(t, domain.Evidence{}, backlogAccepted, nil)
+		r.gated()
+
+		status, body := r.fromAddress(workstation, "10.1.2.3:41000", "POST", "/items/"+r.item+"/merge")
+
+		problemOf(t, status, body, 403, "sign_in_required")
+		r.wantNoStart(t)
+	})
+
+	t.Run("Merge posted by an acceptor: verification_requested carries the author of the sign-in header", func(t *testing.T) {
+		r := newMergeRig(t, domain.Evidence{}, backlogAccepted, nil)
+		r.gated()
+
+		status, body := r.onHost(t, ingress, "POST", "/items/"+r.item+"/merge", nil, user, "alice")
+
+		if status != 201 {
+			t.Fatalf("POST /items/%s/merge: %d %s, want 201", r.item, status, body)
+		}
+		events := r.gateEvents(t)
+		if len(events) != 1 || events[0].Type != domain.VerificationRequested || events[0].Author != "alice" {
+			t.Errorf("gate events = %+v, want one verification_requested by alice", events)
+		}
 	})
 }

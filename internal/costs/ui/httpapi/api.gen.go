@@ -68,6 +68,7 @@ const (
 	ProblemCodeMilestoneUnknown        ProblemCode = "milestone_unknown"
 	ProblemCodeMissingParameter        ProblemCode = "missing_parameter"
 	ProblemCodeNoForgeRepository       ProblemCode = "no_forge_repository"
+	ProblemCodeNotAnAcceptor           ProblemCode = "not_an_acceptor"
 	ProblemCodeNotInBacklog            ProblemCode = "not_in_backlog"
 	ProblemCodeNothingToMerge          ProblemCode = "nothing_to_merge"
 	ProblemCodeOperatorRefused         ProblemCode = "operator_refused"
@@ -102,6 +103,7 @@ const (
 	ProblemCodeServerUrlTaken          ProblemCode = "server_url_taken"
 	ProblemCodeSignInRequired          ProblemCode = "sign_in_required"
 	ProblemCodeStateNotFound           ProblemCode = "state_not_found"
+	ProblemCodeToolingChanged          ProblemCode = "tooling_changed"
 	ProblemCodeUnauthorized            ProblemCode = "unauthorized"
 	ProblemCodeUnknownStatus           ProblemCode = "unknown_status"
 	ProblemCodeWorkflowNotFound        ProblemCode = "workflow_not_found"
@@ -170,6 +172,8 @@ func (e ProblemCode) Valid() bool {
 		return true
 	case ProblemCodeNoForgeRepository:
 		return true
+	case ProblemCodeNotAnAcceptor:
+		return true
 	case ProblemCodeNotInBacklog:
 		return true
 	case ProblemCodeNothingToMerge:
@@ -237,6 +241,8 @@ func (e ProblemCode) Valid() bool {
 	case ProblemCodeSignInRequired:
 		return true
 	case ProblemCodeStateNotFound:
+		return true
+	case ProblemCodeToolingChanged:
 		return true
 	case ProblemCodeUnauthorized:
 		return true
@@ -329,6 +335,9 @@ type Problem struct {
 
 	// Items Identifiers of the items that carry the change, present with the code item_ambiguous.
 	Items *[]string `json:"items,omitempty"`
+
+	// Paths Tooling paths that the branch changes, present with the code tooling_changed.
+	Paths *[]string `json:"paths,omitempty"`
 
 	// Refusal Why the run was not started, present with `run_not_started` and `resume_failed`: what the operator said in its error document, or what the dashboard found when it read the repository of the project. `title` and `hint` are for the person who starts the run. Also present with the codes of the budget routes when the operator answered with its error document, with the problems of the readiness and of the preparation of a repository (`repository_not_found`, `forge_unreachable`, `readiness_unavailable`, `preparation_outdated`, `preparation_refused`) and of the opening of a pull request (`pull_request_not_ready`, `pull_request_refused`, `pull_requests_unavailable`), with the codes `repository_unreadable`, `forge_access_denied`, `forge_unreachable`, `factory_runtime_file_too_large`, `readiness_unavailable`, `preparation_outdated`, `preparation_unanswered` and those of the operator route of the preparation.
 	Refusal *struct {
