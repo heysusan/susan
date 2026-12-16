@@ -166,6 +166,7 @@ const (
 	ForgeCallUser         ForgeCall = "user"         // read the account of the operator, committer of a preparation
 	ForgeCallBranch       ForgeCall = "branch"       // read the head branch of a pull request
 	ForgeCallCompare      ForgeCall = "compare"      // compare the head branch of a pull request with its base
+	ForgeCallProtection   ForgeCall = "protection"   // read, create or update the protection of a branch
 	ForgeCallPull         ForgeCall = "pull"         // list or open the pull requests of a repository
 )
 
@@ -268,3 +269,9 @@ type GateNotConfiguredError struct{ Err error }
 
 func (*GateNotConfiguredError) Error() string   { return "The gate account is not configured." }
 func (e *GateNotConfiguredError) Unwrap() error { return e.Err }
+
+// DefaultBranchMissingError means the forge gives no default branch for the repository: it does not hold it, or the
+// repository is empty. The gate cannot protect a branch it cannot name.
+type DefaultBranchMissingError struct{ Repository string }
+
+func (*DefaultBranchMissingError) Error() string { return "The repository has no default branch." }

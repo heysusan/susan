@@ -1,5 +1,14 @@
 package forgejo
 
+import (
+	"context"
+	"net/http"
+	"net/url"
+	"slices"
+
+	"github.com/gplanchat/susan/internal/operator/application"
+)
+
 // Observations of task 1.1 (change feat-factory-brain-emergence), made on 2026-12-16 against a local Forgejo 17.0.1
 // (GET /api/v1/version: {"version":"17.0.1+gitea-1.22.0"}, image codeberg.org/forgejo/forgejo:17.0.1). Accounts: an
 // admin (site administrator and owner of the scratch repository), nexus-park (collaborator with write access, token of
@@ -65,3 +74,65 @@ package forgejo
 //   - No paging: "page" and "limit" are ignored, and the API description lists only "verification" and
 //     "files" as query parameters. "files=false" gives "files":[]. No cap seen: a branch of 63 commits and 1262 files
 //     gives 63 commits and 1262 entries, one of 300 commits gives 300 commits.
+
+// protection holds the fields of a branch protection that the gate sets, as Forgejo reads and writes them.
+type protection struct {
+	RuleName             string   `json:"rule_name,omitempty"`
+	EnablePush           bool     `json:"enable_push"`
+	EnablePushWhitelist  bool     `json:"enable_push_whitelist"`
+	PushWhitelist        []string `json:"push_whitelist_usernames"`
+	EnableMergeWhitelist bool     `json:"enable_merge_whitelist"`
+	MergeWhitelist       []string `json:"merge_whitelist_usernames"`
+	BlockOnOutdated      bool     `json:"block_on_outdated_branch"`
+	ApplyToAdmins        bool     `json:"apply_to_admins"`
+}
+
+func (p protection) same(o protection) bool {
+	return p.EnablePush == o.EnablePush && p.EnablePushWhitelist == o.EnablePushWhitelist &&
+		slices.Equal(p.PushWhitelist, o.PushWhitelist) && p.EnableMergeWhitelist == o.EnableMergeWhitelist &&
+		slices.Equal(p.MergeWhitelist, o.MergeWhitelist) && p.BlockOnOutdated == o.BlockOnOutdated &&
+		p.ApplyToAdmins == o.ApplyToAdmins
+}
+
+// ProtectBranch protects branch of the repository "owner/name": push allow-list empty, merge allow-list merger alone,
+// applied to administrators. It writes nothing when the protection already holds these values.
+func (a *Admin) ProtectBranch(ctx context.Context, repository, branch, merger string) error {
+	want := protection{
+		RuleName: branch, EnablePush: true, EnablePushWhitelist: true, PushWhitelist: []string{},
+		EnableMergeWhitelist: true, MergeWhitelist: []string{merger}, ApplyToAdmins: true,
+	}
+	path := "/repos/" + escapeRepository(repository) + "/branch_protections"
+	var got protection
+	status, err := a.call(ctx, "protection", http.MethodGet, path+"/"+url.PathEscape(branch), nil, &got)
+	if err == nil && status == http.StatusNotFound {
+		status, err = a.call(ctx, "protection", http.MethodPost, path, want, nil)
+		return expect("protection", status, err, http.StatusCreated)
+	}
+	if err := expect("protection", status, err, http.StatusOK); err != nil {
+		return err
+	}
+	if got.same(want) {
+		return nil
+	}
+	status, err = a.call(ctx, "protection", http.MethodPatch, path+"/"+url.PathEscape(branch), want, nil)
+	return expect("protection", status, err, http.StatusOK)
+}
+
+// DefaultBranch reads default_branch of the repository "owner/name" with the admin token. A repository the forge does
+// not hold (404), or one without a default branch, gives DefaultBranchMissingError.
+func (a *Admin) DefaultBranch(ctx context.Context, repository string) (string, error) {
+	var repo struct {
+		DefaultBranch string `json:"default_branch"`
+	}
+	status, err := a.call(ctx, "repository", http.MethodGet, "/repos/"+escapeRepository(repository), nil, &repo)
+	if err == nil && status == http.StatusNotFound {
+		return "", &application.DefaultBranchMissingError{Repository: repository}
+	}
+	if err := expect("repository", status, err, http.StatusOK); err != nil {
+		return "", err
+	}
+	if repo.DefaultBranch == "" {
+		return "", &application.DefaultBranchMissingError{Repository: repository}
+	}
+	return repo.DefaultBranch, nil
+}
