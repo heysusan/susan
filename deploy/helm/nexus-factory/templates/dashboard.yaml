@@ -132,6 +132,8 @@ spec:
             # « Prêt » validates the change in the repository of the item on the forge, at the head of main, whatever the
             # repository: a change accepted after the start of the pod is seen without a restart.
             - { name: NEXUS_DASHBOARD_CHANGE_SOURCE, value: forge }
+            # Accounts allowed to post the merge of a gated project.
+            - { name: NEXUS_DASHBOARD_ACCEPTORS, value: {{ .Values.gate.acceptors | default "" | quote }} }
             {{- with .Values.dashboard.costs }}
             {{- if hasKey . "coreHourEur" }}
             - { name: NEXUS_DASHBOARD_CORE_HOUR_EUR, value: {{ .coreHourEur | toString | quote }} }
@@ -193,6 +195,9 @@ spec:
 {{- $ingress := dict "ctx" . "name" "nexus-dashboard" "ns" $ns "host" (printf "dashboard.%s" .Values.domain) "service" "nexus-dashboard" "port" 8090 }}
 {{- if .Values.sso.enabled }}{{ $_ := set $ingress "middlewares" (printf "%s-dashboard-auth@kubernetescrd" $ns) }}{{ end }}
 {{ include "nexus.ingress" $ingress }}
+{{- if and .Values.gate.projects (not .Values.dashboard.networkPolicy.enabled) }}
+{{- fail "gate.projects requires dashboard.networkPolicy.enabled: a gated project trusts the identity header of the merge, which any pod of the cluster could forge without the policy. Set dashboard.networkPolicy.enabled to true and dashboard.networkPolicy.ingressNamespace, or leave gate.projects empty." }}
+{{- end }}
 {{- with .Values.dashboard.networkPolicy }}{{ if .enabled }}
 ---
 # Port 8090 of the dashboard pod accepts the ingress controller and the operator only. Any other pod of the cluster that

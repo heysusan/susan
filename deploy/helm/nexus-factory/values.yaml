@@ -97,6 +97,14 @@ dashboard:
     enabled: false
     ingressNamespace: ""
 
+# Merge gate of the projects. projects: the gated projects, comma-separated; only the operator receives them, and their
+# merge goes through the token of the Secret nexus-gate (key token), which an administrator creates. A gated project
+# requires dashboard.networkPolicy.enabled, since the dashboard then trusts the identity header of the merge request.
+# acceptors: the accounts allowed to post the merge of a gated project, comma-separated.
+gate:
+  projects: ""
+  acceptors: ""
+
 operator:
   replicas: 2
   # Registry where the nodes pull the image a project declares for its agent (runtime.image): its name in image references

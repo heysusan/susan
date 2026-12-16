@@ -282,6 +282,9 @@ spec:
             - { name: NEXUS_OPERATOR_REGISTRY, value: {{ .name | quote }} }
             - { name: NEXUS_OPERATOR_REGISTRY_URL, value: {{ .url | quote }} }
             {{- end }}{{ end }}
+            # Merge gate: token of the gate account (Secret nexus-gate, optional) and the gated projects.
+            - { name: NEXUS_OPERATOR_GATE_TOKEN_FILE, value: /run/nexus/gate/token }
+            - { name: NEXUS_OPERATOR_GATE_PROJECTS, value: {{ .Values.gate.projects | default "" | quote }} }
             {{- with .Values.dashboard.costs }}
             {{- if hasKey . "coreHourEur" }}
             - { name: NEXUS_OPERATOR_CORE_HOUR_EUR, value: {{ .coreHourEur | toString | quote }} }
@@ -302,6 +305,7 @@ spec:
             - { name: api, mountPath: /run/nexus/api, readOnly: true }
             - { name: admin, mountPath: /run/nexus/admin, readOnly: true }
             - { name: forge, mountPath: /run/nexus/forge, readOnly: true }
+            - { name: gate, mountPath: /run/nexus/gate, readOnly: true }
             - { name: tmp, mountPath: /tmp }
       volumes:
         - { name: grpc, secret: { secretName: nexus-operator-grpc } }
@@ -314,6 +318,8 @@ spec:
               - secret: { name: nexus-operator-api-token, items: [{ key: token, path: token }] }
         - { name: admin, secret: { secretName: nexus-operator-admin-token, items: [{ key: token, path: token }] } }
         - { name: forge, secret: { secretName: nexus-operator-forge, items: [{ key: token, path: token }] } }
+        # Created by an administrator; until then a gated project answers gate_not_configured.
+        - { name: gate, secret: { secretName: nexus-gate, optional: true } }
         - { name: tmp, emptyDir: {} }
 ---
 # Point d'entrée des agents : seul le port du flux gRPC est exposé.

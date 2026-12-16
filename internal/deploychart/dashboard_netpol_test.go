@@ -2,9 +2,11 @@ package deploychart_test
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -87,4 +89,57 @@ func TestTheDashboardPolicyWithoutIngressNamespaceFailsTheRender(t *testing.T) {
 	if _, err := deploychart.Render(chart, filepath.Join(chart, "values.yaml"), values); err == nil {
 		t.Error("Render succeeded with an enabled policy and no ingress namespace, want a failure")
 	}
+}
+
+// A gated project trusts the identity header of the merge: without the policy, a pod of the cluster could forge it.
+// Scenarios « Gated project without the NetworkPolicy » and « Request with a forged identity header from an agent
+// namespace » (spec dashboard-api, « Acceptor of the merge of a gated project »).
+func TestAGatedProjectNeedsTheNetworkPolicy(t *testing.T) {
+	t.Run("a gated project without the policy fails the render and names the value to set", func(t *testing.T) {
+		values := filepath.Join(t.TempDir(), "values-gate.yaml")
+		if err := os.WriteFile(values, []byte("gate:\n  projects: susan\ndashboard:\n  networkPolicy:\n    enabled: false\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := deploychart.Render(chart, filepath.Join(chart, "values.yaml"), values)
+		if err == nil {
+			t.Fatal("Render succeeded with a gated project and no NetworkPolicy, want a failure")
+		}
+		named := false
+		for e := err; e != nil; e = errors.Unwrap(e) {
+			if strings.Contains(e.Error(), "dashboard.networkPolicy.enabled") {
+				named = true
+			}
+		}
+		if !named {
+			t.Errorf("Render error %v does not name dashboard.networkPolicy.enabled", err)
+		}
+	})
+
+	t.Run("a gated project with the policy renders it for the ingress namespace and the operator only", func(t *testing.T) {
+		values := filepath.Join(t.TempDir(), "values-gate.yaml")
+		if err := os.WriteFile(values, []byte("gate:\n  projects: susan\ndashboard:\n  networkPolicy:\n    enabled: true\n    ingressNamespace: ingress\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		objects, err := deploychart.Render(chart, filepath.Join(chart, "values.yaml"), values)
+		if err != nil {
+			t.Fatalf("Render = %v", err)
+		}
+		policy := find(objects, "NetworkPolicy", "nexus-dashboard")
+		if policy == nil {
+			t.Fatal("no NetworkPolicy nexus-dashboard for a gated project")
+		}
+		ingress, _, _ := unstructured.NestedSlice(policy.Object, "spec", "ingress")
+		want := []any{map[string]any{
+			"from": []any{
+				map[string]any{"namespaceSelector": map[string]any{"matchLabels": map[string]any{"kubernetes.io/metadata.name": "ingress"}}},
+				map[string]any{"podSelector": map[string]any{"matchLabels": map[string]any{"app.kubernetes.io/name": "nexus-operator"}}},
+			},
+			"ports": []any{map[string]any{"protocol": "TCP", "port": 8090}},
+		}}
+		got, _ := json.Marshal(ingress)
+		wanted, _ := json.Marshal(want)
+		if string(got) != string(wanted) {
+			t.Errorf("ingress =\n%s\nwant\n%s", got, wanted)
+		}
+	})
 }

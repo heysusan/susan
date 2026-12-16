@@ -762,3 +762,132 @@ func TestTheNexusctlFixtureEncodingIsDeterministic(t *testing.T) {
 		t.Error("two renders of the chart give two different fixtures: the projection keeps a random value")
 	}
 }
+
+// writeValues writes a values file in a temporary folder and returns its path.
+func writeValues(t *testing.T, name, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// deploymentPodSpec returns the pod spec of the named Deployment.
+func deploymentPodSpec(t *testing.T, objects []unstructured.Unstructured, name string) map[string]any {
+	t.Helper()
+	d := find(objects, "Deployment", name)
+	if d == nil {
+		t.Fatalf("no Deployment %s in the rendering", name)
+	}
+	spec, _, _ := unstructured.NestedMap(d.Object, "spec", "template", "spec")
+	return spec
+}
+
+// The operator reads the token of the gate from the Secret nexus-gate, which may not exist yet: the volume is optional,
+// and a gated project then answers gate_not_configured. Only the operator knows the gated projects (spec dashboard-api,
+// « Acceptor of the merge of a gated project »).
+func TestTheOperatorMountsTheGateToken(t *testing.T) {
+	t.Run("the operator mounts the Secret nexus-gate read-only and points at its token", func(t *testing.T) {
+		pod := deploymentPodSpec(t, render(t), "nexus-operator")
+		volumeName := ""
+		for _, v := range pod["volumes"].([]any) {
+			volume := v.(map[string]any)
+			secret, ok := volume["secret"].(map[string]any)
+			if !ok || secret["secretName"] != "nexus-gate" {
+				continue
+			}
+			volumeName = volume["name"].(string)
+			if secret["optional"] != true {
+				t.Errorf("volume %s of the Secret nexus-gate: optional = %v, want true", volumeName, secret["optional"])
+			}
+		}
+		if volumeName == "" {
+			t.Fatal("no volume of the Secret nexus-gate in the operator pod")
+		}
+		container := pod["containers"].([]any)[0].(map[string]any)
+		mounted := false
+		for _, m := range container["volumeMounts"].([]any) {
+			mount := m.(map[string]any)
+			if mount["name"] != volumeName {
+				continue
+			}
+			mounted = true
+			if mount["readOnly"] != true {
+				t.Errorf("mount of %s: readOnly = %v, want true", volumeName, mount["readOnly"])
+			}
+			if mount["mountPath"] != "/run/nexus/gate" {
+				t.Errorf("mount of %s: mountPath = %v, want /run/nexus/gate", volumeName, mount["mountPath"])
+			}
+		}
+		if !mounted {
+			t.Errorf("the operator container does not mount the volume %s", volumeName)
+		}
+		env := deploymentEnv(t, render(t), "nexus-operator")
+		if got := env["NEXUS_OPERATOR_GATE_TOKEN_FILE"]; got != "/run/nexus/gate/token" {
+			t.Errorf("NEXUS_OPERATOR_GATE_TOKEN_FILE = %v, want /run/nexus/gate/token", got)
+		}
+	})
+
+	t.Run("the gated projects are empty by default", func(t *testing.T) {
+		env := deploymentEnv(t, render(t), "nexus-operator")
+		got, ok := env["NEXUS_OPERATOR_GATE_PROJECTS"]
+		if !ok || (got != "" && got != nil) {
+			t.Errorf("NEXUS_OPERATOR_GATE_PROJECTS = %v (present %v), want an empty value", got, ok)
+		}
+	})
+
+	t.Run("gate.projects reaches the operator", func(t *testing.T) {
+		values := writeValues(t, "values-gate.yaml",
+			"gate:\n  projects: susan\ndashboard:\n  networkPolicy:\n    enabled: true\n    ingressNamespace: ingress\n")
+		env := deploymentEnv(t, render(t, filepath.Join(chart, "values.yaml"), values), "nexus-operator")
+		if got := env["NEXUS_OPERATOR_GATE_PROJECTS"]; got != "susan" {
+			t.Errorf("NEXUS_OPERATOR_GATE_PROJECTS = %v, want susan", got)
+		}
+	})
+
+	t.Run("no container of the dashboard sets the gated projects", func(t *testing.T) {
+		values := writeValues(t, "values-gate.yaml",
+			"gate:\n  projects: susan\ndashboard:\n  networkPolicy:\n    enabled: true\n    ingressNamespace: ingress\n")
+		pod := deploymentPodSpec(t, render(t, filepath.Join(chart, "values.yaml"), values), "nexus-dashboard")
+		for _, field := range []string{"initContainers", "containers"} {
+			list, _ := pod[field].([]any)
+			for _, c := range list {
+				container := c.(map[string]any)
+				envList, _ := container["env"].([]any)
+				for _, e := range envList {
+					if name := e.(map[string]any)["name"].(string); strings.Contains(name, "GATE_PROJECTS") {
+						t.Errorf("dashboard container %v sets %s", container["name"], name)
+					}
+				}
+			}
+		}
+	})
+}
+
+// The dashboard checks the author of the merge of a gated project against its acceptors (spec dashboard-api,
+// « Acceptor of the merge of a gated project »).
+func TestTheDashboardReadsTheAcceptors(t *testing.T) {
+	for scenario, tc := range map[string]struct {
+		values string
+		want   string
+	}{
+		"empty by default":       {values: "", want: ""},
+		"follows gate.acceptors": {values: "gate:\n  acceptors: alice,carol\n", want: "alice,carol"},
+	} {
+		t.Run(scenario, func(t *testing.T) {
+			files := []string{filepath.Join(chart, "values.yaml")}
+			if tc.values != "" {
+				files = append(files, writeValues(t, "values-acceptors.yaml", tc.values))
+			}
+			env := dashboardEnv(t, render(t, files...))
+			got, ok := env["NEXUS_DASHBOARD_ACCEPTORS"]
+			if !ok {
+				t.Fatal("NEXUS_DASHBOARD_ACCEPTORS absent from the dashboard container")
+			}
+			if fmt.Sprint(got) != tc.want && !(tc.want == "" && got == nil) {
+				t.Errorf("NEXUS_DASHBOARD_ACCEPTORS = %v, want %q", got, tc.want)
+			}
+		})
+	}
+}
