@@ -208,7 +208,7 @@ func (e *Executor) startWorkspace(ctx context.Context, spec application.StartSpe
 	if created {
 		model := map[string]string{}
 		for _, k := range application.ModelKeys {
-			if v, ok := values[k]; ok {
+			if v, ok := values[k]; ok && spec.Workflow != mergeWorkflow { // the merge runs no model: no model credential
 				model[k] = v
 			}
 		}
@@ -270,6 +270,9 @@ func (e *Executor) exists(ctx context.Context, container, path string) (bool, er
 
 // workspaceLabel marks the agent container of a run with a repository: its code cloneFailedExit means a failed clone.
 const workspaceLabel = "nexus.dashboard/workspace"
+
+// mergeWorkflow is the workflow that merges a change into main without a model.
+const mergeWorkflow = "merge-change"
 
 // cleanupWorkspace starts, once per run, the removal of the containers of a run with a repository, in the background, and
 // tells whether the run has a workspace. Nothing waits under the lock of the operator: the agent writes its outcome after

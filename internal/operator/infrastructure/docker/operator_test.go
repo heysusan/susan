@@ -99,6 +99,54 @@ func TestMergeRunImage(t *testing.T) {
 	}
 }
 
+// The agent container of a merge-change run receives no model credential, only its inputs; any other run keeps both keys
+// (spec branch-merge « Verification run without credentials »).
+func TestMergeRunCredentials(t *testing.T) {
+	const oauthToken = "oauth-token-value"
+	start := func(t *testing.T, workflow string) *container {
+		t.Helper()
+		engine := newEngine(t)
+		exec := docker.NewExecutor(docker.Config{
+			Socket: engine.socket, Image: "nexus-runner:local", Network: "nexus-local", Endpoint: "operator:7443", ExecEndpoint: "http://operator:7444",
+			Credentials: credentialFiles(t, "susan", map[string]string{
+				"anthropic-api-key": modelKey, "claude-code-oauth-token": oauthToken, "forge-user": "susan-bot", "forge-token": forgeToken,
+			}),
+		}, fixedTokens{})
+		spec := stackRun("run-9")
+		spec.Workflow = workflow
+		spec.Inputs = domain.NewInputs(map[string]string{"branch": "change/export-csv", "expected_head": "m1", "base": "b1"})
+		if err := exec.Start(context.Background(), spec); err != nil {
+			t.Fatal(err)
+		}
+		agent := engine.container(docker.ContainerName("run-9"))
+		if agent == nil {
+			t.Fatal("no agent container")
+		}
+		return agent
+	}
+
+	t.Run("a merge-change run gives its agent neither model key and still its inputs", func(t *testing.T) {
+		agent := start(t, "merge-change")
+		for _, key := range []string{"anthropic-api-key", "claude-code-oauth-token"} {
+			if _, has := agent.Files["/run/nexus/credentials/"+key]; has {
+				t.Errorf("the agent of merge-change holds %s", key)
+			}
+		}
+		for name, value := range map[string]string{"branch": "change/export-csv", "expected_head": "m1", "base": "b1"} {
+			if agent.Files["/run/nexus/inputs/"+name] != value {
+				t.Errorf("input %s: %v", name, agent.Files)
+			}
+		}
+	})
+
+	t.Run("a flow-apply run gives its agent both model keys", func(t *testing.T) {
+		agent := start(t, "openspec-tdd/flow-apply")
+		if agent.Files["/run/nexus/credentials/anthropic-api-key"] != modelKey || agent.Files["/run/nexus/credentials/claude-code-oauth-token"] != oauthToken {
+			t.Errorf("agent files: %v", agent.Files)
+		}
+	})
+}
+
 // A service that reaches the host fails the request; an image the engine lacks too. No run is created.
 func TestAStackTheDockerEngineCannotServeFailsTheRequest(t *testing.T) {
 	engine := newEngine(t)
