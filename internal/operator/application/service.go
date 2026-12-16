@@ -808,6 +808,11 @@ func (o *Operator) DetectLost(ctx context.Context) ([]domain.RunID, error) {
 		if workload.Phase == WorkloadStarting {
 			continue
 		}
+		// The silence counts from the start of the agent at the earliest: a long pull of its image leaves the last beat
+		// older than the limit when the agent starts.
+		if workload.Phase == WorkloadActive && now.Sub(workload.Since) <= limit {
+			continue
+		}
 		before := run.State()
 		// A workload that failed before awf ran (workload.Cause) left nothing in the journal: no catch-up.
 		if o.cfg.CatchUp && workload.Phase != WorkloadActive && workload.Cause == nil {

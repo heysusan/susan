@@ -104,7 +104,10 @@ func (w *JobWorkloads) active(ctx context.Context, project domain.ProjectID, id 
 			}
 		}
 		for _, status := range pod.Status.ContainerStatuses {
-			if status.Name == agentName && (status.State.Running != nil || status.State.Terminated != nil) {
+			if status.Name == agentName && status.State.Running != nil {
+				return application.Workload{Phase: application.WorkloadActive, Since: status.State.Running.StartedAt.Time}, nil
+			}
+			if status.Name == agentName && status.State.Terminated != nil {
 				return activeOnly, nil
 			}
 		}

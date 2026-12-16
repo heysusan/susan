@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -231,6 +232,18 @@ func TestARunWhoseAgentRunsIsActive(t *testing.T) {
 
 	mustDo(t, err)
 	if got.Phase != application.WorkloadActive {
+		t.Errorf("got %+v", got)
+	}
+}
+
+func TestAnActiveRunCarriesTheStartOfItsAgent(t *testing.T) {
+	started := metav1.NewTime(time.Date(2026, 12, 16, 17, 20, 33, 0, time.UTC))
+	pod := startingPod(corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: started}})
+	pod.Status.Phase = corev1.PodRunning
+	got, err := observe(t, interceptor.Funcs{}, job(), pod)
+
+	mustDo(t, err)
+	if got.Phase != application.WorkloadActive || !got.Since.Equal(started.Time) {
 		t.Errorf("got %+v", got)
 	}
 }

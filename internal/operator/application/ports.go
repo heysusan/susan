@@ -192,6 +192,9 @@ type Workload struct {
 	// Cause is set when the workload failed before awf ran (the clone of the repository): the journal holds nothing, and
 	// the run fails with this cause.
 	Cause *domain.Cause
+	// Since is when the agent of an active workload started, zero when the engine does not say. The silence of the run
+	// counts from it at the earliest: the agent sends no heartbeat before it starts.
+	Since time.Time
 }
 
 // Workloads tells what became of the workload of a run, for the run whose agent no longer speaks.

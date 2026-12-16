@@ -144,3 +144,30 @@ func TestARunWhoseWorkloadIsStartingIsNotLost(t *testing.T) {
 		t.Errorf("got lost %v, %v, state %s, stopped %v", lost, err, r.state(t, id), r.exec.stopped)
 	}
 }
+
+// The silence of a run counts from the start of its agent at the earliest: the pull of a large agent image leaves the run
+// without a heartbeat for longer than the limit, and its agent then needs one interval to send its first one.
+func TestARunWhoseAgentJustStartedIsNotLost(t *testing.T) {
+	r := rigWithWorkloads(5, 5)
+	id := r.silentRun(t, "p")
+	r.clock.advance(15 * time.Second)
+	r.workload.answer[id] = application.Workload{Phase: application.WorkloadActive, Since: r.clock.now.Add(-time.Second)}
+
+	lost, err := r.op.DetectLost(context.Background())
+
+	if err != nil || len(lost) != 0 || r.state(t, id).IsTerminal() || len(r.exec.stopped) != 0 {
+		t.Errorf("got lost %v, %v, state %s, stopped %v", lost, err, r.state(t, id), r.exec.stopped)
+	}
+}
+
+func TestARunWhoseAgentStartedLongerAgoThanTheLimitIsLost(t *testing.T) {
+	r := rigWithWorkloads(5, 5)
+	id := r.silentRun(t, "p")
+	r.workload.answer[id] = application.Workload{Phase: application.WorkloadActive, Since: r.clock.now.Add(-31 * time.Second)}
+
+	lost, err := r.op.DetectLost(context.Background())
+
+	if err != nil || len(lost) != 1 || lost[0] != id {
+		t.Errorf("got lost %v, %v", lost, err)
+	}
+}
