@@ -469,3 +469,60 @@ func TestCancelCauseSnapshotRoundTrip(t *testing.T) {
 		t.Fatalf("attendu budget dans le snapshot et après Restore, reçu %q %q %v", snap.CancelCause, restored.CancelCause(), err)
 	}
 }
+
+func TestAwaitPush(t *testing.T) {
+	agentPush := &domain.Push{Status: domain.PushPushed, Branch: "change/export-csv", Commit: "x1"}
+
+	t.Run("the held outcome has no push and the run stays active", func(t *testing.T) {
+		run := running(t)
+
+		if err := run.AwaitPush(domain.Outcome{ExitCode: 3, Push: agentPush}, at(10)); err != nil {
+			t.Fatal(err)
+		}
+
+		held, ok := run.HeldOutcome()
+		if !ok || held.ExitCode != 3 || held.Push != nil {
+			t.Fatalf("issue retenue : %+v, %v", held, ok)
+		}
+		if run.State() != domain.Running || run.Push() != nil || run.ExitCode() != nil {
+			t.Fatalf("run : état %s, push %+v, code %v", run.State(), run.Push(), run.ExitCode())
+		}
+	})
+
+	t.Run("a restored snapshot carries the held outcome", func(t *testing.T) {
+		run := running(t)
+		if err := run.AwaitPush(domain.Outcome{ExitCode: 3, Push: agentPush}, at(10)); err != nil {
+			t.Fatal(err)
+		}
+
+		snap := run.Snapshot()
+		if snap.Held == nil || snap.Held.ExitCode != 3 || snap.Held.Push != nil {
+			t.Fatalf("instantané : %+v", snap.Held)
+		}
+		restored, err := domain.Restore(snap)
+		if err != nil {
+			t.Fatal(err)
+		}
+		held, ok := restored.HeldOutcome()
+		if !ok || held.ExitCode != 3 || held.Push != nil || restored.State() != domain.Running {
+			t.Fatalf("run restauré : %+v, %v, %s", held, ok, restored.State())
+		}
+	})
+
+	t.Run("a terminal run refuses it", func(t *testing.T) {
+		run := running(t)
+		if err := run.Finish(domain.Outcome{ExitCode: 0}, at(10)); err != nil {
+			t.Fatal(err)
+		}
+
+		err := run.AwaitPush(domain.Outcome{ExitCode: 0, Push: agentPush}, at(20))
+
+		var invalid *domain.InvalidTransitionError
+		if !errors.As(err, &invalid) || invalid.From != domain.Completed {
+			t.Fatalf("attendu InvalidTransitionError depuis completed, reçu %v", err)
+		}
+		if _, ok := run.HeldOutcome(); ok {
+			t.Fatal("un run terminé ne retient aucune issue")
+		}
+	})
+}

@@ -156,6 +156,7 @@ type Run struct {
 	stepsDropped    int                // step changes past MaxSteps since the run was loaded
 	push            *Push              // what the workspace did with the branch of the clone
 	reserved        *Reservation       // what the workload reserves on the cluster, nil when not recorded
+	held            *Outcome           // outcome kept while the run waits for the report of its push container
 }
 
 // Request creates a run in the queued state.
@@ -312,6 +313,7 @@ func (r *Run) Finish(o Outcome, now time.Time) error {
 		return r.refuse("finish")
 	}
 	code := o.ExitCode
+	r.held = nil
 	r.exitCode, r.signal, r.cause, r.finishedAt, r.push = &code, o.Signal, copyCause(o.Cause), now, copyPush(o.Push)
 	cancelled := o.Cancelled && r.cancelRequested
 	if r.cause == nil && !cancelled {
@@ -328,6 +330,25 @@ func (r *Run) Finish(o Outcome, now time.Time) error {
 		r.state = Failed
 	}
 	return nil
+}
+
+// AwaitPush keeps o, without its Push, as the held outcome of a run whose push report comes from the push container.
+// The run stays in its state until that report arrives. It fails on a terminal run, as Finish does.
+func (r *Run) AwaitPush(o Outcome, now time.Time) error {
+	if !r.state.IsActive() {
+		return r.refuse("await push")
+	}
+	o.Push = nil
+	r.held = copyOutcome(&o)
+	return nil
+}
+
+// HeldOutcome is the outcome that AwaitPush keeps, and false when the run holds none.
+func (r *Run) HeldOutcome() (Outcome, bool) {
+	if r.held == nil {
+		return Outcome{}, false
+	}
+	return *copyOutcome(r.held), true
 }
 
 // Cancel asks to stop the run and says what the caller must do next.
@@ -398,6 +419,15 @@ func copyPush(p *Push) *Push {
 		return nil
 	}
 	out := *p
+	return &out
+}
+
+func copyOutcome(o *Outcome) *Outcome {
+	if o == nil {
+		return nil
+	}
+	out := *o
+	out.Cause, out.Push = copyCause(o.Cause), copyPush(o.Push)
 	return &out
 }
 
