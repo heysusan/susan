@@ -6,6 +6,9 @@ import (
 	"github.com/gplanchat/susan/internal/operator/domain"
 )
 
+// mergeWorkflow is the workflow whose push comes from the push container instead of the agent.
+const mergeWorkflow = "merge-change"
+
 // ParsePushReport reads the line the push container of a merge-change run writes: the status, the branch, the commit and
 // the message, separated by tabs. It returns nil for an empty line, a line with another number of fields, or a status
 // outside the push statuses.

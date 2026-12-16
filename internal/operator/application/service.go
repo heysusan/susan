@@ -617,6 +617,9 @@ func (o *Operator) apply(ctx context.Context, id domain.RunID, msg AgentMessage)
 			o.recordSteps(run, msg)
 			err = o.applyEvent(ctx, run, emitter, msg.Seq, *msg.Event, now)
 		}
+	case msg.Result != nil && run.Workflow() == mergeWorkflow:
+		// The push of a merge-change run comes from its push container, never from the agent: the run waits for it.
+		err = run.AwaitPush(*msg.Result, now)
 	case msg.Result != nil:
 		err = run.Finish(*msg.Result, now)
 	case msg.PluginAbsent:
@@ -793,7 +796,8 @@ func (o *Operator) DetectLost(ctx context.Context) ([]domain.RunID, error) {
 	freed := false
 	for _, run := range open {
 		silence := now.Sub(run.LastBeat())
-		if !run.State().IsActive() || silence <= limit {
+		held, holds := run.HeldOutcome()
+		if !run.State().IsActive() || (!holds && silence <= limit) {
 			continue
 		}
 		workload := Workload{Phase: WorkloadActive}
@@ -806,6 +810,26 @@ func (o *Operator) DetectLost(ctx context.Context) ([]domain.RunID, error) {
 			workload = observed
 		}
 		if workload.Phase == WorkloadStarting {
+			continue
+		}
+		if holds {
+			// The agent gave its result: only the report of the push container is missing, whatever the silence.
+			if workload.Phase == WorkloadActive {
+				continue
+			}
+			held.Push = workload.Push
+			if held.Push == nil {
+				held.Push = &domain.Push{Status: domain.PushFailed, Message: "the push container sent no report"}
+			}
+			if err := run.Finish(held, now); err != nil {
+				return lost, err
+			}
+			if err := o.d.Runs.Save(ctx, run); err != nil {
+				return lost, dep("runs", "save", err)
+			}
+			o.log.Info("run finished with the report of its push container", "run", run.ID(), "project", run.Project(), "state", run.State())
+			o.release(ctx, run)
+			freed = true
 			continue
 		}
 		before := run.State()

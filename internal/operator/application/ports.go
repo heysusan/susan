@@ -192,6 +192,9 @@ type Workload struct {
 	// Cause is set when the workload failed before awf ran (the clone of the repository): the journal holds nothing, and
 	// the run fails with this cause.
 	Cause *domain.Cause
+	// Push is the report of the push container of a merge-change run, read once the workload has ended; nil when the
+	// workload is active or the container left no report.
+	Push *domain.Push
 }
 
 // Workloads tells what became of the workload of a run, for the run whose agent no longer speaks.

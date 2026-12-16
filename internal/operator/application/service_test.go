@@ -550,3 +550,103 @@ func TestAResumeWithoutPredecessorIsRefusedAndStartsNothing(t *testing.T) {
 		t.Fatalf("erreur %v, workloads %d", err, len(r.exec.started))
 	}
 }
+
+// Spec branch-merge « Integrity of the verified commit »: the push of a merge-change run comes from the push container.
+func TestHeldPush(t *testing.T) {
+	agentPush := &domain.Push{Status: domain.PushPushed, Branch: "change/export-csv", Commit: "x1"}
+	containerPush := &domain.Push{Status: domain.PushFailed, Branch: "change/export-csv", Message: "tree_mismatch: x"}
+
+	started := func(t *testing.T, workflow string) (*rig, domain.RunID) {
+		t.Helper()
+		r := rigWithCatchUp()
+		view, err := r.op.Request(context.Background(), application.RequestRun{Project: "p", Workflow: workflow, Inputs: r.secretIn})
+		if err != nil {
+			t.Fatalf("request: %v", err)
+		}
+		id := view.Run.ID()
+		r.hello(t, id)
+		r.receive(t, id, application.AgentMessage{Result: &domain.Outcome{ExitCode: 3, Push: agentPush}})
+		return r, id
+	}
+
+	t.Run("a merge-change result leaves the run active with no push", func(t *testing.T) {
+		r, id := started(t, "merge-change")
+		run := r.run(t, id)
+
+		if !run.State().IsActive() || run.Push() != nil {
+			t.Fatalf("got state %s, push %+v", run.State(), run.Push())
+		}
+		if held, ok := run.HeldOutcome(); !ok || held.ExitCode != 3 {
+			t.Errorf("got held %+v, %v", held, ok)
+		}
+	})
+
+	t.Run("Push report forged on the agent channel: the sweep finishes the run with the push of the push container", func(t *testing.T) {
+		r, id := started(t, "merge-change")
+		r.workload.answer[id] = application.Workload{Phase: application.WorkloadFailed, ExitCode: 1, Push: containerPush}
+
+		r.sweep(t)
+
+		run := r.run(t, id)
+		if !run.State().IsTerminal() {
+			t.Fatalf("got state %s: a held run finishes whatever its silence", run.State())
+		}
+		if code := run.ExitCode(); code == nil || *code != 3 {
+			t.Errorf("got exit code %v, want the held 3", code)
+		}
+		if got := run.Push(); got == nil || *got != *containerPush {
+			t.Errorf("got push %+v, want %+v", got, containerPush)
+		}
+		if len(r.exec.caughtUp) != 0 {
+			t.Errorf("got catch-ups %v", r.exec.caughtUp)
+		}
+	})
+
+	t.Run("No report from the push container: the run finishes with push failed", func(t *testing.T) {
+		r, id := started(t, "merge-change")
+		r.workload.answer[id] = application.Workload{Phase: application.WorkloadSucceeded}
+
+		r.sweep(t)
+
+		run := r.run(t, id)
+		got := run.Push()
+		if !run.State().IsTerminal() || got == nil || got.Status != domain.PushFailed || got.Message != "the push container sent no report" {
+			t.Errorf("got state %s, push %+v", run.State(), got)
+		}
+		if len(r.exec.caughtUp) != 0 {
+			t.Errorf("got catch-ups %v", r.exec.caughtUp)
+		}
+	})
+
+	// The engine reports an agent container that exited while its workspace container still runs as active with no Push.
+	t.Run("an active workload leaves the run held, however long its silence", func(t *testing.T) {
+		r, id := started(t, "merge-change")
+		r.workload.answer[id] = application.Workload{Phase: application.WorkloadActive}
+		r.clock.advance(31 * time.Second)
+
+		lost := r.sweep(t)
+
+		run := r.run(t, id)
+		if len(lost) != 0 || !run.State().IsActive() || run.Push() != nil {
+			t.Fatalf("got lost %v, state %s, push %+v", lost, run.State(), run.Push())
+		}
+		if _, ok := run.HeldOutcome(); !ok {
+			t.Error("the held outcome is gone")
+		}
+		if len(r.exec.stopped) != 0 {
+			t.Errorf("got stopped %v", r.exec.stopped)
+		}
+	})
+
+	t.Run("a flow-apply result finishes the run at once with the push of the agent", func(t *testing.T) {
+		r, id := started(t, "flow-apply")
+
+		run := r.run(t, id)
+		if !run.State().IsTerminal() {
+			t.Fatalf("got state %s", run.State())
+		}
+		if got := run.Push(); got == nil || *got != *agentPush {
+			t.Errorf("got push %+v", got)
+		}
+	})
+}
