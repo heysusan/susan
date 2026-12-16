@@ -197,7 +197,7 @@ func TestGateForgeDefaultBranch(t *testing.T) {
 
 	for name, fake := range map[string]*gateForgejo{
 		"an empty default_branch gives DefaultBranchMissingError": {defaultBranch: ""},
-		"a 404 gives DefaultBranchMissingError":                  {missing: true},
+		"a 404 gives DefaultBranchMissingError":                   {missing: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			a := gateForge(t, fake)
