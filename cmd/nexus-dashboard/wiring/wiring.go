@@ -102,6 +102,8 @@ func (a RunActivity) Active(ctx context.Context, run projdomain.RunID) (bool, er
 // work run the operator lists was cancelled for budget, the evidence carries StoppedForBudget and that run does not count as
 // started. A merge link never starts the item and is read without the operator: only a merged outcome of a build branch of
 // the change (projdomain.ChangeBranches) gives a merged pull request (design D5, D6).
+// The newest merge link of a build or drafting branch gives Verified when it is verified, or when it has no outcome yet and
+// the link before it is a main_moved link of the same branch (design D7).
 type Facts struct {
 	Links interface {
 		projapp.RunLinks
@@ -122,6 +124,10 @@ func (f Facts) Facts(ctx context.Context, item *projdomain.Item) (projdomain.Evi
 	// operator. The merge links are all read, without the operator.
 	var out projdomain.Evidence
 	var last bool
+	gateBranches := append(projdomain.ChangeBranches(item.Change()), "docs/propose-"+item.Change())
+	var merges int
+	var newestBranch string
+	var newestPending bool
 	for i := len(links) - 1; i >= 0; i-- {
 		link := links[i]
 		if link.Kind == projdomain.DraftingRun {
@@ -133,6 +139,19 @@ func (f Facts) Facts(ctx context.Context, item *projdomain.Item) (projdomain.Evi
 				return projdomain.Evidence{}, err
 			}
 			out.PRMerged = out.PRMerged || found && merge.Outcome == projdomain.MergeMerged && slices.Contains(projdomain.ChangeBranches(item.Change()), merge.Branch)
+			if found {
+				// Verified reads the newest merge link: verified, or without outcome right after a main_moved link of its branch.
+				switch merges++; merges {
+				case 1:
+					newestBranch = merge.Branch
+					if slices.Contains(gateBranches, merge.Branch) {
+						out.Verified = merge.Outcome == projdomain.MergeVerified
+						newestPending = merge.Outcome == ""
+					}
+				case 2:
+					out.Verified = out.Verified || newestPending && merge.Branch == newestBranch && merge.Outcome == projdomain.MergeMainMoved
+				}
+			}
 			continue
 		}
 		if out.Started && last {

@@ -271,5 +271,5 @@ func changeProgress(cfg Config, forge application.Forge, directory *application.
 	if !ok {
 		return nil
 	}
-	return &wiring.ChangeReader{Files: files, Directory: directory, Branch: cfg.StackBranch, TTL: 30 * time.Second, Now: time.Now}
+	return &wiring.ChangeReader{Files: files, Directory: directory, Branch: cfg.StackBranch, Gated: directory.Gated, TTL: 30 * time.Second, Now: time.Now}
 }

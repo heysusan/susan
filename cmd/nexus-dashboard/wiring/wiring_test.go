@@ -692,3 +692,88 @@ func TestFactsMerge(t *testing.T) {
 		})
 	}
 }
+
+// gateLink is a merge link of item-1: the branch recorded at its start and its outcome, empty while it has none.
+type gateLink struct {
+	branch  string
+	outcome projdomain.MergeOutcome
+}
+
+// gateFacts links one merge run per link to item-1 (change export-csv), in order, records each branch and outcome, and
+// returns the item and its facts.
+func gateFacts(t *testing.T, links []gateLink) (*projdomain.Item, projdomain.Evidence) {
+	t.Helper()
+	ctx := context.Background()
+	store, op := memory.New(), newOp()
+	for i, l := range links {
+		run := projdomain.RunID("r" + strconv.Itoa(i+1))
+		op.add(string(run), "p", "merge-change", "completed")
+		if err := store.Links().Link(ctx, run, "item-1", run, projdomain.MergeRun); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Links().BeginMerge(ctx, run, l.branch, "h1", "b1", "", 0, projdomain.GateEvent{}); err != nil {
+			t.Fatal(err)
+		}
+		if l.outcome != "" {
+			if _, err := store.Links().RecordMerge(ctx, run, projapp.MergeRecord{Outcome: l.outcome, Commit: "m1"}, projdomain.GateEvent{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	it, err := projdomain.NewItem(projdomain.ItemSpec{ID: "item-1", Type: projdomain.Task, Title: "Export CSV", Priority: projdomain.P2, Change: "export-csv", Creator: projdomain.Creator{Kind: projdomain.Human, Name: "gregory"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := wiring.Facts{Links: store.Links(), Op: op}.Facts(ctx, it)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return it, got
+}
+
+// Spec project-items, requirement "Computed status", scenarios "Verified build branch", "Verified drafting branch" and
+// "Merged build branch" (design D7): Verified reads the branch of the newest merge link; PRMerged reads the build branches only.
+func TestFactsGate(t *testing.T) {
+	const (
+		build    = "feat/export-csv"
+		change   = "change/export-csv"
+		drafting = "docs/propose-export-csv"
+	)
+	cases := []struct {
+		name               string
+		links              []gateLink
+		verified, prMerged bool
+	}{
+		{"verified build branch: a verified link of change/export-csv gives Verified", []gateLink{{change, projdomain.MergeVerified}}, true, false},
+		{"verified build branch: a verified link of feat/export-csv gives Verified", []gateLink{{build, projdomain.MergeVerified}}, true, false},
+		{"verified build branch: a link without outcome after a main_moved link of feat/export-csv gives Verified", []gateLink{{build, projdomain.MergeMainMoved}, {build, ""}}, true, false},
+		{"verified build branch: a main_moved link alone gives no Verified", []gateLink{{build, projdomain.MergeMainMoved}}, false, false},
+		{"verified build branch: a conflict link after a main_moved link gives no Verified", []gateLink{{build, projdomain.MergeMainMoved}, {build, projdomain.MergeConflict}}, false, false},
+		{"merged build branch: a merged link of change/export-csv gives PRMerged", []gateLink{{change, projdomain.MergeMerged}}, false, true},
+		{"merged build branch: a merged link of feat/export-csv gives PRMerged", []gateLink{{build, projdomain.MergeMerged}}, false, true},
+		{"verified drafting branch: a link without outcome after a main_moved link of docs/propose-export-csv gives Verified", []gateLink{{drafting, projdomain.MergeMainMoved}, {drafting, ""}}, true, false},
+		{"verified drafting branch: a merged link of docs/propose-export-csv gives no PRMerged", []gateLink{{drafting, projdomain.MergeMerged}}, false, false},
+		{"branch of the newest link: a link without outcome on feat/export-csv after a main_moved link of docs/propose-export-csv gives no Verified", []gateLink{{drafting, projdomain.MergeMainMoved}, {build, ""}}, false, false},
+		{"branch of the newest link: a verified link of docs/propose-export-csv then a link without outcome on feat/export-csv gives no Verified", []gateLink{{drafting, projdomain.MergeVerified}, {build, ""}}, false, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			_, got := gateFacts(t, c.links)
+
+			if got.Verified != c.verified || got.PRMerged != c.prMerged {
+				t.Errorf("Verified = %v, PRMerged = %v; want %v, %v", got.Verified, got.PRMerged, c.verified, c.prMerged)
+			}
+		})
+	}
+
+	t.Run("verified drafting branch: a verified link of docs/propose-export-csv gives Verified and the backlog item reads in-review", func(t *testing.T) {
+		it, got := gateFacts(t, []gateLink{{drafting, projdomain.MergeVerified}})
+
+		if !got.Verified {
+			t.Errorf("Verified = false, want true")
+		}
+		if status := projdomain.ComputeStatus(it, got).Status; status != projdomain.InReview {
+			t.Errorf("status = %q, want %q", status, projdomain.InReview)
+		}
+	})
+}

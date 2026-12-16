@@ -35,8 +35,10 @@ type ChangeReader struct {
 		Repository(project string) (string, bool)
 	}
 	Branch string
-	TTL    time.Duration
-	Now    func() time.Time
+	// Gated says whether a project merges through the gate: its progress then ignores acceptance.yaml; nil gates none.
+	Gated func(project string) bool
+	TTL   time.Duration
+	Now   func() time.Time
 
 	mu          sync.Mutex
 	cache       map[string]cachedProgress
@@ -70,7 +72,7 @@ func (r *ChangeReader) Progress(ctx context.Context, project, change string) (pr
 		return entry.value, nil
 	}
 	at := r.Now()
-	progress, err := r.read(ctx, repository, change)
+	progress, err := r.read(ctx, repository, change, r.Gated != nil && r.Gated(project))
 	if err != nil {
 		return projapp.ChangeProgress{}, &ChangeProgressError{Repository: repository, Change: change, Err: err}
 	}
@@ -85,7 +87,7 @@ func (r *ChangeReader) Progress(ctx context.Context, project, change string) (pr
 	return progress, nil
 }
 
-func (r *ChangeReader) read(ctx context.Context, repository, change string) (projapp.ChangeProgress, error) {
+func (r *ChangeReader) read(ctx context.Context, repository, change string, gated bool) (projapp.ChangeProgress, error) {
 	mainBranch := r.mainBranch()
 	draftingBranch, changeBranches := "docs/propose-"+change, projdomain.ChangeBranches(change)
 	// The forge answers each call in up to a few seconds: the heads are read together, then the four lookups below run
@@ -129,6 +131,18 @@ func (r *ChangeReader) read(ctx context.Context, repository, change string) (pro
 	dir := "openspec/changes/" + change + "/"
 	archived := regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}-` + regexp.QuoteMeta(change) + `$`)
 	accepted := func() error {
+		if gated {
+			// A gated project has no acceptance.yaml: the proposal reaching the default branch accepts the change.
+			sha, ok := heads[mainBranch]
+			if !ok {
+				return nil
+			}
+			_, found, err := r.Files.File(ctx, repository, sha, dir+"proposal.md")
+			if found {
+				progress.Accepted = projapp.PlaceMain
+			}
+			return err
+		}
 		for _, p := range places {
 			sha, ok := heads[p.branch]
 			if !ok {

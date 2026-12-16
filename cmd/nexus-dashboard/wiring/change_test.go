@@ -845,3 +845,48 @@ func TestChangeReaderBeforeTheDirectoryIsRead(t *testing.T) {
 		t.Errorf("progress = %+v, want unknown with reason %q", got, projapp.ForgeUnavailable)
 	}
 }
+
+// Spec dashboard-api, scenario "Draft of a gated project", and design D7: on a gated project the progress ignores
+// acceptance.yaml; acceptance reads main once proposal.md is on the default branch, never branch.
+func TestChangeProgressGated(t *testing.T) {
+	const proposalPath = "openspec/changes/export-csv/proposal.md"
+	cases := []struct {
+		name  string
+		gated bool
+		setup func(forge *changeForge)
+		want  projapp.Place
+	}{
+		{"gated project: proposal.md on main and no acceptance.yaml reads acceptance main", true, func(f *changeForge) {
+			f.files[f.branch("main")][proposalPath] = "# Proposal\n"
+		}, projapp.PlaceMain},
+		{"gated project: acceptance.yaml on the drafting branch only reads acceptance none", true, func(f *changeForge) {
+			f.branch("main")
+			drafting := f.branch(draftingBranch)
+			f.files[drafting][proposalPath] = "# Proposal\n"
+			f.files[drafting][acceptancePath] = "accepted: true\n"
+		}, projapp.PlaceNone},
+		{"project not gated: proposal.md on main and no acceptance.yaml reads acceptance none", false, func(f *changeForge) {
+			f.files[f.branch("main")][proposalPath] = "# Proposal\n"
+		}, projapp.PlaceNone},
+		{"project not gated: acceptance.yaml on the drafting branch reads acceptance branch", false, func(f *changeForge) {
+			f.branch("main")
+			drafting := f.branch(draftingBranch)
+			f.files[drafting][proposalPath] = "# Proposal\n"
+			f.files[drafting][acceptancePath] = "accepted: true\n"
+		}, projapp.PlaceBranch},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			forge := newChangeForge()
+			c.setup(forge)
+			reader := newChangeReader(forge, startClock())
+			reader.Gated = func(project string) bool { return c.gated && project == "susan" }
+
+			got := read(t, reader, "export-csv")
+
+			if got.Accepted != c.want {
+				t.Errorf("Accepted = %q, want %q", got.Accepted, c.want)
+			}
+		})
+	}
+}
