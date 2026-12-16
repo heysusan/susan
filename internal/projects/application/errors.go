@@ -167,6 +167,11 @@ func (*ForgeUnavailableError) Error() string {
 }
 func (e *ForgeUnavailableError) Unwrap() error { return e.Err }
 
+// DefaultBranchMissingError means the repository has no default branch, or its head cannot be found.
+type DefaultBranchMissingError struct{ Repository string }
+
+func (*DefaultBranchMissingError) Error() string { return "The repository has no default branch." }
+
 // ForgeNotConfiguredError means the dashboard runs without a forge: no pull request of Repository can be read.
 type ForgeNotConfiguredError struct{ Repository string }
 
