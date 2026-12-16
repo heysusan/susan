@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -259,4 +260,65 @@ func TestAnUnschedulableRunIsActiveSoThatItsSilenceMakesItLost(t *testing.T) {
 	if got.Phase != application.WorkloadActive {
 		t.Errorf("got %+v", got)
 	}
+}
+
+// pushPod is a pod of the run whose push container, a native sidecar, ended with the given termination message.
+func pushPod(name string, created time.Time, message string) *corev1.Pod {
+	pod := agentPod(0)
+	pod.Name = name
+	pod.CreationTimestamp = metav1.NewTime(created)
+	pod.Status.InitContainerStatuses = []corev1.ContainerStatus{{
+		Name: "workspace-push", State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 0, Message: message}},
+	}}
+	return pod
+}
+
+// Spec branch-merge, « Integrity of the verified commit »: the push report of a merge-change run is the termination
+// message of its push container, read once the workload has ended.
+func TestObservePushReport(t *testing.T) {
+	at := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
+	want := domain.Push{Status: domain.PushPushed, Branch: "change/export-csv", Commit: "m1"}
+
+	t.Run("a terminated workspace-push with a report gives that push", func(t *testing.T) {
+		pod := pushPod("nexus-run-run-1-abc", at, "pushed\tchange/export-csv\tm1\t")
+		pod.Status.ContainerStatuses[0].State.Terminated.ExitCode = 2
+		got, err := observe(t, interceptor.Funcs{}, job(done(batchv1.JobFailed)), pod)
+
+		mustDo(t, err)
+		if got.Phase != application.WorkloadFailed || got.ExitCode != 2 || got.Push == nil || *got.Push != want {
+			t.Errorf("got %+v, push %+v", got, got.Push)
+		}
+	})
+
+	t.Run("a push container without a message gives no push", func(t *testing.T) {
+		got, err := observe(t, interceptor.Funcs{}, job(done(batchv1.JobComplete)), pushPod("nexus-run-run-1-abc", at, ""))
+
+		mustDo(t, err)
+		if got.Push != nil {
+			t.Errorf("got push %+v, want nil", got.Push)
+		}
+	})
+
+	t.Run("a complete Job gives the push of its workspace-push", func(t *testing.T) {
+		got, err := observe(t, interceptor.Funcs{}, job(done(batchv1.JobComplete)), pushPod("nexus-run-run-1-abc", at, "pushed\tchange/export-csv\tm1\t"))
+
+		mustDo(t, err)
+		if got.Phase != application.WorkloadSucceeded || got.Push == nil || *got.Push != want {
+			t.Errorf("got %+v, push %+v", got, got.Push)
+		}
+	})
+
+	t.Run("with two pods of the run the report of the newest pod is read", func(t *testing.T) {
+		// Both name orders, so that neither the first nor the last pod of the list passes by chance.
+		for _, names := range [][2]string{{"nexus-run-run-1-aaa", "nexus-run-run-1-zzz"}, {"nexus-run-run-1-zzz", "nexus-run-run-1-aaa"}} {
+			old := pushPod(names[0], at, "failed\tchange/export-csv\t\tthe push was interrupted")
+			newest := pushPod(names[1], at.Add(time.Minute), "pushed\tchange/export-csv\tm1\t")
+			got, err := observe(t, interceptor.Funcs{}, job(done(batchv1.JobComplete)), old, newest)
+
+			mustDo(t, err)
+			if got.Push == nil || *got.Push != want {
+				t.Errorf("newest %s: got push %+v, want %+v", names[1], got.Push, want)
+			}
+		}
+	})
 }

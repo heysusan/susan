@@ -2,6 +2,7 @@ package kube_test
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"testing"
 
@@ -12,6 +13,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
+	"github.com/gplanchat/susan/internal/operator/domain"
 	"github.com/gplanchat/susan/internal/operator/infrastructure/kube"
 )
 
@@ -176,4 +178,47 @@ func TestTheProgramsDeclaredByTheServicesAreListedForThePolicy(t *testing.T) {
 	if len(list.Data) != 1 {
 		t.Errorf("data = %v, a container without programs must have no entry", list.Data)
 	}
+}
+
+// Spec branch-merge, « Integrity of the verified commit »: the agent cannot exec into the container that reports the push.
+func TestNoExecIntoThePush(t *testing.T) {
+	t.Run("the commands listed for the policy name only the containers of the stack", func(t *testing.T) {
+		env := environment()
+		for i := range env.Containers {
+			env.Containers[i].Exec = []string{"true"}
+		}
+		spec := stackSpec(env)
+		spec.Workflow = "merge-change"
+		exec, c := jobsOn(interceptor.Funcs{}, &recordingTokens{})
+		mustDo(t, exec.Start(context.Background(), spec))
+
+		var list corev1.ConfigMap
+		mustDo(t, c.Get(context.Background(), client.ObjectKey{Namespace: "proj-a", Name: kube.ExecAccountName("run-1")}, &list))
+		stack := map[string]bool{}
+		for _, s := range env.Containers {
+			stack[s.Name] = true
+		}
+		for name := range list.Data {
+			if !stack[name] {
+				t.Errorf("commands listed for %q, which is not a container of the stack", name)
+			}
+		}
+		if _, ok := list.Data["workspace-push"]; ok {
+			t.Error("commands listed for workspace-push")
+		}
+	})
+
+	t.Run("a stack service named workspace-push is refused", func(t *testing.T) {
+		env := environment()
+		env.Containers = append(env.Containers, domain.Container{Name: "workspace-push", Image: "x", Exec: []string{"sh"}})
+		spec := stackSpec(env)
+		spec.Workflow = "merge-change"
+		exec, _ := jobsOn(interceptor.Funcs{}, &recordingTokens{})
+		err := exec.Start(context.Background(), spec)
+
+		var reserved *kube.ReservedNameError
+		if !errors.As(err, &reserved) || reserved.Service != "workspace-push" {
+			t.Errorf("err = %v, want ReservedNameError for workspace-push", err)
+		}
+	})
 }

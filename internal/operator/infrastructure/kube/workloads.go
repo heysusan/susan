@@ -61,14 +61,49 @@ func (w *JobWorkloads) run(ctx context.Context, project domain.ProjectID, id dom
 		if c.Status != corev1.ConditionTrue {
 			continue
 		}
+		var workload application.Workload
 		switch c.Type {
 		case batchv1.JobComplete:
-			return application.Workload{Phase: application.WorkloadSucceeded}, nil
+			workload = application.Workload{Phase: application.WorkloadSucceeded}
 		case batchv1.JobFailed:
-			return w.failed(ctx, project, id)
+			workload, err = w.failed(ctx, project, id)
+		default:
+			continue
 		}
+		if err != nil {
+			return application.Workload{}, err
+		}
+		workload.Push, err = w.push(ctx, project, id)
+		if err != nil {
+			return application.Workload{}, err
+		}
+		return workload, nil
 	}
 	return w.active(ctx, project, id)
+}
+
+// push reads the report of the push container in the newest pod of the run: a Job that retried a pod leaves the older
+// ones, whose report is stale. It is nil when that pod has no push container or the container wrote no report.
+func (w *JobWorkloads) push(ctx context.Context, project domain.ProjectID, id domain.RunID) (*domain.Push, error) {
+	var pods corev1.PodList
+	if err := w.r.List(ctx, &pods, client.InNamespace(string(project)), client.MatchingLabels{runLabel: string(id)}); err != nil {
+		return nil, &ExecutorError{Op: "observe", Err: err}
+	}
+	var newest *corev1.Pod
+	for i := range pods.Items {
+		if newest == nil || newest.CreationTimestamp.Before(&pods.Items[i].CreationTimestamp) {
+			newest = &pods.Items[i]
+		}
+	}
+	if newest == nil {
+		return nil, nil
+	}
+	for _, status := range newest.Status.InitContainerStatuses {
+		if status.Name == pushName && status.State.Terminated != nil {
+			return application.ParsePushReport(status.State.Terminated.Message), nil
+		}
+	}
+	return nil, nil
 }
 
 // deadEnds are the waiting reasons from which a container does not start without a person: the run stays active, and
