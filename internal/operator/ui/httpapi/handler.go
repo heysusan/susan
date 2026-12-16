@@ -54,6 +54,9 @@ type Options struct {
 	// Merges opens, reads and merges the merge requests of the projects. Without its forge the routes answer
 	// forge_unavailable.
 	Merges *application.Service
+	// GateProjects are the projects whose default branch only the gate account merges into; the project list marks
+	// them gated.
+	GateProjects []domain.ProjectID
 }
 
 const maxBody = 1 << 20

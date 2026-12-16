@@ -2,6 +2,7 @@ package httpapi_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -136,6 +137,36 @@ func TestListProjectsNotWiredIs503(t *testing.T) {
 
 	if rec.Code != http.StatusServiceUnavailable || !strings.HasPrefix(code(t, rec), "project_list_off ") {
 		t.Errorf("status = %d, body = %s, want 503 project_list_off", rec.Code, rec.Body)
+	}
+}
+
+// Requirement « Last merge of an item »: the operator lists whether each project is gated, as GateProjects says.
+func TestProjectListGated(t *testing.T) {
+	source := &memProjectSource{projects: []application.ProjectRepository{{Name: "susan"}, {Name: "gladia"}}}
+	h := listAPI(source, func(o *httpapi.Options) { o.GateProjects = []domain.ProjectID{"susan"} })
+
+	rec := listProjects(h, "run-token")
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", rec.Code, rec.Body)
+	}
+	var body struct {
+		Projects []struct {
+			Name  string `json:"name"`
+			Gated *bool  `json:"gated"`
+		} `json:"projects"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("body = %s: %v", rec.Body, err)
+	}
+	want := map[string]bool{"susan": true, "gladia": false}
+	if len(body.Projects) != len(want) {
+		t.Fatalf("body = %s, want the projects susan and gladia", rec.Body)
+	}
+	for _, p := range body.Projects {
+		if p.Gated == nil || *p.Gated != want[p.Name] {
+			t.Errorf("project %s: body = %s, want gated %t", p.Name, rec.Body, want[p.Name])
+		}
 	}
 }
 

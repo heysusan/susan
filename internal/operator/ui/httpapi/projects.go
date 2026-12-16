@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"sort"
 
 	"github.com/gplanchat/susan/internal/operator/application"
@@ -235,6 +236,9 @@ type projectEntryJSON struct {
 	// FullName is the full name of the repository the registry annotates on a project created from its repository; absent
 	// for a project recorded before the annotation, whose repository is the recorded one.
 	FullName string `json:"full_name,omitempty"`
+	// Gated says whether only the gate account merges into the default branch of the project; absent when the operator
+	// has no gate projects.
+	Gated *bool `json:"gated,omitempty"`
 }
 
 type projectListJSON struct {
@@ -259,7 +263,12 @@ func (h *handler) listProjects(w http.ResponseWriter, r *http.Request) {
 	sort.Slice(projects, func(i, j int) bool { return projects[i].Name < projects[j].Name })
 	out := projectListJSON{Projects: make([]projectEntryJSON, 0, len(projects))}
 	for _, p := range projects {
-		out.Projects = append(out.Projects, projectEntryJSON{Name: p.Name, Repository: p.Repository, FullName: p.FullName})
+		entry := projectEntryJSON{Name: p.Name, Repository: p.Repository, FullName: p.FullName}
+		if len(h.opts.GateProjects) > 0 {
+			gated := slices.Contains(h.opts.GateProjects, domain.ProjectID(p.Name))
+			entry.Gated = &gated
+		}
+		out.Projects = append(out.Projects, entry)
 	}
 	h.write(w, http.StatusOK, out)
 }
