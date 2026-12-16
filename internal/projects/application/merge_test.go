@@ -38,6 +38,7 @@ func (f *fakeHeads) Head(_ context.Context, project, branch string) (string, boo
 type fakeGate struct {
 	*fakeHeads
 	defaultErr   error
+	base         string // the head of main when set, ba5e001 otherwise
 	tooling      []string
 	toolingAsked []string
 }
@@ -45,6 +46,9 @@ type fakeGate struct {
 func (f *fakeGate) DefaultHead(context.Context, string) (string, string, error) {
 	if f.defaultErr != nil {
 		return "", "", f.defaultErr
+	}
+	if f.base != "" {
+		return "main", f.base, nil
 	}
 	return "main", "ba5e001", nil
 }
@@ -639,21 +643,89 @@ func (f *fakeMergeRequests) MergeAt(_ context.Context, project string, number in
 	return commit, nil
 }
 
-// newFinishRig links the merge run r1 to s1, on change/export-csv at c0ffee1 without outcome, with a fake MergeRequests.
+// newFinishRig links the merge run r1 to s1, on change/export-csv at c0ffee1 on the base ba5e001 with the image
+// mergeImage and the attempt 0, without outcome, with a fake MergeRequests. The forge reads change/export-csv at m1, the
+// commit a run pushes.
 func newFinishRig(t *testing.T) (*mergeRig, *fakeMergeRequests) {
+	t.Helper()
+	return newFinishRigOn(t, "ba5e001", 0)
+}
+
+// newFinishRigOn is newFinishRig with the base and the attempt of the link r1.
+func newFinishRigOn(t *testing.T, base string, attempt int) (*mergeRig, *fakeMergeRequests) {
 	t.Helper()
 	ctx := context.Background()
 	r := newMergeRig(t, evidenceInReview, progressWith(12, 12, application.PlaceMain, application.PlaceNone))
+	r.heads.heads["change/export-csv"] = "m1"
 	links := r.e.store.Links()
 	if err := links.Link(ctx, "r1", "s1", "r1", domain.MergeRun); err != nil {
 		t.Fatal(err)
 	}
-	if err := links.BeginMerge(ctx, "r1", "change/export-csv", "c0ffee1", "", "", 0, domain.GateEvent{}); err != nil {
+	requested := domain.GateEvent{
+		Stream: "gate:susan/export-csv", Type: domain.VerificationRequested, Run: "r1", Branch: "change/export-csv",
+		Commit: "c0ffee1", Base: base, Image: mergeImage, Author: "gregory",
+	}
+	if err := links.BeginMerge(ctx, "r1", "change/export-csv", "c0ffee1", base, mergeImage, attempt, requested); err != nil {
 		t.Fatal(err)
 	}
 	port := &fakeMergeRequests{}
 	r.e.svc.MergeRequests = port
 	return r, port
+}
+
+// verifiedAt records r1 as verified at commit, with its verification_passed event, as a previous follow-up did.
+func (r *mergeRig) verifiedAt(t *testing.T, commit string) {
+	t.Helper()
+	passed := domain.GateEvent{
+		Stream: "gate:susan/export-csv", Type: domain.VerificationPassed, Run: "r1", Branch: "change/export-csv",
+		Commit: commit, Base: "ba5e001", Image: mergeImage,
+	}
+	recorded, err := r.e.store.Links().RecordMerge(context.Background(), "r1",
+		application.MergeRecord{Outcome: domain.MergeVerified, Commit: commit}, passed)
+	if err != nil || !recorded {
+		t.Fatalf("record verified at %s: recorded %v, error %v", commit, recorded, err)
+	}
+}
+
+// types lists the types of events.
+func types(events []domain.GateEvent) []domain.GateEventType {
+	out := make([]domain.GateEventType, 0, len(events))
+	for _, e := range events {
+		out = append(out, e.Type)
+	}
+	return out
+}
+
+// countOf counts the events of type kind.
+func countOf(events []domain.GateEvent, kind domain.GateEventType) int {
+	n := 0
+	for _, e := range events {
+		if e.Type == kind {
+			n++
+		}
+	}
+	return n
+}
+
+// lastEvent is the last event of gate:susan/export-csv.
+func (r *mergeRig) lastEvent(t *testing.T) domain.GateEvent {
+	t.Helper()
+	events := r.events(t)
+	if len(events) == 0 {
+		t.Fatal("events: none, want at least one")
+	}
+	return events[len(events)-1]
+}
+
+// countingEvents is a GateEvents that counts the reads of a stream.
+type countingEvents struct {
+	application.GateEvents
+	reads int
+}
+
+func (c *countingEvents) Stream(ctx context.Context, stream string) ([]domain.GateEvent, error) {
+	c.reads++
+	return c.GateEvents.Stream(ctx, stream)
 }
 
 // recordOf is the merge record of r1.
@@ -693,17 +765,17 @@ func TestFinishMerge(t *testing.T) {
 		}
 	})
 
-	t.Run("a completed run with push unchanged merges at the recorded head", func(t *testing.T) {
+	t.Run("a completed run with push unchanged merges at the commit of the push report", func(t *testing.T) {
 		r, port := newFinishRig(t)
 
-		err := r.e.svc.FinishMerge(ctx, "r1", completed("unchanged", ""))
+		err := r.e.svc.FinishMerge(ctx, "r1", completed("unchanged", "m1"))
 
 		if err != nil {
 			t.Fatalf("error %v, want none", err)
 		}
-		wantCalls(t, port, "state susan change/export-csv c0ffee1", "open susan change/export-csv", "merge susan 17 c0ffee1")
-		if got := r.recordOf(t); got.Outcome != domain.MergeMerged || got.Commit != "c0ffee1" {
-			t.Errorf("record %+v, want merged at c0ffee1", got)
+		wantCalls(t, port, "state susan change/export-csv m1", "open susan change/export-csv", "merge susan 17 m1")
+		if got := r.recordOf(t); got.Outcome != domain.MergeMerged || got.Commit != "m1" {
+			t.Errorf("record %+v, want merged at m1", got)
 		}
 	})
 
@@ -813,7 +885,7 @@ func TestFinishMerge(t *testing.T) {
 		}
 	})
 
-	t.Run("a MergePendingError from MergeAt records nothing and returns the error", func(t *testing.T) {
+	t.Run("a MergePendingError from MergeAt leaves verified and returns the error", func(t *testing.T) {
 		r, port := newFinishRig(t)
 		port.mergeErr = &application.MergePendingError{Project: "susan", Number: 17}
 
@@ -822,12 +894,12 @@ func TestFinishMerge(t *testing.T) {
 		if _, ok := errors.AsType[*application.MergePendingError](err); !ok {
 			t.Errorf("error %v, want a MergePendingError", err)
 		}
-		if got := r.recordOf(t); got.Outcome != "" {
-			t.Errorf("record %+v, want no outcome", got)
+		if got := r.recordOf(t); got.Outcome != domain.MergeVerified {
+			t.Errorf("record %+v, want verified", got)
 		}
 	})
 
-	t.Run("an OperatorUnreachableError records nothing and returns the error", func(t *testing.T) {
+	t.Run("an OperatorUnreachableError at the advance leaves verified and returns the error", func(t *testing.T) {
 		r, port := newFinishRig(t)
 		port.states = []stateAnswer{{err: &application.OperatorUnreachableError{Run: "r1"}}}
 
@@ -836,8 +908,364 @@ func TestFinishMerge(t *testing.T) {
 		if _, ok := errors.AsType[*application.OperatorUnreachableError](err); !ok {
 			t.Errorf("error %v, want an OperatorUnreachableError", err)
 		}
-		if got := r.recordOf(t); got.Outcome != "" {
-			t.Errorf("record %+v, want no outcome", got)
+		if got := r.recordOf(t); got.Outcome != domain.MergeVerified {
+			t.Errorf("record %+v, want verified", got)
 		}
 	})
+}
+
+// completedRun is the end of a completed merge run with the push status push at commit.
+func completedRun(push, commit string) application.MergeRunEnd {
+	return application.MergeRunEnd{State: "completed", PushStatus: push, PushCommit: commit}
+}
+
+func TestFinishMergeVerified(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("pushed m1 with the branch at m1 on the forge records verified, then merged, with verification_passed then main_advanced", func(t *testing.T) {
+		r, port := newFinishRig(t)
+
+		err := r.e.svc.FinishMerge(ctx, "r1", completedRun("pushed", "m1"))
+
+		if err != nil {
+			t.Fatalf("error %v, want none", err)
+		}
+		if !slices.Equal(r.heads.asked, []string{"susan/change/export-csv"}) {
+			t.Errorf("heads read: %v, want susan/change/export-csv", r.heads.asked)
+		}
+		wantCalls(t, port, "state susan change/export-csv m1", "open susan change/export-csv", "merge susan 17 m1")
+		if got := r.recordOf(t); got.Outcome != domain.MergeMerged || got.Commit != "m1" {
+			t.Errorf("record %+v, want merged at m1", got)
+		}
+		events := r.events(t)
+		want := []domain.GateEventType{domain.VerificationRequested, domain.VerificationPassed, domain.MainAdvanced}
+		if !slices.Equal(types(events), want) {
+			t.Fatalf("events %v, want %v", types(events), want)
+		}
+		passed := events[1]
+		if passed.Run != "r1" || passed.Commit != "m1" || passed.Image != mergeImage || passed.Stream != "gate:susan/export-csv" {
+			t.Errorf("verification_passed %+v, want r1 at m1 with the image %s recorded by BeginMerge", passed, mergeImage)
+		}
+	})
+
+	t.Run("unchanged at m1 with the branch at m1 records verified at m1", func(t *testing.T) {
+		r, port := newFinishRig(t)
+		port.mergeErr = &application.MergePendingError{Project: "susan", Number: 17}
+
+		_ = r.e.svc.FinishMerge(ctx, "r1", completedRun("unchanged", "m1"))
+
+		if got := r.recordOf(t); got.Outcome != domain.MergeVerified || got.Commit != "m1" {
+			t.Errorf("record %+v, want verified at m1", got)
+		}
+		if n := countOf(r.events(t), domain.VerificationPassed); n != 1 {
+			t.Errorf("verification_passed events: %d, want 1", n)
+		}
+	})
+}
+
+func TestFinishMergeIntegrity(t *testing.T) {
+	ctx := context.Background()
+
+	for _, c := range []struct {
+		name string
+		set  func(*mergeRig)
+	}{
+		{"pushed m1 with the branch at m2 records run_failed with the cause branch_head and no MergeAt",
+			func(r *mergeRig) { r.heads.heads["change/export-csv"] = "m2" }},
+		{"pushed m1 with the branch not found records run_failed with the cause branch_head and no MergeAt",
+			func(r *mergeRig) { delete(r.heads.heads, "change/export-csv") }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r, port := newFinishRig(t)
+			c.set(r)
+
+			err := r.e.svc.FinishMerge(ctx, "r1", completedRun("pushed", "m1"))
+
+			if err != nil {
+				t.Fatalf("error %v, want none", err)
+			}
+			wantCalls(t, port)
+			if got := r.recordOf(t); got.Outcome != domain.MergeRunFailed {
+				t.Errorf("record %+v, want run_failed", got)
+			}
+			if last := r.lastEvent(t); last.Type != domain.VerificationFailed || last.Cause != "branch_head" {
+				t.Errorf("last event %+v, want verification_failed with the cause branch_head", last)
+			}
+		})
+	}
+
+	t.Run("push failed with tree_mismatch records run_failed with the cause tree_mismatch", func(t *testing.T) {
+		r, port := newFinishRig(t)
+		end := application.MergeRunEnd{State: "completed", PushStatus: "failed", PushMessage: "tree_mismatch: 4b8d1e0 != 9c2f7a1"}
+
+		err := r.e.svc.FinishMerge(ctx, "r1", end)
+
+		if err != nil {
+			t.Fatalf("error %v, want none", err)
+		}
+		wantCalls(t, port)
+		if got := r.recordOf(t); got.Outcome != domain.MergeRunFailed {
+			t.Errorf("record %+v, want run_failed", got)
+		}
+		if last := r.lastEvent(t); last.Type != domain.VerificationFailed || last.Cause != "tree_mismatch" {
+			t.Errorf("last event %+v, want verification_failed with the cause tree_mismatch", last)
+		}
+	})
+
+	t.Run("a link with an empty Base records run_failed and no MergeAt", func(t *testing.T) {
+		r, port := newFinishRigOn(t, "", 0)
+
+		err := r.e.svc.FinishMerge(ctx, "r1", completedRun("pushed", "m1"))
+
+		if err != nil {
+			t.Fatalf("error %v, want none", err)
+		}
+		wantCalls(t, port)
+		if got := r.recordOf(t); got.Outcome != domain.MergeRunFailed {
+			t.Errorf("record %+v, want run_failed", got)
+		}
+		if last := r.lastEvent(t); last.Type != domain.VerificationFailed {
+			t.Errorf("last event %+v, want verification_failed", last)
+		}
+	})
+}
+
+// wantRefusedNoRun checks that no run started, that r1 keeps outcome, and that the last event is verification_refused with
+// code.
+func (r *mergeRig) wantRefusedNoRun(t *testing.T, outcome domain.MergeOutcome, code string) {
+	t.Helper()
+	if len(r.starter.started) != 0 {
+		t.Errorf("starts: %+v, want none", r.starter.started)
+	}
+	if got := r.recordOf(t); got.Outcome != outcome {
+		t.Errorf("record %+v, want %s", got, outcome)
+	}
+	if last := r.lastEvent(t); last.Type != domain.VerificationRefused || last.Code != code {
+		t.Errorf("last event %+v, want verification_refused with %s", last, code)
+	}
+}
+
+func TestAdvanceMainMoved(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("a MainMovedError on a link at attempt 0 records main_moved and starts a run at m1 on the new base, attempt 1, code main_moved", func(t *testing.T) {
+		r, port := newFinishRig(t)
+		port.mergeErr = &application.MainMovedError{}
+		r.gate.base = "ba5e002"
+
+		err := r.e.svc.FinishMerge(ctx, "r1", completedRun("pushed", "m1"))
+
+		if err != nil {
+			t.Fatalf("error %v, want none", err)
+		}
+		if got := r.recordOf(t); got.Outcome != domain.MergeMainMoved {
+			t.Errorf("record %+v, want main_moved", got)
+		}
+		if len(r.starter.started) != 1 {
+			t.Fatalf("starts: %+v, want one", r.starter.started)
+		}
+		spec := r.starter.started[0]
+		if spec.Workflow != "merge-change" || spec.Inputs["branch"] != "change/export-csv" || spec.Inputs["expected_head"] != "m1" ||
+			spec.Inputs["base"] != "ba5e002" || spec.StackRef != "ba5e002" {
+			t.Errorf("start %+v, want merge-change on change/export-csv at m1 on the base ba5e002", spec)
+		}
+		record, found, merr := r.e.store.Links().MergeOf(ctx, "run-7")
+		if merr != nil || !found || record.Attempt != 1 || record.Head != "m1" || record.Base != "ba5e002" {
+			t.Errorf("merge record of run-7: %+v (found %v, error %v), want m1 on ba5e002 at the attempt 1", record, found, merr)
+		}
+		events := r.events(t)
+		want := []domain.GateEventType{
+			domain.VerificationRequested, domain.VerificationPassed, domain.MainMoved, domain.VerificationRequested,
+		}
+		if !slices.Equal(types(events), want) {
+			t.Fatalf("events %v, want %v", types(events), want)
+		}
+		again := events[3]
+		if again.Run != "run-7" || again.Author != "" || again.Code != "main_moved" || again.Commit != "m1" || again.Base != "ba5e002" {
+			t.Errorf("verification_requested %+v, want run-7 at m1 on ba5e002, no author, the code main_moved", again)
+		}
+	})
+
+	t.Run("a MainMovedError then a changed tooling path gives no run, keeps main_moved, and ends on verification_refused tooling_changed", func(t *testing.T) {
+		r, port := newFinishRig(t)
+		port.mergeErr = &application.MainMovedError{}
+		r.gate.tooling = []string{".awf/workflows/merge-change.yaml"}
+
+		err := r.e.svc.FinishMerge(ctx, "r1", completedRun("pushed", "m1"))
+
+		if err != nil {
+			t.Fatalf("error %v, want none", err)
+		}
+		r.wantRefusedNoRun(t, domain.MergeMainMoved, "tooling_changed")
+	})
+
+	for _, c := range []struct {
+		name string
+		set  func(*mergeRig)
+	}{
+		{"a MainMovedError on a link verified at m1 while the branch reads m2 gives no run and verification_refused branch_moved",
+			func(r *mergeRig) { r.heads.heads["change/export-csv"] = "m2" }},
+		{"a MainMovedError on a link verified at m1 while the branch is not found gives no run and verification_refused branch_moved",
+			func(r *mergeRig) { delete(r.heads.heads, "change/export-csv") }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r, port := newFinishRig(t)
+			r.verifiedAt(t, "m1")
+			c.set(r)
+			port.mergeErr = &application.MainMovedError{}
+
+			err := r.e.svc.FinishMerge(ctx, "r1", completedRun("pushed", "m1"))
+
+			if err != nil {
+				t.Fatalf("error %v, want none", err)
+			}
+			r.wantRefusedNoRun(t, domain.MergeMainMoved, "branch_moved")
+		})
+	}
+
+	t.Run("a MainMovedError on a link at attempt 3 gives verification_refused reverification_limit, no run, and no read of the stream", func(t *testing.T) {
+		r, port := newFinishRigOn(t, "ba5e001", 3)
+		counting := &countingEvents{GateEvents: r.e.svc.GateEvents}
+		r.e.svc.GateEvents = counting
+		port.mergeErr = &application.MainMovedError{}
+
+		err := r.e.svc.FinishMerge(ctx, "r1", completedRun("pushed", "m1"))
+
+		if err != nil {
+			t.Fatalf("error %v, want none", err)
+		}
+		r.wantRefusedNoRun(t, domain.MergeMainMoved, "reverification_limit")
+		if counting.reads != 0 {
+			t.Errorf("stream reads: %d, want none", counting.reads)
+		}
+	})
+}
+
+func TestAdvanceDeferred(t *testing.T) {
+	ctx := context.Background()
+
+	for _, c := range []struct {
+		name string
+		err  error
+		is   func(error) bool
+	}{
+		{"a ForgeUnavailableError leaves verified, returns the error, and a second FinishMerge merges with no head read",
+			&application.ForgeUnavailableError{Repository: "heysusan/susan-dev"},
+			func(err error) bool { _, ok := errors.AsType[*application.ForgeUnavailableError](err); return ok }},
+		{"a MergePendingError leaves verified, returns the error, and a second FinishMerge merges with no head read",
+			&application.MergePendingError{Project: "susan", Number: 17},
+			func(err error) bool { _, ok := errors.AsType[*application.MergePendingError](err); return ok }},
+		{"a GateNotConfiguredError leaves verified, returns the error, and a second FinishMerge merges with no head read",
+			&application.GateNotConfiguredError{},
+			func(err error) bool { _, ok := errors.AsType[*application.GateNotConfiguredError](err); return ok }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r, port := newFinishRig(t)
+			port.mergeErr = c.err
+
+			err := r.e.svc.FinishMerge(ctx, "r1", completedRun("pushed", "m1"))
+
+			if !c.is(err) {
+				t.Errorf("error %v, want %T", err, c.err)
+			}
+			if got := r.recordOf(t); got.Outcome != domain.MergeVerified || got.Commit != "m1" {
+				t.Fatalf("record %+v, want verified at m1", got)
+			}
+			r.heads.asked = nil
+			port.mergeErr = nil
+
+			err = r.e.svc.FinishMerge(ctx, "r1", completedRun("pushed", "m1"))
+
+			if err != nil {
+				t.Fatalf("second follow-up: error %v, want none", err)
+			}
+			if len(r.heads.asked) != 0 {
+				t.Errorf("heads read by the second follow-up: %v, want none", r.heads.asked)
+			}
+			events := r.events(t)
+			if n := countOf(events, domain.VerificationPassed); n != 1 {
+				t.Errorf("verification_passed events: %d, want 1", n)
+			}
+			if got := r.recordOf(t); got.Outcome != domain.MergeMerged || got.Commit != "m1" {
+				t.Errorf("record %+v, want merged at m1", got)
+			}
+			if last := events[len(events)-1]; last.Type != domain.MainAdvanced {
+				t.Errorf("last event %+v, want main_advanced", last)
+			}
+		})
+	}
+
+	t.Run("forge_refused 405 is recorded with the event and its status", func(t *testing.T) {
+		r, port := newFinishRig(t)
+		port.mergeErr = &application.MergeRefusedError{Code: "forge_refused", Status: 405}
+
+		err := r.e.svc.FinishMerge(ctx, "r1", completedRun("pushed", "m1"))
+
+		if err != nil {
+			t.Fatalf("error %v, want none", err)
+		}
+		if got := r.recordOf(t); got.Outcome != domain.MergeForgeRefused || got.ForgeStatus != 405 {
+			t.Errorf("record %+v, want forge_refused with 405", got)
+		}
+		if last := r.lastEvent(t); last.Type != domain.ForgeRefused || last.Status != 405 {
+			t.Errorf("last event %+v, want forge_refused with the status 405", last)
+		}
+	})
+
+	for _, c := range []struct {
+		push, message, cause string
+	}{
+		{"default_branch", "", "default_branch"},
+		{"rejected", "", "rejected"},
+		{"detached", "", "detached"},
+		{"failed", "remote: refused", "failed"},
+	} {
+		t.Run("push "+c.push+" records run_failed and appends verification_failed with the cause "+c.cause+", with no forge call", func(t *testing.T) {
+			r, port := newFinishRig(t)
+			end := application.MergeRunEnd{State: "completed", PushStatus: c.push, PushCommit: "m1", PushMessage: c.message}
+
+			err := r.e.svc.FinishMerge(ctx, "r1", end)
+
+			if err != nil {
+				t.Fatalf("error %v, want none", err)
+			}
+			wantCalls(t, port)
+			if len(r.heads.asked) != 0 {
+				t.Errorf("heads read: %v, want none", r.heads.asked)
+			}
+			if got := r.recordOf(t); got.Outcome != domain.MergeRunFailed {
+				t.Errorf("record %+v, want run_failed", got)
+			}
+			if last := r.lastEvent(t); last.Type != domain.VerificationFailed || last.Cause != c.cause {
+				t.Errorf("last event %+v, want verification_failed with the cause %s", last, c.cause)
+			}
+		})
+	}
+}
+
+func TestFinishMergeNotConfigured(t *testing.T) {
+	ctx := context.Background()
+	for _, c := range []struct {
+		name  string
+		unset func(*application.Service)
+		port  string
+	}{
+		{"a nil GateEvents gives a NotConfiguredError from FinishMerge", func(s *application.Service) { s.GateEvents = nil }, "GateEvents"},
+		{"a nil GateReader gives a NotConfiguredError from FinishMerge", func(s *application.Service) { s.GateReader = nil }, "GateReader"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r, _ := newFinishRig(t)
+			c.unset(r.e.svc)
+
+			err := r.e.svc.FinishMerge(ctx, "r1", completedRun("pushed", "m1"))
+
+			missing, ok := errors.AsType[*application.NotConfiguredError](err)
+			if !ok || missing.Port != c.port {
+				t.Errorf("error %v, want a NotConfiguredError for %s", err, c.port)
+			}
+			if got := r.recordOf(t); got.Outcome != "" {
+				t.Errorf("record %+v, want no outcome", got)
+			}
+		})
+	}
 }
