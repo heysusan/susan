@@ -15,6 +15,7 @@ import (
 
 	costsdomain "github.com/gplanchat/susan/internal/costs/domain"
 	"github.com/gplanchat/susan/internal/operator/application"
+	"github.com/gplanchat/susan/internal/operator/domain"
 	"github.com/gplanchat/susan/internal/operator/infrastructure/forgejo"
 )
 
@@ -54,6 +55,8 @@ type Config struct {
 	Rates *costsdomain.Rates
 	// Forge is where the operator reaches the forge for the merge requests.
 	Forge ForgeSettings
+	// Gate is the token file of the gate account and the gated projects.
+	Gate GateSettings
 }
 
 // AdminSettings is what the preparation of projects needs: the admin token of its routes, the forge it administers with
@@ -224,6 +227,7 @@ func parse(getenv func(string) string, readFile func(string) ([]byte, error)) (C
 		return Config{}, err
 	}
 	cfg.Forge = parseForge(getenv)
+	cfg.Gate = parseGate(getenv)
 	return cfg, nil
 }
 
@@ -394,4 +398,40 @@ func sleep(ctx context.Context, d time.Duration) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+// GateSettings is the token file of the gate account (NEXUS_OPERATOR_GATE_TOKEN_FILE) and the gated projects
+// (NEXUS_OPERATOR_GATE_PROJECTS), on both engines.
+type GateSettings struct {
+	TokenFile string
+	Projects  []domain.ProjectID
+}
+
+// gateToken gives the token of the gate account, read from path at each call; nil for an empty path.
+func gateToken(path string, readFile func(string) ([]byte, error)) func(context.Context) (string, error) {
+	if path == "" {
+		return nil
+	}
+	return func(context.Context) (string, error) {
+		raw, err := readFile(path)
+		if err != nil {
+			return "", &application.GateTokenMissingError{Path: path, Err: err}
+		}
+		token := strings.TrimRight(string(raw), "\r\n")
+		if token == "" {
+			return "", &application.GateTokenMissingError{Path: path}
+		}
+		return token, nil
+	}
+}
+
+// parseGate reads NEXUS_OPERATOR_GATE_TOKEN_FILE and NEXUS_OPERATOR_GATE_PROJECTS; entries are trimmed, empty ones dropped.
+func parseGate(getenv func(string) string) GateSettings {
+	g := GateSettings{TokenFile: strings.TrimSpace(getenv("NEXUS_OPERATOR_GATE_TOKEN_FILE"))}
+	for _, p := range strings.Split(getenv("NEXUS_OPERATOR_GATE_PROJECTS"), ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			g.Projects = append(g.Projects, domain.ProjectID(p))
+		}
+	}
+	return g
 }

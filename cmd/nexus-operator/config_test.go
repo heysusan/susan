@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/pem"
 	"errors"
 	corev1 "k8s.io/api/core/v1"
@@ -9,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +18,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/gplanchat/susan/internal/operator/application"
+	"github.com/gplanchat/susan/internal/operator/domain"
 	"github.com/gplanchat/susan/internal/operator/infrastructure/kube"
 )
 
@@ -506,6 +509,94 @@ func TestTheMergeRoutesAreWiredOnlyWithAForgeURL(t *testing.T) {
 			}
 			if (opts.Merges != nil) != c.wired {
 				t.Errorf("Merges = %v, want wired %v", opts.Merges, c.wired)
+			}
+		})
+	}
+}
+
+// Scenario « Gate token missing »: the token of nexus-gate is read from its file at each call, without its trailing new
+// line; a missing or empty file gives a GateTokenMissingError naming the file, and no variable gives no token func.
+func TestGateTokenFile(t *testing.T) {
+	t.Run("a file gives its content without new line, read again after a rewrite", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "nexus-gate-token")
+		if err := os.WriteFile(path, []byte("first-token\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		token := gateToken(path, os.ReadFile)
+		if token == nil {
+			t.Fatal("gateToken = nil, want a func for a set path")
+		}
+		if got, err := token(context.Background()); err != nil || got != "first-token" {
+			t.Fatalf("token = %q, %v; want first-token", got, err)
+		}
+		if err := os.WriteFile(path, []byte("second-token\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := token(context.Background()); err != nil || got != "second-token" {
+			t.Fatalf("token after the rewrite = %q, %v; want second-token", got, err)
+		}
+	})
+	t.Run("a missing file gives GateTokenMissingError with its path and the error it wraps", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "absent")
+		token := gateToken(path, os.ReadFile)
+		if token == nil {
+			t.Fatal("gateToken = nil, want a func for a set path")
+		}
+		_, err := token(context.Background())
+		var missing *application.GateTokenMissingError
+		if !errors.As(err, &missing) || missing.Path != path {
+			t.Fatalf("token error = %v, want a *GateTokenMissingError on %s", err, path)
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("token error = %v, want it to wrap os.ErrNotExist", err)
+		}
+	})
+	t.Run("an empty file gives GateTokenMissingError with no cause", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "nexus-gate-token")
+		if err := os.WriteFile(path, []byte("\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		token := gateToken(path, os.ReadFile)
+		if token == nil {
+			t.Fatal("gateToken = nil, want a func for a set path")
+		}
+		_, err := token(context.Background())
+		var missing *application.GateTokenMissingError
+		if !errors.As(err, &missing) || missing.Path != path || missing.Err != nil {
+			t.Fatalf("token error = %v, want a *GateTokenMissingError on %s with a nil Err", err, path)
+		}
+	})
+	t.Run("an empty variable gives no token func", func(t *testing.T) {
+		if token := gateToken("", os.ReadFile); token != nil {
+			t.Error("gateToken(\"\") is not nil, want nil")
+		}
+	})
+}
+
+// Scenario « Gate token missing » and requirement « Branch protection of a gated project »: NEXUS_OPERATOR_GATE_PROJECTS is
+// read on both engines, entries trimmed and empty ones dropped.
+func TestGateProjects(t *testing.T) {
+	want := []domain.ProjectID{"susan", "gladia"}
+	for _, c := range []struct {
+		name, raw string
+		want      []domain.ProjectID
+	}{{"a list with blanks and a trailing comma", " susan , gladia ,", want}, {"an empty value", "", nil}} {
+		t.Run("kubernetes engine, "+c.name, func(t *testing.T) {
+			cfg, err := parse(env(map[string]string{"NEXUS_OPERATOR_GATE_PROJECTS": c.raw}), key(goodKey))
+			if err != nil {
+				t.Fatalf("parse: %v", err)
+			}
+			if !slices.Equal(cfg.Gate.Projects, c.want) {
+				t.Errorf("Gate.Projects = %q, want %q", cfg.Gate.Projects, c.want)
+			}
+		})
+		t.Run("docker engine, "+c.name, func(t *testing.T) {
+			cfg, err := parseDocker(only(dockerSettings(t.TempDir(), map[string]string{"NEXUS_OPERATOR_GATE_PROJECTS": c.raw})), files)
+			if err != nil {
+				t.Fatalf("parseDocker: %v", err)
+			}
+			if !slices.Equal(cfg.Gate.Projects, c.want) {
+				t.Errorf("Gate.Projects = %q, want %q", cfg.Gate.Projects, c.want)
 			}
 		})
 	}

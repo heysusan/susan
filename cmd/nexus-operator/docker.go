@@ -55,6 +55,8 @@ type DockerConfig struct {
 	Heartbeat, Sweep          time.Duration
 	// Forge is where the operator reaches the forge for the merge requests.
 	Forge ForgeSettings
+	// Gate is the token file of the gate account and the gated projects.
+	Gate GateSettings
 }
 
 // parseDocker reads the settings of the docker engine. The required ones are named by the UsageError when one is missing.
@@ -68,6 +70,7 @@ func parseDocker(getenv func(string) string, readFile func(string) ([]byte, erro
 		CredentialsDir: strings.TrimSpace(getenv("NEXUS_OPERATOR_CREDENTIALS_DIR")),
 	}
 	cfg.Forge = parseForge(getenv)
+	cfg.Gate = parseGate(getenv)
 	cfg.ExecAddr = or(getenv("NEXUS_OPERATOR_EXEC_ADDR"), ":7444")
 	if _, port, err := net.SplitHostPort(cfg.ExecAddr); err == nil {
 		if host, _, err := net.SplitHostPort(cfg.Endpoint); err == nil {
