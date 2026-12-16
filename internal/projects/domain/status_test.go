@@ -24,16 +24,20 @@ func TestAWorkItemTakesTheFurthestStatusTheEvidenceShows(t *testing.T) {
 			evidence domain.Evidence
 			want     domain.Status
 		}{
-			"nothing":                                  {domain.Evidence{}, domain.Backlog},
-			"confirmed":                                {domain.Evidence{Confirmed: true}, domain.Ready},
-			"run started, then ended or active":        {domain.Evidence{Confirmed: true, Started: true}, domain.InProgress},
-			"open request":                             {domain.Evidence{Confirmed: true, Started: true, OpenRequests: 1}, domain.AwaitingAnswer},
-			"two open requests":                        {domain.Evidence{Started: true, OpenRequests: 2}, domain.AwaitingAnswer},
-			"open pull request":                        {domain.Evidence{Started: true, PROpen: true}, domain.InReview},
-			"request before open pull request":         {domain.Evidence{Started: true, PROpen: true, OpenRequests: 1}, domain.AwaitingAnswer},
-			"merged pull request":                      {domain.Evidence{Started: true, PRMerged: true}, domain.Done},
-			"merge before open request":                {domain.Evidence{Started: true, PRMerged: true, OpenRequests: 1}, domain.Done},
-			"build branch merged without pull request": {domain.Evidence{Started: true, BranchMerged: true}, domain.Done},
+			"nothing":                                    {domain.Evidence{}, domain.Backlog},
+			"confirmed":                                  {domain.Evidence{Confirmed: true}, domain.Ready},
+			"run started, then ended or active":          {domain.Evidence{Confirmed: true, Started: true}, domain.InProgress},
+			"open request":                               {domain.Evidence{Confirmed: true, Started: true, OpenRequests: 1}, domain.AwaitingAnswer},
+			"two open requests":                          {domain.Evidence{Started: true, OpenRequests: 2}, domain.AwaitingAnswer},
+			"open pull request":                          {domain.Evidence{Started: true, PROpen: true}, domain.InReview},
+			"request before open pull request":           {domain.Evidence{Started: true, PROpen: true, OpenRequests: 1}, domain.AwaitingAnswer},
+			"merged pull request":                        {domain.Evidence{Started: true, PRMerged: true}, domain.Done},
+			"merge before open request":                  {domain.Evidence{Started: true, PRMerged: true, OpenRequests: 1}, domain.Done},
+			"build branch merged without pull request":   {domain.Evidence{Started: true, BranchMerged: true}, domain.Done},
+			"verified branch":                            {domain.Evidence{Started: true, Verified: true}, domain.InReview},
+			"verified drafting branch of a backlog item": {domain.Evidence{Verified: true}, domain.InReview},
+			"request before verified branch":             {domain.Evidence{Started: true, Verified: true, OpenRequests: 1}, domain.AwaitingAnswer},
+			"merge before verified branch":               {domain.Evidence{Started: true, Verified: true, PRMerged: true}, domain.Done},
 		} {
 			got := domain.ComputeStatus(itemOf(t, typ), c.evidence)
 			if got.Status != c.want {

@@ -24,6 +24,7 @@ type Evidence struct {
 	PROpen           bool     // a pull request of the item is open
 	PRMerged         bool     // the pull request of the item was merged
 	BranchMerged     bool     // the build branch of the item is in the default branch, merged without a pull request
+	Verified         bool     // a verified commit of the branch of the newest merge waits for its advance, or is verified again after main moved
 	Closed           bool     // you closed the item; only a Spike reads it
 	StoppedForBudget bool     // the last run of the item, drafting runs excepted, was cancelled with the cause budget
 	Tasks            []Status // statuses of the Tasks of an Epic; only an Epic reads it
@@ -40,7 +41,7 @@ type Computed struct {
 // ComputeStatus deduces the status from the evidence. Blocked is raised by any blocker that is not done, for every type.
 //   - Task, Sub-task and Bug: the furthest of merged, request open, pull request open, run started, confirmed. A merge
 //     ends the item, through its pull request or of its build branch without one; an open request comes before an open
-//     pull request, because it is what waits for you.
+//     pull request, because it is what waits for you. A verified branch reads as an open pull request.
 //   - Spike: no pull request. Done only when you close it; an open request still waits for you.
 //   - Epic: deduced from its Tasks alone, done when all ended, in-progress once one began.
 func ComputeStatus(item *Item, e Evidence) Computed {
@@ -51,7 +52,7 @@ func ComputeStatus(item *Item, e Evidence) Computed {
 	case Spike:
 		c.Status = workStatus(e, e.Closed && e.OpenRequests == 0, false)
 	default:
-		c.Status = workStatus(e, e.PRMerged || e.BranchMerged, e.PROpen)
+		c.Status = workStatus(e, e.PRMerged || e.BranchMerged, e.PROpen || e.Verified)
 	}
 	return c
 }
