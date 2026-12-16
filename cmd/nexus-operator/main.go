@@ -186,11 +186,23 @@ func run(cfg Config, rest ctrlConfig, log *slog.Logger) error {
 		return err
 	}
 	clusterKey := kube.NewClusterModelCredential(reader, writer, cfg.Namespace)
+	var prepared *application.Preparer
 	opts, err := apiOptions(cfg, mgr.GetAPIReader(), clusterKey, func() (*application.Preparer, error) {
-		return projectPreparer(cfg.Admin, mgr, clusterKey, log)
+		p, err := projectPreparer(cfg.Admin, mgr, clusterKey, log)
+		prepared = p
+		return p, err
 	}, log)
 	if err != nil {
 		return err
+	}
+	// The gate is set once the replica leads: the leader alone writes to the forge.
+	if prepared != nil {
+		if err := mgr.Add(manager.RunnableFunc(func(ctx context.Context) error {
+			ensureGateAtStart(ctx, prepared, opts.ProjectList, log)
+			return nil
+		})); err != nil {
+			return err
+		}
 	}
 	api := httpapi.NewHandler(op, httpapi.BearerToken(string(cfg.APIToken)), opts)
 	if err := mgr.Add(apiRunnable(cfg, api)); err != nil {
@@ -214,12 +226,12 @@ func managerOptions() ctrl.Options {
 // apiOptions are the options of the HTTPS API: the list of the projects whatever the administration, the preparation and the
 // key of the model of the cluster only when the administration is on.
 func apiOptions(cfg Config, reader client.Reader, clusterKey application.ClusterModelCredential, preparer func() (*application.Preparer, error), log *slog.Logger) (httpapi.Options, error) {
-	opts := httpapi.Options{Log: log, ProjectList: kube.NewProjectRegistry(reader, log)}
+	opts := httpapi.Options{Log: log, ProjectList: kube.NewProjectRegistry(reader, log), GateProjects: cfg.Gate.Projects}
 	forge, err := forgeAdapter(cfg.Forge, os.ReadFile)
 	if err != nil {
 		return httpapi.Options{}, err
 	}
-	opts.Merges = mergeService(forge, kube.NewSecretCredentials(reader), opts.ProjectList)
+	opts.Merges = mergeService(forge, kube.NewSecretCredentials(reader), opts.ProjectList, cfg.Gate)
 	if !cfg.Admin.Enabled() {
 		log.Warn("the preparation of projects is off: no admin token, or no admin token of the forge yet (bootstrap Job)",
 			"variables", "NEXUS_OPERATOR_ADMIN_TOKEN_FILE,NEXUS_OPERATOR_FORGE_ADMIN_TOKEN_FILE")
@@ -229,6 +241,7 @@ func apiOptions(cfg Config, reader client.Reader, clusterKey application.Cluster
 	if err != nil {
 		return httpapi.Options{}, err
 	}
+	p.GateProjects = cfg.Gate.Projects
 	opts.Projects, opts.Admin = p, httpapi.BearerToken(string(cfg.Admin.Token))
 	opts.ModelCredential = &application.ModelCredentialAdmin{Store: clusterKey, Clock: clockNow}
 	return opts, nil

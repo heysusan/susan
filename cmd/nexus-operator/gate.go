@@ -36,3 +36,16 @@ func ensureGateAtStart(ctx context.Context, g gateEnsurer, list application.Proj
 		}
 	}
 }
+
+// dockerGateAtStart sets the gate of the gated projects at the start of the docker engine, with the admin token of the
+// forge (dockerGate). Without that token or without a forge, it sets nothing.
+func dockerGateAtStart(ctx context.Context, cfg DockerConfig, list application.ProjectSource, readFile func(string) ([]byte, error), log *slog.Logger) error {
+	merger, err := forgeAdapter(cfg.Forge, readFile)
+	if err != nil {
+		return err
+	}
+	if g := dockerGate(cfg, merger, readFile, log); g != nil {
+		ensureGateAtStart(ctx, g, list, log)
+	}
+	return nil
+}

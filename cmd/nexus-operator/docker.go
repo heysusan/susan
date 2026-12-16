@@ -184,12 +184,12 @@ func readKeys(getenv func(string) string, readFile func(string) ([]byte, error))
 // dockerAPIOptions are the options of the API on the docker engine: the list of the configured projects and, with a
 // forge URL, the merge requests.
 func dockerAPIOptions(cfg DockerConfig, log *slog.Logger) (httpapi.Options, error) {
-	opts := httpapi.Options{Log: log, ProjectList: docker.ConfiguredProjects(cfg.ProjectList)}
+	opts := httpapi.Options{Log: log, ProjectList: docker.ConfiguredProjects(cfg.ProjectList), GateProjects: cfg.Gate.Projects}
 	forge, err := forgeAdapter(cfg.Forge, os.ReadFile)
 	if err != nil {
 		return httpapi.Options{}, err
 	}
-	opts.Merges = mergeService(forge, docker.CredentialFiles{Dir: cfg.CredentialsDir}, opts.ProjectList)
+	opts.Merges = mergeService(forge, docker.CredentialFiles{Dir: cfg.CredentialsDir}, opts.ProjectList, cfg.Gate)
 	return opts, nil
 }
 
@@ -278,6 +278,11 @@ func runDocker(ctx context.Context, cfg DockerConfig, log *slog.Logger) error {
 		}
 	}()
 	go sweep(ctx, op, cfg.Sweep, log)
+	go func() {
+		if err := dockerGateAtStart(ctx, cfg, apiOpts.ProjectList, os.ReadFile, log); err != nil {
+			log.Warn("the gate could not be set at the start", "cause", err)
+		}
+	}()
 	log.Info("the operator serves", "grpc", cfg.GRPCAddr, "api", cfg.APIAddr, "exec", cfg.ExecAddr)
 
 	select {

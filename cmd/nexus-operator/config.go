@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"net"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -381,11 +382,14 @@ func (*noCertificateError) Error() string {
 }
 
 // mergeService is the service of the merge requests, or nil without a forge so that the routes answer forge_unavailable.
-func mergeService(forge *forgejo.Merger, tokens application.ForgeTokens, projects application.ProjectSource) *application.Service {
+func mergeService(forge *forgejo.Merger, tokens application.ForgeTokens, projects application.ProjectSource, gate GateSettings) *application.Service {
 	if forge == nil {
 		return nil
 	}
-	return &application.Service{Forge: forge, Tokens: tokens, Projects: projects, Clock: time.Now, Sleep: sleep}
+	return &application.Service{
+		Forge: forge, Tokens: tokens, Projects: projects, Clock: time.Now, Sleep: sleep,
+		GateToken: gateToken(gate.TokenFile, os.ReadFile), GateProjects: gate.Projects,
+	}
 }
 
 // sleep waits d, or less when ctx ends first.
