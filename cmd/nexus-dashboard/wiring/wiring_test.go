@@ -504,6 +504,37 @@ func TestTheStarterSubmitsTheRunAtTheOperatorAndCancelsIt(t *testing.T) {
 	}
 }
 
+// Spec branch-merge « Merge check run in the project image »: a run started with a StackRef reads its stack at that commit
+// and gives the image of that stack; without StackRef, the stack is read at the head of the stack branch.
+func TestStartAtRef(t *testing.T) {
+	stack := &wiring.Stack{Compose: []string{"compose.yaml"}, Repository: wiring.StackRepository{URL: "u", Ref: "m1"}, Image: "localhost:32000/park/runner:3"}
+
+	t.Run("a StackRef reads the stack at that commit and gives its image", func(t *testing.T) {
+		op := newOp()
+		var calls []string
+		run, err := wiring.Starter{Op: op, Stacks: fixedStack{stack: stack, calls: &calls}}.Start(context.Background(),
+			projapp.StartSpec{Project: "park", Workflow: "factory/merge-change", StackRef: "m1"})
+		if err != nil || len(op.submitted) != 1 || op.submitted[0].Stack != stack {
+			t.Fatalf("err = %v, submitted = %+v", err, op.submitted)
+		}
+		if len(calls) != 1 || calls[0] != "stack at m1" {
+			t.Errorf("calls = %v, want one StackAt with m1", calls)
+		}
+		if run.Image != "localhost:32000/park/runner:3" {
+			t.Errorf("Image = %q, want the image of the stack", run.Image)
+		}
+	})
+	t.Run("without StackRef the stack of the branch is read", func(t *testing.T) {
+		op := newOp()
+		var calls []string
+		_, err := wiring.Starter{Op: op, Stacks: fixedStack{stack: stack, calls: &calls}}.Start(context.Background(),
+			projapp.StartSpec{Project: "park", Workflow: "factory/apply-change"})
+		if err != nil || len(calls) != 1 || calls[0] != "stack" {
+			t.Errorf("err = %v, calls = %v, want one Stack", err, calls)
+		}
+	})
+}
+
 // Spec project-items « Item donné » : la réponse 201 de POST /runs porte le run de l'opérateur. Le starter rend au port
 // l'identifiant du run et le corps de la réponse 201 de l'opérateur, tel quel.
 func TestTheStarterGivesTheIdentifierAndTheDocumentOfTheOperatorRun(t *testing.T) {

@@ -14,6 +14,7 @@ import (
 // ProjectRepository is a project of the operator and the repository it holds; Repository is empty when it has none.
 type ProjectRepository struct {
 	Project, Repository string
+	Gated               bool // the default branch of the project moves only through the gate
 }
 
 // ProjectSource gives the list of the projects of the operator.
@@ -35,11 +36,15 @@ type directoryView struct {
 	repositories map[string]string // project -> repository, projects with a repository only
 	forge        []string          // repositories of the cluster forge, sorted, without duplicate
 	projects     map[string]string // repository of the cluster forge in lower case -> the smallest project name holding it
+	gated        map[string]bool   // gated projects
 }
 
 func newDirectoryView(projects []ProjectRepository) *directoryView {
-	v := &directoryView{repositories: map[string]string{}, projects: map[string]string{}}
+	v := &directoryView{repositories: map[string]string{}, projects: map[string]string{}, gated: map[string]bool{}}
 	for _, p := range projects {
+		if p.Gated {
+			v.gated[p.Project] = true
+		}
 		if p.Repository == "" {
 			continue
 		}
@@ -122,6 +127,20 @@ func (d *ProjectDirectory) ProjectOf(repository string) (string, bool) {
 	}
 	project, ok := v.projects[strings.ToLower(repository)]
 	return project, ok
+}
+
+// Gated says whether the project ref resolves to is gated; false for a reference that resolves to no listed project.
+func (d *ProjectDirectory) Gated(ref string) bool {
+	v := d.view.Load()
+	return v != nil && v.gated[d.Name(ref)]
+}
+
+// Name gives the project ref resolves to, ref itself when it resolves to none.
+func (d *ProjectDirectory) Name(ref string) string {
+	if project, ok := d.ProjectOf(ref); ok {
+		return project
+	}
+	return ref
 }
 
 // ProjectRef is what a project reference of an item stands for. Project is empty for a repository of the forge that no cluster

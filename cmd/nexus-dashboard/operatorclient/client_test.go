@@ -427,6 +427,25 @@ func TestProjectsReadsTheList(t *testing.T) {
 	}
 }
 
+// Spec branch-merge « Gate account on the forge »: the dashboard reads which projects are gated from the list of the operator.
+func TestProjectsGated(t *testing.T) {
+	c, _ := projectsServer(t, http.StatusOK,
+		`{"projects":[{"name":"susan","repository":"heysusan/susan-dev","gated":true},{"name":"gladia","repository":"heysusan/gladia"}]}`)
+
+	list, err := c.Projects(context.Background())
+
+	if err != nil {
+		t.Fatalf("erreur : %v", err)
+	}
+	want := []projapp.ProjectRepository{
+		{Project: "susan", Repository: "heysusan/susan-dev", Gated: true},
+		{Project: "gladia", Repository: "heysusan/gladia"},
+	}
+	if !reflect.DeepEqual(list, want) {
+		t.Errorf("liste = %+v, attendu %+v", list, want)
+	}
+}
+
 // Scenario « Token missing »: the refusal of the operator reaches the dashboard as a *StatusError with its code.
 func TestProjectsRefusalIsAStatusError(t *testing.T) {
 	c, _ := projectsServer(t, http.StatusUnauthorized,

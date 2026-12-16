@@ -521,6 +521,49 @@ func TestBuildWiresTheMergeOfACard(t *testing.T) {
 	}
 }
 
+// gateForge is a fake forge that also reads the default branch and the changed paths, as the Forgejo adapter does.
+type gateForge struct{ changeForge }
+
+func (gateForge) DefaultBranch(context.Context, string) (string, bool, error) { return "", false, nil }
+func (gateForge) ChangedPaths(context.Context, string, string, string) ([]string, error) {
+	return nil, nil
+}
+
+var _ wiring.GateFiles = gateForge{}
+
+// Design D7: build gives the service the gate events, the reader of the gate on a forge that reads it, which projects are
+// gated, the project name of a reference, and the sign-in setting.
+func TestGateWiring(t *testing.T) {
+	d := newDashboard(t)
+	cfg := d.cfg
+	cfg.DatabasePath = filepath.Join(t.TempDir(), "db.sqlite")
+	cfg.SSO = true
+	a, err := build(cfg, gateForge{}, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { a.db.Close() })
+
+	if reader, ok := a.svc.GateReader.(*wiring.GateReader); !ok || reader.Files == nil || reader.Directory == nil {
+		t.Errorf("svc.GateReader = %#v, want a *wiring.GateReader on the forge and the directory", a.svc.GateReader)
+	}
+	if a.svc.GateEvents == nil {
+		t.Error("svc.GateEvents is nil")
+	}
+	if a.svc.Gated == nil {
+		t.Error("svc.Gated is nil: no project is gated")
+	}
+	if a.svc.ProjectName == nil {
+		t.Error("svc.ProjectName is nil: gate streams take the reference unchanged")
+	}
+	if !a.svc.Settings.SSO {
+		t.Error("svc.Settings.SSO = false, want the SSO of the configuration")
+	}
+	if d.app.svc.GateReader != nil {
+		t.Errorf("svc.GateReader = %#v with the fake forge, want nil", d.app.svc.GateReader)
+	}
+}
+
 // Spec dashboard-api « Waivers of a change »: build wires the waiver repository of the database, so that the change page
 // records and lists waivers instead of failing with 500.
 func TestWaiversWired(t *testing.T) {

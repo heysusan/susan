@@ -97,6 +97,33 @@ func TestTheStackIsReadAtTheCommitOfTheRunWithItsFiles(t *testing.T) {
 	}
 }
 
+// Spec branch-merge « Merge check run in the project image »: the stack of a verification is read at the commit of its base,
+// with no read of a branch head, and the run clones that commit whatever branch the reader follows.
+func TestStackAt(t *testing.T) {
+	forge := parkFiles()
+	reader := wiring.StackReader{Files: forge, Directory: directory{"park": "gplanchat/park"}, Branch: "trunk"}
+
+	stack, err := reader.StackAt(context.Background(), "park", "ab12cd3")
+
+	if err != nil || stack == nil {
+		t.Fatalf("stack = %v, err = %v", stack, err)
+	}
+	if forge.commits != 0 {
+		t.Errorf("Commit called %d times, want none: the commit is given", forge.commits)
+	}
+	if stack.Repository.Ref != "ab12cd3" || stack.Repository.URL != "https://forge.test/gplanchat/park.git" {
+		t.Errorf("repository = %+v, want the given commit, not the head of trunk", stack.Repository)
+	}
+	if stack.Image != "localhost:32000/park/runner-php:3" || len(stack.Compose) != 2 || stack.Files[".env"] != "A=1" {
+		t.Errorf("stack = %+v, want the runtime of the given commit", stack)
+	}
+	for _, read := range forge.read {
+		if !strings.HasPrefix(read, "ab12cd3:") {
+			t.Errorf("%s was read at another ref than the given commit", read)
+		}
+	}
+}
+
 func TestAProjectWithoutRepositoryHasNoStack(t *testing.T) {
 	reader := wiring.StackReader{Files: parkFiles(), Directory: directory{"park": "gplanchat/park"}}
 	if stack, err := reader.Stack(context.Background(), "unknown"); stack != nil || err != nil {
@@ -270,9 +297,24 @@ func TestARuntimeSectionThatIsNotJSONCarriesTheCause(t *testing.T) {
 type fixedStack struct {
 	stack *wiring.Stack
 	err   error
+	calls *[]string // nil: calls are not recorded
 }
 
-func (f fixedStack) Stack(context.Context, string) (*wiring.Stack, error) { return f.stack, f.err }
+func (f fixedStack) Stack(context.Context, string) (*wiring.Stack, error) {
+	f.record("stack")
+	return f.stack, f.err
+}
+
+func (f fixedStack) StackAt(_ context.Context, _, ref string) (*wiring.Stack, error) {
+	f.record("stack at " + ref)
+	return f.stack, f.err
+}
+
+func (f fixedStack) record(call string) {
+	if f.calls != nil {
+		*f.calls = append(*f.calls, call)
+	}
+}
 
 func TestTheStarterSendsTheStackOfTheProjectWithTheRun(t *testing.T) {
 	op := newOp()

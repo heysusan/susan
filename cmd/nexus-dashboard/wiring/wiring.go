@@ -277,7 +277,12 @@ func (s Starter) Start(ctx context.Context, spec projapp.StartSpec) (projapp.Ope
 	}
 	request := SubmitRequest{Project: project, Workflow: spec.Workflow, Inputs: spec.Inputs}
 	if s.Stacks != nil {
-		stack, err := s.Stacks.Stack(ctx, project)
+		var stack *Stack
+		if spec.StackRef != "" {
+			stack, err = s.Stacks.StackAt(ctx, project, spec.StackRef)
+		} else {
+			stack, err = s.Stacks.Stack(ctx, project)
+		}
 		if err != nil {
 			return projapp.OperatorRun{}, err
 		}
@@ -292,7 +297,11 @@ func (s Starter) Start(ctx context.Context, spec projapp.StartSpec) (projapp.Ope
 			s.Log.Warn("the pod of a run does not carry a feature of its stack", "run", info.ID, "service", w.Service, "feature", w.Feature, "reason", w.Reason)
 		}
 	}
-	return projapp.OperatorRun{ID: projdomain.RunID(info.ID), Document: info.Document}, nil
+	run := projapp.OperatorRun{ID: projdomain.RunID(info.ID), Document: info.Document}
+	if request.Stack != nil {
+		run.Image = request.Stack.Image
+	}
+	return run, nil
 }
 
 func (s Starter) Cancel(ctx context.Context, run projdomain.RunID) error {

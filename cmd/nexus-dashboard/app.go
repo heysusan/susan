@@ -94,7 +94,8 @@ func build(cfg Config, forge application.Forge, log *slog.Logger) (*app, error) 
 		Runs:     wiring.Starter{Op: op, Stacks: stacks, Projects: directory, Preparer: op, Log: log}, Canceller: op, MergeRequests: op, Links: links,
 		Resumer: wiring.Resumer{Links: links, Op: op, Stacks: stacks}, Activity: wiring.RunActivity{Op: op}, Budgets: op, Notifier: notifier(cfg, log),
 		Validator: validator, IDs: randomIDs{}, Log: log, Now: time.Now,
-		Settings:  application.Settings{BaseURL: cfg.BaseURL, Delays: cfg.Delays, AgentTickets: cfg.AgentTickets},
+		Settings:   application.Settings{BaseURL: cfg.BaseURL, Delays: cfg.Delays, AgentTickets: cfg.AgentTickets, SSO: cfg.SSO},
+		GateEvents: links, Gated: directory.Gated, ProjectName: directory.Name,
 		Directory: directory, Catalog: catalog, Favorites: db.Favorites(), Waivers: db.Waivers(),
 	}
 	var evict func(runsapp.EventPublisher) runsapp.EventPublisher
@@ -108,6 +109,9 @@ func build(cfg Config, forge application.Forge, log *slog.Logger) (*app, error) 
 	// « Fusionner »: the merge records of the links, the heads of the branches on the forge, and the follow-up of the merge
 	// runs that end (design D5 of dashboard-merge-and-deploy).
 	svc.MergeRecords = links
+	if files, ok := forge.(wiring.GateFiles); ok {
+		svc.GateReader = &wiring.GateReader{Files: files, Directory: directory}
+	}
 	if files, ok := forge.(wiring.FileSource); ok {
 		svc.BranchHeads = wiring.BranchHeads{Files: files, Directory: directory}
 	}

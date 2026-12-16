@@ -30,6 +30,8 @@ type StackRepository struct{ URL, Ref string }
 // cluster; a project with such a repository either gets its stack or an error that says why the run cannot clone it.
 type StackSource interface {
 	Stack(ctx context.Context, project string) (*Stack, error)
+	// StackAt reads the stack of project at the commit ref.
+	StackAt(ctx context.Context, project, ref string) (*Stack, error)
 }
 
 // FileSource is what the stack reader needs of the forge: the head of a branch and the files of a commit.
@@ -56,6 +58,16 @@ type StackReader struct {
 var _ StackSource = StackReader{}
 
 func (r StackReader) Stack(ctx context.Context, project string) (*Stack, error) {
+	return r.stack(ctx, project, "")
+}
+
+// StackAt reads the runtime section and its files at the commit ref, with no read of a branch head; the run clones ref.
+func (r StackReader) StackAt(ctx context.Context, project, ref string) (*Stack, error) {
+	return r.stack(ctx, project, ref)
+}
+
+// stack reads the stack of project at sha, at the head of Branch when sha is empty.
+func (r StackReader) stack(ctx context.Context, project, sha string) (*Stack, error) {
 	if !r.Directory.Loaded() {
 		return nil, &ProjectDirectoryNotLoadedError{Project: project}
 	}
@@ -70,17 +82,20 @@ func (r StackReader) Stack(ctx context.Context, project string) (*Stack, error) 
 		}
 		return nil, nil
 	}
-	branch := r.Branch
-	if branch == "" {
-		branch = "main"
-	}
-	sha, found, err := r.Files.Commit(ctx, repository, branch)
-	if err != nil {
-		return nil, forgeFailure(repository, err)
-	}
-	if !found {
-		// The forge answers 404 for a branch that does not exist, and for a repository the token cannot see.
-		return nil, &RepositoryUnreadableError{Repository: repository, Branch: branch}
+	if sha == "" {
+		branch := r.Branch
+		if branch == "" {
+			branch = "main"
+		}
+		head, found, err := r.Files.Commit(ctx, repository, branch)
+		if err != nil {
+			return nil, forgeFailure(repository, err)
+		}
+		if !found {
+			// The forge answers 404 for a branch that does not exist, and for a repository the token cannot see.
+			return nil, &RepositoryUnreadableError{Repository: repository, Branch: branch}
+		}
+		sha = head
 	}
 	raw, found, err := r.Files.File(ctx, repository, sha, ".awf/factory.json")
 	if err != nil {

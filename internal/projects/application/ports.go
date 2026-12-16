@@ -215,6 +215,14 @@ type GateEvents interface {
 	Stream(ctx context.Context, stream string) ([]domain.GateEvent, error)
 }
 
+// GateReader is the driven port that reads, for the gate of a project, the heads of its branches and the tooling paths a
+// branch changed.
+type GateReader interface {
+	DefaultHead(ctx context.Context, project string) (branch, sha string, err error)
+	Head(ctx context.Context, project, branch string) (sha string, found bool, err error)
+	Tooling(ctx context.Context, project, head, main string) ([]string, error)
+}
+
 // MergeRecords is the driven port that keeps the merge record on the link of a merge run. Only the links where
 // BeginMerge wrote a branch hold a record: any other link gives found == false, is absent from PendingMerges, and
 // RecordMerge returns false for it.
@@ -251,12 +259,14 @@ type RunLink struct {
 type StartSpec struct {
 	Project, Workflow string
 	Inputs            map[string]string
+	StackRef          string // the commit the stack of the run is read at; empty: the head of the stack branch
 }
 
 // OperatorRun is a run the operator started: its identifier and Document, the body of the 201 answer of the operator, as is.
 type OperatorRun struct {
 	ID       domain.RunID
 	Document []byte
+	Image    string // the image of the stack of the run; empty without a stack
 }
 
 // RunStarter is the driven port that starts a run at the operator. Cancel stops one that was started but could not be linked.

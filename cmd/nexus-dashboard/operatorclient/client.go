@@ -266,14 +266,17 @@ func (c *Client) Projects(ctx context.Context) ([]projapp.ProjectRepository, err
 		return nil, refusal(status, raw)
 	}
 	var b struct {
-		Projects []struct{ Name, Repository string } `json:"projects"`
+		Projects []struct {
+			Name, Repository string
+			Gated            bool
+		} `json:"projects"`
 	}
 	if err := json.Unmarshal(raw, &b); err != nil {
 		return nil, &DecodeError{Err: err}
 	}
 	list := make([]projapp.ProjectRepository, 0, len(b.Projects))
 	for _, p := range b.Projects {
-		list = append(list, projapp.ProjectRepository{Project: p.Name, Repository: p.Repository})
+		list = append(list, projapp.ProjectRepository{Project: p.Name, Repository: p.Repository, Gated: p.Gated})
 	}
 	return list, nil
 }

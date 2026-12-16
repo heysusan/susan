@@ -68,6 +68,11 @@ func (s stacks) Stack(_ context.Context, project string) (*wiring.Stack, error) 
 	return &wiring.Stack{Compose: []string{"compose.yaml"}}, nil
 }
 
+func (s stacks) StackAt(_ context.Context, project, ref string) (*wiring.Stack, error) {
+	*s.log = append(*s.log, "stack "+project+" at "+ref)
+	return &wiring.Stack{Compose: []string{"compose.yaml"}}, nil
+}
+
 func preparing(dir *projectDirectory, prep *preparer, log *calls) (wiring.Starter, *fakeOp) {
 	op := newOp()
 	dir.log, prep.log = log, log

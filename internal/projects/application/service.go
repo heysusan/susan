@@ -24,6 +24,8 @@ type Settings struct {
 	// AgentTickets is how many items agents may create. Sprints belong to project-tracking: until they exist the count is
 	// every item an agent ever created.
 	AgentTickets int
+	Acceptors    []string // the people who may merge a gated project
+	SSO          bool     // the dashboard sits behind the sign-in of the forge
 }
 
 // Service holds the use cases of the requests and the status of the items.
@@ -59,6 +61,12 @@ type Service struct {
 	MergeRequests MergeRequests    // needed by FinishMerge
 	MergeRecords  MergeRecords     // needed by StartMerge and FinishMerge; nil: ItemView.LastMerge stays nil
 	BranchHeads   BranchHeadReader // needed by StartMerge
+	GateEvents    GateEvents       // needed by StartMerge and FinishMerge
+	GateReader    GateReader       // needed by StartMerge and FinishMerge
+	// Gated says whether a project is gated. Nil: no project is gated.
+	Gated func(project string) bool
+	// ProjectName gives the project of a reference, for the gate streams. Nil: the reference unchanged.
+	ProjectName func(ref string) string
 	// Directory gives the repository of a registered project, for the client of an item. Nil: only a project named
 	// "owner/name" has a repository.
 	Directory *ProjectDirectory
