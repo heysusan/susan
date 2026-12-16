@@ -3,7 +3,7 @@
 // symbolic default ref of the remote. The tests are skipped when awf is not installed.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -109,6 +109,7 @@ test('merge-change: conflict prints the path, aborts, leaves a clean tree', { sk
   assert.match(run.output, /^merge: failed$/m);
   assert.match(run.output, /shared\.txt/);
   assert.equal(run.branch, head);
+  assert.equal(git(repo, 'branch', '--show-current'), 'change/x');
   assert.ok(run.clean, git(repo, 'status', '--porcelain'));
 });
 
@@ -121,6 +122,7 @@ test('merge-change: red test resets the branch to expected_head', { skip: !avail
   assert.match(run.output, /^test: failed$/m);
   assert.match(run.output, /test-ran/);
   assert.equal(run.branch, head);
+  assert.equal(git(repo, 'branch', '--show-current'), 'change/x');
 });
 
 test('merge-change: failing deps resets the branch and does not run the test', { skip: !available }, () => {
@@ -133,4 +135,30 @@ test('merge-change: failing deps resets the branch and does not run the test', {
   assert.match(run.output, /^test: failed$/m);
   assert.doesNotMatch(run.output, /test-ran/);
   assert.equal(run.branch, head);
+});
+
+// A run lost while its tests run leaves its clone as it stands, and the workspace pushes the current branch then: the
+// merge is tested on a detached HEAD, and the branch only moves once every hexagon passed.
+test('merge-change: the tests run on a detached HEAD while the branch stays at expected_head', { skip: !available }, () => {
+  const seen = mkdtempSync(join(work, 'seen-'));
+  const { bare, head } = remote({ test: `git rev-parse change/x > ${seen}/branch; git symbolic-ref -q HEAD > ${seen}/head || echo detached > ${seen}/head` });
+  const repo = workspace(bare, 'main');
+  const run = mergeChange(repo, head);
+
+  assert.equal(run.status, 0, run.output);
+  assert.equal(readFileSync(join(seen, 'branch'), 'utf8').trim(), head);
+  assert.equal(readFileSync(join(seen, 'head'), 'utf8').trim(), 'detached');
+  assert.equal(git(repo, 'branch', '--show-current'), 'change/x');
+  assert.equal(git(repo, 'rev-parse', 'HEAD^1'), head);
+});
+
+test('merge-change: a red test that left changes ends clean on the branch at expected_head', { skip: !available }, () => {
+  const { bare, head } = remote({ test: 'echo left > shared.txt; echo junk > junk.txt; false' });
+  const repo = workspace(bare, 'main');
+  const run = mergeChange(repo, head);
+
+  assert.notEqual(run.status, 0);
+  assert.equal(git(repo, 'branch', '--show-current'), 'change/x');
+  assert.equal(run.branch, head);
+  assert.equal(git(repo, 'status', '--porcelain', '--untracked-files=no'), '');
 });

@@ -6,7 +6,9 @@ description: >-
   défaut notée dans `nexus.defaultBranch` (`main` sans réglage), `test` lance pour chaque hexagone de .awf/factory.json sa
   commande `deps` quand elle existe, puis sa commande `test` par tdd-gate.sh green. En cas de conflit, la fusion est
   annulée ; en cas d'échec de `deps` ou de `test`, la branche revient à `expected_head`. Dans les deux cas l'espace de
-  travail ne pousse aucun commit nouveau. Le nom de l'étape en échec (head, merge, test) dit la cause.
+  travail ne pousse aucun commit nouveau. La fusion se fait et se teste sur une tête détachée, et la branche n'avance
+  qu'une fois tous les hexagones passés : un run perdu avant la fin laisse la tête détachée, et l'espace de travail ne
+  pousse rien. Le nom de l'étape en échec (head, merge, test) dit la cause.
 
 inputs:
   - name: branch
@@ -36,11 +38,12 @@ states:
     type: step
     command: |
       default=$(git config nexus.defaultBranch || echo main)
-      git switch "{{.inputs.branch}}" || exit 1
+      git switch --detach "{{.inputs.expected_head}}" || exit 1
       if ! git merge --no-edit "refs/remotes/origin/$default"; then
         echo "Fichiers en conflit avec $default :"
         git diff --name-only --diff-filter=U
         git merge --abort
+        git switch -C "{{.inputs.branch}}" "{{.inputs.expected_head}}"
         exit 1
       fi
     on_success: test
@@ -54,10 +57,11 @@ states:
         t=$(jq -r --arg h "$h" '.hexagons[$h].test // empty' .awf/factory.json)
         { [ -z "$d" ] || { echo "$h, deps : $d"; bash -c "$d"; }; } && echo "$h, test : $t" && bash {{.awf.scripts_dir}}/tdd-gate.sh green "$h" || {
           echo "Échec de l'hexagone $h : la branche revient à {{.inputs.expected_head}}."
-          git reset --hard "{{.inputs.expected_head}}"
+          git switch -f -C "{{.inputs.branch}}" "{{.inputs.expected_head}}"
           exit 1
         }
       done
+      git switch -C "{{.inputs.branch}}" || exit 1
     on_success: done
     on_failure: {message: "TEST : une commande deps ou test échoue sur le résultat de la fusion, la branche revient au commit attendu. Corrigez la branche, puis relancez.", status: 1}
 
