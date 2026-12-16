@@ -175,6 +175,12 @@ func TestMergeRequestRefusals(t *testing.T) {
 	}{
 		{"a wrong head gives HeadMovedError", 409, `{"message":"head out of date"` + swagger,
 			func(err error) bool { var e *application.HeadMovedError; return errors.As(err, &e) }},
+		// main moved between the check of the forge and its push (two merges at once): only "head out of date" says the
+		// head of the branch moved, any other 409 is the default branch.
+		{"a push of the merge out of date gives NotFastForwardError", 409, `{"message":"merge push out of date"` + swagger,
+			func(err error) bool { var e *application.NotFastForwardError; return errors.As(err, &e) }},
+		{"another 409 gives NotFastForwardError", 409, `{"message":""` + swagger,
+			func(err error) bool { var e *application.NotFastForwardError; return errors.As(err, &e) }},
 		{"a diverging main gives NotFastForwardError", 500,
 			`{"message":"Merge DivergingFastForwardOnly Error: exit status 128: hint: Diverging branches can't be fast-forwarded, you need to either:\nfatal: Not possible to fast-forward, aborting.\n\n"` + swagger,
 			func(err error) bool { var e *application.NotFastForwardError; return errors.As(err, &e) }},

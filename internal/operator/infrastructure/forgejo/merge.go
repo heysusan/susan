@@ -30,6 +30,8 @@ import (
 //     merge_commit_sha of GET /repos/{repo}/pulls/{n}; main is then at the head. It also succeeds when sent at once
 //     after the creation, after a push to the branch, or after a fast-forward of main to an ancestor of the head.
 //   - Wrong head_commit_id (another sha, or the head of main): 409 {"message":"head out of date"}.
+//   - main moved after the check of the forge and before its push (two merges at once): a 409 with another message,
+//     seen in the trial of task 7.4; it reads as a diverging main.
 //   - main moved after the branch was based on it (diverging): 500
 //     {"message":"Merge DivergingFastForwardOnly Error: exit status 128: hint: Diverging branches can't be
 //     fast-forwarded, ...fatal: Not possible to fast-forward, aborting.\n\n"}. The status is 500, so the error is told
@@ -208,8 +210,11 @@ func (m *Merger) Merge(ctx context.Context, repo, token string, number int, comm
 	if ref != nil {
 		refused := &application.ForgeRefusedError{Status: ref.status}
 		switch {
-		case ref.status == http.StatusConflict:
+		case ref.status == http.StatusConflict && ref.message == "head out of date":
 			return "", &application.HeadMovedError{}
+		case ref.status == http.StatusConflict:
+			// main moved between the check of the forge and its push, for example under another merge.
+			return "", &application.NotFastForwardError{}
 		case ref.status == http.StatusInternalServerError && strings.HasPrefix(ref.message, "Merge DivergingFastForwardOnly"):
 			return "", &application.NotFastForwardError{}
 		case ref.status == http.StatusMethodNotAllowed && ref.message == "Please try again later":
