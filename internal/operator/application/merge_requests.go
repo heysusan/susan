@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -96,11 +97,18 @@ type Service struct {
 	Clock    func() time.Time
 	// Sleep waits d, or less when ctx ends first.
 	Sleep func(ctx context.Context, d time.Duration) error
+	// GateToken reads the token of the gate account, used in place of Tokens for a project of GateProjects.
+	GateToken    func(ctx context.Context) (string, error)
+	GateProjects []domain.ProjectID
 }
 
-// mergeableBranch matches the branches that the board merges: a build branch <type>/<name> or change/<change> (the
-// types of domain.ChangeTypes in internal/projects), and docs/propose-<change>, which docs/ covers.
-var mergeableBranch = regexp.MustCompile(`^(build|change|chore|ci|docs|feat|fix|perf|refactor|revert|spike|style|test)/[a-z0-9][a-z0-9-]*$`)
+// changeTypes is the list of domain.ChangeTypes of the projects hexagon, in its order. The hexagons do not import each
+// other: TestChangeTypesMatchTheProjects keeps the copy equal to the fixture of the projects hexagon.
+var changeTypes = []string{"build", "chore", "ci", "docs", "feat", "fix", "perf", "refactor", "revert", "spike", "style", "test"}
+
+// mergeableBranch matches the branches that the board merges: a build branch <type>/<name> of changeTypes,
+// change/<change>, and docs/propose-<change>, which docs/ covers.
+var mergeableBranch = regexp.MustCompile(`^(change|` + strings.Join(changeTypes, "|") + `)/[a-z0-9][a-z0-9-]*$`)
 
 const (
 	mergeWait = 60 * time.Second
@@ -128,6 +136,16 @@ func (s *Service) target(ctx context.Context, project domain.ProjectID) (string,
 	}
 	if repo == "" {
 		return "", "", &UnknownProjectError{Project: project}
+	}
+	if slices.Contains(s.GateProjects, project) {
+		if s.GateToken == nil {
+			return "", "", &GateNotConfiguredError{}
+		}
+		token, err := s.GateToken(ctx)
+		if err != nil {
+			return "", "", &GateNotConfiguredError{Err: err}
+		}
+		return repo, token, nil
 	}
 	token, err := s.Tokens.Token(ctx, project)
 	if err != nil {

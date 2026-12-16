@@ -2,7 +2,10 @@ package application_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -19,18 +22,22 @@ type mergeForge struct {
 	merged  []string // commit of each Merge call
 	deletes []bool   // deleteBranch of each Merge call
 	onGet   func()   // called by each Get before it answers, when set
+	tokens  []string // token of each forge call, in order
 }
 
-func (f *mergeForge) Merged(context.Context, string, string, string, string) (bool, error) {
+func (f *mergeForge) Merged(_ context.Context, _, token, _, _ string) (bool, error) {
+	f.tokens = append(f.tokens, token)
 	return false, nil
 }
 
-func (f *mergeForge) Open(_ context.Context, _, _, branch, base string) (application.MergeRequest, error) {
+func (f *mergeForge) Open(_ context.Context, _, token, branch, base string) (application.MergeRequest, error) {
+	f.tokens = append(f.tokens, token)
 	f.opens++
 	return application.MergeRequest{Number: 7, HeadBranch: branch, Base: base, Settled: true}, nil
 }
 
-func (f *mergeForge) Get(context.Context, string, string, int) (application.MergeRequest, error) {
+func (f *mergeForge) Get(_ context.Context, _, token string, _ int) (application.MergeRequest, error) {
+	f.tokens = append(f.tokens, token)
 	i := min(f.gets, len(f.reads)-1)
 	f.gets++
 	if f.onGet != nil {
@@ -39,7 +46,8 @@ func (f *mergeForge) Get(context.Context, string, string, int) (application.Merg
 	return f.reads[i], nil
 }
 
-func (f *mergeForge) Merge(_ context.Context, _, _ string, _ int, commit string, deleteBranch bool) (string, error) {
+func (f *mergeForge) Merge(_ context.Context, _, token string, _ int, commit string, deleteBranch bool) (string, error) {
+	f.tokens = append(f.tokens, token)
 	i := len(f.merged)
 	f.merged = append(f.merged, commit)
 	f.deletes = append(f.deletes, deleteBranch)
@@ -49,18 +57,29 @@ func (f *mergeForge) Merge(_ context.Context, _, _ string, _ int, commit string,
 	return "m1", nil
 }
 
-func (f *mergeForge) DefaultBranch(context.Context, string, string) (string, error) {
+func (f *mergeForge) DefaultBranch(_ context.Context, _, token string) (string, error) {
+	f.tokens = append(f.tokens, token)
 	return "main", nil
 }
 
 type mergeTokens struct{}
 
-func (mergeTokens) Token(context.Context, domain.ProjectID) (string, error) { return "tok", nil }
+// Token returns tok for proj-a and project-<name> for any other project.
+func (mergeTokens) Token(_ context.Context, project domain.ProjectID) (string, error) {
+	if project == "proj-a" {
+		return "tok", nil
+	}
+	return "project-" + string(project), nil
+}
 
 type mergeSource struct{}
 
 func (mergeSource) Projects(context.Context) ([]application.ProjectRepository, error) {
-	return []application.ProjectRepository{{Name: "proj-a", Repository: "susan/proj-a"}}, nil
+	return []application.ProjectRepository{
+		{Name: "proj-a", Repository: "susan/proj-a"},
+		{Name: "susan", Repository: "heysusan/susan-dev"},
+		{Name: "gladia", Repository: "heysusan/gladia"},
+	}, nil
 }
 
 // mergeClock advances its time by the duration of each Sleep; onSleep, when set, runs first and Sleep then returns
@@ -144,7 +163,7 @@ func TestMergeAtWaitsForTheHead(t *testing.T) {
 }
 
 func TestMergeRequestBranchCheck(t *testing.T) {
-	for _, branch := range []string{"feat/export-csv", "fix/login", "change/export-csv", "docs/propose-export-csv"} {
+	for _, branch := range []string{"feat/export-csv", "fix/login", "docs/export-csv", "change/export-csv", "docs/propose-export-csv"} {
 		t.Run(branch+" passes the check", func(t *testing.T) {
 			f := &mergeForge{reads: []application.MergeRequest{request("abc123", true)}}
 			s, _ := mergeService(f)
@@ -160,7 +179,7 @@ func TestMergeRequestBranchCheck(t *testing.T) {
 		})
 	}
 
-	for _, branch := range []string{"feature/x", "wip/x", "main", "feat/../x", "change/../x"} {
+	for _, branch := range []string{"main", "feature/x", "wip/x", "feat/../x", "feat/", "change/../x"} {
 		t.Run(branch+" gives BranchNotMergeableError and no forge write", func(t *testing.T) {
 			f := &mergeForge{reads: []application.MergeRequest{request("abc123", true)}}
 			s, _ := mergeService(f)
@@ -189,6 +208,19 @@ func TestMergeRequestBranchCheck(t *testing.T) {
 		}
 		if f.opens != 0 || len(f.merged) != 0 {
 			t.Errorf("forge writes: %d opens, %d merges, want none", f.opens, len(f.merged))
+		}
+	})
+
+	t.Run("a merge of docs/propose-export-csv reaches the forge with deleteBranch true", func(t *testing.T) {
+		r := request("abc123", true)
+		r.HeadBranch = "docs/propose-export-csv"
+		f := &mergeForge{reads: []application.MergeRequest{r}}
+		s, _ := mergeService(f)
+		if _, err := s.MergeAt(context.Background(), "proj-a", 7, "abc123"); err != nil {
+			t.Fatalf("MergeAt error = %#v, want nil", err)
+		}
+		if len(f.deletes) != 1 || !f.deletes[0] {
+			t.Errorf("deleteBranch of the merges = %v, want [true]", f.deletes)
 		}
 	})
 
@@ -298,6 +330,117 @@ func TestMergeAtStopsWhenTheContextEnds(t *testing.T) {
 		}
 		if len(f.merged) != 0 {
 			t.Errorf("merges = %v, want none", f.merged)
+		}
+	})
+}
+
+// gatedService is the merge service of a forge where susan is gated and gladia is not.
+func gatedService(f *mergeForge, gateToken func(context.Context) (string, error)) *application.Service {
+	s, _ := mergeService(f)
+	s.GateToken = gateToken
+	s.GateProjects = []domain.ProjectID{"susan"}
+	return s
+}
+
+func gateTokenOf(token string) func(context.Context) (string, error) {
+	return func(context.Context) (string, error) { return token, nil }
+}
+
+// mergeCalls runs the three merge methods of the service for project, on change/export-csv.
+func mergeCalls(s *application.Service, project domain.ProjectID) map[string]error {
+	ctx := context.Background()
+	_, _, stateErr := s.MergeState(ctx, project, "change/export-csv", "abc123")
+	_, openErr := s.OpenMergeRequest(ctx, project, "change/export-csv")
+	_, mergeErr := s.MergeAt(ctx, project, 7, "abc123")
+	return map[string]error{"MergeState": stateErr, "OpenMergeRequest": openErr, "MergeAt": mergeErr}
+}
+
+func TestMergeUsesTheGateToken(t *testing.T) {
+	t.Run("a gated project reaches the forge with the token of GateToken, never the one of Tokens", func(t *testing.T) {
+		f := &mergeForge{reads: []application.MergeRequest{request("abc123", true)}}
+		s := gatedService(f, gateTokenOf("gate-token"))
+		for method, err := range mergeCalls(s, "susan") {
+			if err != nil {
+				t.Errorf("%s error = %#v, want nil", method, err)
+			}
+		}
+		if len(f.tokens) == 0 {
+			t.Fatalf("forge calls = 0, want the calls of the three methods")
+		}
+		for i, token := range f.tokens {
+			if token != "gate-token" {
+				t.Errorf("token of forge call %d = %q, want gate-token", i, token)
+			}
+		}
+	})
+
+	t.Run("a project not listed in GateProjects reaches the forge with the token of Tokens", func(t *testing.T) {
+		f := &mergeForge{reads: []application.MergeRequest{request("abc123", true)}}
+		s := gatedService(f, gateTokenOf("gate-token"))
+		for method, err := range mergeCalls(s, "gladia") {
+			if err != nil {
+				t.Errorf("%s error = %#v, want nil", method, err)
+			}
+		}
+		if len(f.tokens) == 0 {
+			t.Fatalf("forge calls = 0, want the calls of the three methods")
+		}
+		for i, token := range f.tokens {
+			if token != "project-gladia" {
+				t.Errorf("token of forge call %d = %q, want project-gladia", i, token)
+			}
+		}
+	})
+}
+
+func TestMergeWithoutGateToken(t *testing.T) {
+	t.Run("a gated project with a nil GateToken gives GateNotConfiguredError and no forge call", func(t *testing.T) {
+		f := &mergeForge{reads: []application.MergeRequest{request("abc123", true)}}
+		s := gatedService(f, nil)
+		for method, err := range mergeCalls(s, "susan") {
+			var e *application.GateNotConfiguredError
+			if !errors.As(err, &e) {
+				t.Errorf("%s error = %#v, want GateNotConfiguredError", method, err)
+			}
+		}
+		if len(f.tokens) != 0 {
+			t.Errorf("forge calls = %d with tokens %v, want none", len(f.tokens), f.tokens)
+		}
+	})
+
+	t.Run("a GateToken that returns GateTokenMissingError gives GateNotConfiguredError wrapping it and no forge call", func(t *testing.T) {
+		missing := &application.GateTokenMissingError{Path: "/run/secrets/nexus-gate/token", Err: os.ErrNotExist}
+		f := &mergeForge{reads: []application.MergeRequest{request("abc123", true)}}
+		s := gatedService(f, func(context.Context) (string, error) { return "", missing })
+		for method, err := range mergeCalls(s, "susan") {
+			var e *application.GateNotConfiguredError
+			if !errors.As(err, &e) {
+				t.Errorf("%s error = %#v, want GateNotConfiguredError", method, err)
+				continue
+			}
+			var m *application.GateTokenMissingError
+			if !errors.As(e.Err, &m) || m != missing {
+				t.Errorf("%s GateNotConfiguredError.Err = %#v, want the GateTokenMissingError", method, e.Err)
+			}
+		}
+		if len(f.tokens) != 0 {
+			t.Errorf("forge calls = %d with tokens %v, want none", len(f.tokens), f.tokens)
+		}
+	})
+}
+
+func TestChangeTypesMatchTheProjects(t *testing.T) {
+	t.Run("changeTypes equals the change types of the projects hexagon, in their order", func(t *testing.T) {
+		data, err := os.ReadFile("../../projects/domain/testdata/change-types.json")
+		if err != nil {
+			t.Fatalf("read change-types.json: %v", err)
+		}
+		var want []string
+		if err := json.Unmarshal(data, &want); err != nil {
+			t.Fatalf("decode change-types.json: %v", err)
+		}
+		if got := application.ChangeTypes(); !slices.Equal(got, want) {
+			t.Errorf("changeTypes = %v, want %v", got, want)
 		}
 	})
 }

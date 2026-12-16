@@ -251,3 +251,20 @@ func (*BudgetUnreadableError) Error() string {
 	return "The spend of the project cannot be read, so its budget cannot be checked."
 }
 func (e *BudgetUnreadableError) Unwrap() error { return e.Err }
+
+// GateTokenMissingError tells that the token file of the gate account is missing or empty; Err is the read error.
+type GateTokenMissingError struct {
+	Path string
+	Err  error
+}
+
+func (*GateTokenMissingError) Error() string {
+	return "The token file of the gate account is missing or empty."
+}
+func (e *GateTokenMissingError) Unwrap() error { return e.Err }
+
+// GateNotConfiguredError tells that the gate account is not configured for a gated project; the cause is chained.
+type GateNotConfiguredError struct{ Err error }
+
+func (*GateNotConfiguredError) Error() string   { return "The gate account is not configured." }
+func (e *GateNotConfiguredError) Unwrap() error { return e.Err }
