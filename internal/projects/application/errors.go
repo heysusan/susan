@@ -342,4 +342,28 @@ func (*WaiverChangeMissingError) Error() string { return "The item names no chan
 // ReservedInputError means an input of a run order has a name that starts with nexus., which only the dashboard sets.
 type ReservedInputError struct{ Input string }
 
-func (*ReservedInputError) Error() string { return "An input name starts with nexus., which is reserved." }
+func (*ReservedInputError) Error() string {
+	return "An input name starts with nexus., which is reserved."
+}
+
+// ToolingChangedError means the branch changes the tooling paths of the factory, so no verification was started. Paths
+// are the tooling paths it changes.
+type ToolingChangedError struct{ Paths []string }
+
+func (*ToolingChangedError) Error() string {
+	return "The branch changes the tooling paths of the factory: no verification was started."
+}
+
+// NotAnAcceptorError means the author of a merge of a gated project is not one of its acceptors, so no run was started.
+type NotAnAcceptorError struct{}
+
+func (*NotAnAcceptorError) Error() string {
+	return "The author is not an acceptor of the project: no run was started."
+}
+
+// AuthorMissingError means the merge request of a gated project carries no author, so no run was started.
+type AuthorMissingError struct{}
+
+func (*AuthorMissingError) Error() string {
+	return "The request carries no author: sign in, then post the merge again."
+}

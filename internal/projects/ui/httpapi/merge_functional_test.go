@@ -35,6 +35,16 @@ func (h *heads) Head(_ context.Context, _, branch string) (string, bool, error) 
 	return sha, found, nil
 }
 
+// gate is a fake GateReader whose heads are those of heads, whose default branch main is at ba5e001, and whose branches
+// change no tooling path.
+type gate struct{ *heads }
+
+func (gate) DefaultHead(context.Context, string) (string, string, error) {
+	return "main", "ba5e001", nil
+}
+
+func (gate) Tooling(context.Context, string, string, string) ([]string, error) { return nil, nil }
+
 type mergeRig struct {
 	*rig
 	op    *operator
@@ -52,6 +62,7 @@ func newMergeRig(t *testing.T, evidence domain.Evidence, progress application.Ch
 	h := &heads{shas: map[string]string{"docs/propose-export-csv": "d0c5000", "change/export-csv": "c0ffee1"}}
 	links := r.store.Links()
 	r.svc.Runs, r.svc.Links, r.svc.MergeRecords, r.svc.BranchHeads = op, links, links, h
+	r.svc.GateEvents, r.svc.GateReader = links, gate{h}
 	r.svc.Facts = evidenceFacts{evidence}
 	r.svc.Progress = &progressReader{progress: progress}
 	server := httpapi.NewServer(r.svc, tokens{}, r.relay, slog.New(slog.NewTextHandler(r.logs, nil)))
@@ -76,7 +87,7 @@ func (r *mergeRig) wantNoStart(t *testing.T) {
 func mergeProgress(done, total int, accepted, archived application.Place) application.ChangeProgress {
 	return application.ChangeProgress{
 		Known: true, DraftingBranch: true, Accepted: accepted, Archived: archived,
-		Tasks: &application.TaskCount{Done: done, Total: total},
+		Tasks: &application.TaskCount{Done: done, Total: total}, ChangeBranch: "change/export-csv",
 	}
 }
 

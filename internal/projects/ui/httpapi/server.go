@@ -359,7 +359,7 @@ func (s *Server) StartItemRun(ctx context.Context, req StartItemRunRequestObject
 
 // MergeItem starts the merge run of the branch of an item that waits for a merge.
 func (s *Server) MergeItem(ctx context.Context, req MergeItemRequestObject) (MergeItemResponseObject, error) {
-	v, err := s.svc.StartMerge(ctx, domain.ItemID(req.Id))
+	v, err := s.svc.StartMerge(ctx, domain.ItemID(req.Id), "", false)
 	if err != nil {
 		return nil, err
 	}

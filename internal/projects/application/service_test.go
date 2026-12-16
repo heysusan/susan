@@ -500,6 +500,7 @@ type fakeStarter struct {
 	started   []application.StartSpec
 	cancelled []domain.RunID
 	err       error
+	image     string // the image of the stack of the started run
 }
 
 func (s *fakeStarter) Start(_ context.Context, spec application.StartSpec) (application.OperatorRun, error) {
@@ -507,7 +508,7 @@ func (s *fakeStarter) Start(_ context.Context, spec application.StartSpec) (appl
 		return application.OperatorRun{}, s.err
 	}
 	s.started = append(s.started, spec)
-	return application.OperatorRun{ID: "run-7"}, nil
+	return application.OperatorRun{ID: "run-7", Image: s.image}, nil
 }
 
 func (s *fakeStarter) Cancel(_ context.Context, run domain.RunID) error {

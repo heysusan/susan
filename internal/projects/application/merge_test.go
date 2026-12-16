@@ -3,9 +3,11 @@ package application_test
 import (
 	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/gplanchat/susan/internal/projects/application"
 	"github.com/gplanchat/susan/internal/projects/domain"
@@ -24,12 +26,35 @@ func (f *fakeHeads) Head(_ context.Context, project, branch string) (string, boo
 	if err := f.errs[branch]; err != nil {
 		return "", false, err
 	}
-	if project != "susan" {
+	if project != "susan" && project != "heysusan/susan-dev" {
 		return "", false, nil
 	}
 	sha, found := f.heads[branch]
 	return sha, found, nil
 }
+
+// fakeGate is a GateReader whose heads are those of fakeHeads, whose default branch main is at ba5e001 unless
+// defaultErr is set, and whose branch changes the tooling paths of tooling. toolingAsked records the reads of Tooling.
+type fakeGate struct {
+	*fakeHeads
+	defaultErr   error
+	tooling      []string
+	toolingAsked []string
+}
+
+func (f *fakeGate) DefaultHead(context.Context, string) (string, string, error) {
+	if f.defaultErr != nil {
+		return "", "", f.defaultErr
+	}
+	return "main", "ba5e001", nil
+}
+
+func (f *fakeGate) Tooling(_ context.Context, project, head, main string) ([]string, error) {
+	f.toolingAsked = append(f.toolingAsked, project+"@"+head+".."+main)
+	return f.tooling, nil
+}
+
+const mergeImage = "localhost:32000/nexus/nexus-runner-flow-go:1"
 
 // mergeRig holds s1, an item of susan/export-csv, with the evidence and the progress that each case sets. item is the
 // item whose merge the case checks, s1 unless withItem sets another one.
@@ -37,6 +62,7 @@ type mergeRig struct {
 	e       *env
 	starter *fakeStarter
 	heads   *fakeHeads
+	gate    *fakeGate
 	item    domain.ItemID
 }
 
@@ -52,20 +78,28 @@ func newMergeRig(t *testing.T, evidence domain.Evidence, progress application.Ch
 	e, reader := newProgressEnv(t)
 	reader.read = func(context.Context) (application.ChangeProgress, error) { return progress, nil }
 	e.facts["s1"] = evidence
-	r := &mergeRig{e: e, item: "s1", starter: &fakeStarter{}, heads: &fakeHeads{heads: map[string]string{
+	r := &mergeRig{e: e, item: "s1", starter: &fakeStarter{image: mergeImage}, heads: &fakeHeads{heads: map[string]string{
 		"change/export-csv":       "c0ffee1",
 		"docs/propose-export-csv": "d0c5000",
 	}}}
+	r.gate = &fakeGate{fakeHeads: r.heads}
 	links := e.store.Links()
 	e.svc.Runs, e.svc.Links, e.svc.RunItems, e.svc.MergeRecords, e.svc.BranchHeads = r.starter, links, links, links, r.heads
+	e.svc.GateEvents, e.svc.GateReader = links, r.gate
 	return r
 }
 
 // withItem saves the item id of susan/change, with evidence, and makes it the item of the case.
 func (r *mergeRig) withItem(t *testing.T, id domain.ItemID, change string, evidence domain.Evidence) {
 	t.Helper()
+	r.withProjectItem(t, id, "susan", change, evidence)
+}
+
+// withProjectItem saves the item id of project/change, with evidence, and makes it the item of the case.
+func (r *mergeRig) withProjectItem(t *testing.T, id domain.ItemID, project, change string, evidence domain.Evidence) {
+	t.Helper()
 	item, err := domain.NewItem(domain.ItemSpec{
-		ID: id, Project: "susan", Change: change, Type: domain.Task, Title: string(id), Priority: domain.P2,
+		ID: id, Project: project, Change: change, Type: domain.Task, Title: string(id), Priority: domain.P2,
 		Creator: domain.Creator{Kind: domain.Human, Name: "gregory"},
 	})
 	if err != nil {
@@ -97,11 +131,18 @@ func (r *mergeRig) pastMerge(t *testing.T, outcome domain.MergeOutcome) {
 func progressWith(done, total int, accepted, archived application.Place) application.ChangeProgress {
 	return application.ChangeProgress{
 		Known: true, DraftingBranch: true, Accepted: accepted, Archived: archived,
-		Tasks: &application.TaskCount{Done: done, Total: total},
+		Tasks: &application.TaskCount{Done: done, Total: total}, ChangeBranch: "change/export-csv",
 	}
 }
 
-// wantMerge checks that StartMerge started merge-change on branch at head, and linked the run as merge with its record.
+// withBuildBranch makes the progress of the case name branch as the build branch found on the forge.
+func (r *mergeRig) withBuildBranch(progress application.ChangeProgress, branch string) {
+	progress.ChangeBranch = branch
+	r.e.svc.Progress.(*fakeProgress).read = func(context.Context) (application.ChangeProgress, error) { return progress, nil }
+}
+
+// wantMerge checks that StartMerge started merge-change on branch at head, with the base ba5e001 as input and as the
+// ref of its stack, and linked the run as merge with its record: the base, the image of the run and the attempt 0.
 func (r *mergeRig) wantMerge(t *testing.T, view application.RunView, err error, branch, head string) {
 	t.Helper()
 	ctx := context.Background()
@@ -115,8 +156,11 @@ func (r *mergeRig) wantMerge(t *testing.T, view application.RunView, err error, 
 		t.Fatalf("starts: %+v, want one", r.starter.started)
 	}
 	spec := r.starter.started[0]
-	if spec.Project != "susan" || spec.Workflow != "merge-change" || spec.Inputs["branch"] != branch || spec.Inputs["expected_head"] != head {
-		t.Errorf("start %+v, want merge-change of susan on %s at %s", spec, branch, head)
+	if spec.Workflow != "merge-change" || spec.Inputs["branch"] != branch || spec.Inputs["expected_head"] != head {
+		t.Errorf("start %+v, want merge-change on %s at %s", spec, branch, head)
+	}
+	if spec.Inputs["base"] != "ba5e001" || spec.StackRef != "ba5e001" {
+		t.Errorf("start %+v, want the input base and the StackRef ba5e001", spec)
 	}
 	linked, lerr := r.e.store.Links().LinksOf(ctx, r.item)
 	if lerr != nil || len(linked) == 0 || linked[len(linked)-1] != (application.RunLink{Run: "run-7", Kind: domain.MergeRun}) {
@@ -125,6 +169,9 @@ func (r *mergeRig) wantMerge(t *testing.T, view application.RunView, err error, 
 	record, found, merr := r.e.store.Links().MergeOf(ctx, "run-7")
 	if merr != nil || !found || record.Branch != branch || record.Head != head || record.Outcome != "" {
 		t.Errorf("merge record of run-7: %+v (found %v, error %v), want %s at %s without outcome", record, found, merr, branch, head)
+	}
+	if record.Base != "ba5e001" || record.Image != mergeImage || record.Attempt != 0 {
+		t.Errorf("merge record of run-7: %+v, want the base ba5e001, the image %s and the attempt 0", record, mergeImage)
 	}
 }
 
@@ -140,6 +187,27 @@ func (r *mergeRig) wantNothingToMerge(t *testing.T, err error) {
 	}
 }
 
+// events reads the gate stream gate:susan/export-csv.
+func (r *mergeRig) events(t *testing.T) []domain.GateEvent {
+	t.Helper()
+	events, err := r.e.store.Links().Stream(context.Background(), "gate:susan/export-csv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return events
+}
+
+// wantNoRunNoEvent checks that no run started and that gate:susan/export-csv holds no event.
+func (r *mergeRig) wantNoRunNoEvent(t *testing.T) {
+	t.Helper()
+	if len(r.starter.started) != 0 {
+		t.Errorf("starts: %+v, want none", r.starter.started)
+	}
+	if events := r.events(t); len(events) != 0 {
+		t.Errorf("events: %+v, want none", events)
+	}
+}
+
 func TestStartMerge(t *testing.T) {
 	ctx := context.Background()
 	none, branch, main := application.PlaceNone, application.PlaceBranch, application.PlaceMain
@@ -147,7 +215,7 @@ func TestStartMerge(t *testing.T) {
 	t.Run("a backlog item with acceptance branch merges docs/propose-export-csv at the head of the forge", func(t *testing.T) {
 		r := newMergeRig(t, evidenceBacklog, progressWith(0, 12, branch, none))
 
-		view, err := r.e.svc.StartMerge(ctx, "s1")
+		view, err := r.e.svc.StartMerge(ctx, "s1", "gregory", true)
 
 		r.wantMerge(t, view, err, "docs/propose-export-csv", "d0c5000")
 	})
@@ -155,7 +223,7 @@ func TestStartMerge(t *testing.T) {
 	t.Run("an in-progress item with 12 of 12 tasks done merges change/export-csv", func(t *testing.T) {
 		r := newMergeRig(t, evidenceInProgress, progressWith(12, 12, main, none))
 
-		view, err := r.e.svc.StartMerge(ctx, "s1")
+		view, err := r.e.svc.StartMerge(ctx, "s1", "gregory", true)
 
 		r.wantMerge(t, view, err, "change/export-csv", "c0ffee1")
 	})
@@ -168,7 +236,7 @@ func TestStartMerge(t *testing.T) {
 			r := newMergeRig(t, evidenceInReview, progressWith(12, 12, main, none))
 			r.pastMerge(t, outcome)
 
-			view, err := r.e.svc.StartMerge(ctx, "s1")
+			view, err := r.e.svc.StartMerge(ctx, "s1", "gregory", true)
 
 			r.wantMerge(t, view, err, "change/export-csv", "c0ffee1")
 		})
@@ -177,7 +245,7 @@ func TestStartMerge(t *testing.T) {
 	t.Run("an in-review item with 12 of 12 tasks done and no merge link merges change/export-csv", func(t *testing.T) {
 		r := newMergeRig(t, evidenceInReview, progressWith(12, 12, main, none))
 
-		view, err := r.e.svc.StartMerge(ctx, "s1")
+		view, err := r.e.svc.StartMerge(ctx, "s1", "gregory", true)
 
 		r.wantMerge(t, view, err, "change/export-csv", "c0ffee1")
 	})
@@ -186,7 +254,7 @@ func TestStartMerge(t *testing.T) {
 		r := newMergeRig(t, evidenceInReview, progressWith(11, 12, main, none))
 		r.pastMerge(t, domain.MergeMainMoved)
 
-		_, err := r.e.svc.StartMerge(ctx, "s1")
+		_, err := r.e.svc.StartMerge(ctx, "s1", "gregory", true)
 
 		r.wantNothingToMerge(t, err)
 	})
@@ -195,7 +263,7 @@ func TestStartMerge(t *testing.T) {
 		r := newMergeRig(t, evidenceInReview, progressWith(12, 12, main, none))
 		delete(r.heads.heads, "change/export-csv")
 
-		_, err := r.e.svc.StartMerge(ctx, "s1")
+		_, err := r.e.svc.StartMerge(ctx, "s1", "gregory", true)
 
 		r.wantNothingToMerge(t, err)
 	})
@@ -203,7 +271,7 @@ func TestStartMerge(t *testing.T) {
 	t.Run("a done item with archive branch merges docs/propose-export-csv", func(t *testing.T) {
 		r := newMergeRig(t, evidenceDone, progressWith(12, 12, main, branch))
 
-		view, err := r.e.svc.StartMerge(ctx, "s1")
+		view, err := r.e.svc.StartMerge(ctx, "s1", "gregory", true)
 
 		r.wantMerge(t, view, err, "docs/propose-export-csv", "d0c5000")
 	})
@@ -211,7 +279,7 @@ func TestStartMerge(t *testing.T) {
 	t.Run("a done item with archive main has nothing to merge", func(t *testing.T) {
 		r := newMergeRig(t, evidenceDone, progressWith(12, 12, main, main))
 
-		_, err := r.e.svc.StartMerge(ctx, "s1")
+		_, err := r.e.svc.StartMerge(ctx, "s1", "gregory", true)
 
 		r.wantNothingToMerge(t, err)
 	})
@@ -220,68 +288,43 @@ func TestStartMerge(t *testing.T) {
 		r := newMergeRig(t, evidenceDone, progressWith(12, 12, main, branch))
 		delete(r.heads.heads, "docs/propose-export-csv")
 
-		_, err := r.e.svc.StartMerge(ctx, "s1")
+		_, err := r.e.svc.StartMerge(ctx, "s1", "gregory", true)
 
 		r.wantNothingToMerge(t, err)
 	})
 
-	t.Run("an in-progress item of export-csv with 12 of 12 tasks done merges feat/export-csv before change/export-csv", func(t *testing.T) {
-		r := newMergeRig(t, evidenceInProgress, progressWith(12, 12, main, none))
-		r.heads.heads["feat/export-csv"] = "fea7001"
-
-		view, err := r.e.svc.StartMerge(ctx, "s1")
-
-		r.wantMerge(t, view, err, "feat/export-csv", "fea7001")
-	})
-
-	t.Run("an in-progress item of export-csv with 12 of 12 tasks done and change/export-csv alone merges change/export-csv", func(t *testing.T) {
-		r := newMergeRig(t, evidenceInProgress, progressWith(12, 12, main, none))
-
-		view, err := r.e.svc.StartMerge(ctx, "s1")
-
-		r.wantMerge(t, view, err, "change/export-csv", "c0ffee1")
-		if !slices.Contains(r.heads.asked, "susan/feat/export-csv") {
-			t.Errorf("heads read: %v, want feat/export-csv read before change/export-csv", r.heads.asked)
-		}
-	})
-
-	t.Run("an in-progress item of fix-login with 12 of 12 tasks done merges fix/login", func(t *testing.T) {
+	t.Run("an in-progress item of fix-login with 12 of 12 tasks done whose progress names fix/login merges fix/login", func(t *testing.T) {
 		r := newMergeRig(t, evidenceInProgress, progressWith(12, 12, main, none))
 		r.withItem(t, "s3", "fix-login", evidenceInProgress)
+		r.withBuildBranch(progressWith(12, 12, main, none), "fix/login")
 		r.heads.heads["fix/login"] = "f1x0001"
 
-		view, err := r.e.svc.StartMerge(ctx, "s3")
+		view, err := r.e.svc.StartMerge(ctx, "s3", "gregory", true)
 
 		r.wantMerge(t, view, err, "fix/login", "f1x0001")
 	})
 
-	t.Run("a forge error on feat/export-csv gives a ForgeUnavailableError without reading change/export-csv", func(t *testing.T) {
+	t.Run("a forge error on the head of change/export-csv gives a ForgeUnavailableError and starts no run", func(t *testing.T) {
 		r := newMergeRig(t, evidenceInProgress, progressWith(12, 12, main, none))
-		r.heads.errs = map[string]error{"feat/export-csv": errors.New("forge unreachable")}
+		r.heads.errs = map[string]error{"change/export-csv": errors.New("forge unreachable")}
 
-		_, err := r.e.svc.StartMerge(ctx, "s1")
+		_, err := r.e.svc.StartMerge(ctx, "s1", "gregory", true)
 
 		if _, ok := errors.AsType[*application.ForgeUnavailableError](err); !ok {
 			t.Errorf("error %v, want a ForgeUnavailableError", err)
-		}
-		if !slices.Contains(r.heads.asked, "susan/feat/export-csv") || slices.Contains(r.heads.asked, "susan/change/export-csv") {
-			t.Errorf("heads read: %v, want feat/export-csv and not change/export-csv", r.heads.asked)
 		}
 		if len(r.starter.started) != 0 {
 			t.Errorf("starts: %+v, want none", r.starter.started)
 		}
 	})
 
-	t.Run("an in-progress item of export-csv with 12 of 12 tasks done and neither build branch on the forge has nothing to merge", func(t *testing.T) {
+	t.Run("an in-progress item of export-csv with 12 of 12 tasks done and no build branch in its progress has nothing to merge", func(t *testing.T) {
 		r := newMergeRig(t, evidenceInProgress, progressWith(12, 12, main, none))
-		delete(r.heads.heads, "change/export-csv")
+		r.withBuildBranch(progressWith(12, 12, main, none), "")
 
-		_, err := r.e.svc.StartMerge(ctx, "s1")
+		_, err := r.e.svc.StartMerge(ctx, "s1", "gregory", true)
 
 		r.wantNothingToMerge(t, err)
-		if !slices.Contains(r.heads.asked, "susan/feat/export-csv") || !slices.Contains(r.heads.asked, "susan/change/export-csv") {
-			t.Errorf("heads read: %v, want feat/export-csv and change/export-csv", r.heads.asked)
-		}
 	})
 
 	t.Run("an active last run gives a RunActiveError and starts no run", func(t *testing.T) {
@@ -289,7 +332,7 @@ func TestStartMerge(t *testing.T) {
 		r.pastMerge(t, domain.MergeMainMoved)
 		r.e.svc.Activity = &fakeActivity{active: true}
 
-		_, err := r.e.svc.StartMerge(ctx, "s1")
+		_, err := r.e.svc.StartMerge(ctx, "s1", "gregory", true)
 
 		active, ok := errors.AsType[*application.RunActiveError](err)
 		if !ok || active.Item != "s1" || active.Run != "r0" {
@@ -299,6 +342,219 @@ func TestStartMerge(t *testing.T) {
 			t.Errorf("starts: %+v, want none", r.starter.started)
 		}
 	})
+}
+
+func TestStartMergeGate(t *testing.T) {
+	ctx := context.Background()
+	none, main := application.PlaceNone, application.PlaceMain
+
+	t.Run("the run gets the base as input and as StackRef, and the link the image of the run and the attempt 0", func(t *testing.T) {
+		r := newMergeRig(t, evidenceInProgress, progressWith(12, 12, main, none))
+
+		view, err := r.e.svc.StartMerge(ctx, "s1", "gregory", true)
+
+		r.wantMerge(t, view, err, "change/export-csv", "c0ffee1")
+	})
+
+	t.Run("an in-progress item with every task done and an open pull request starts on change/export-csv", func(t *testing.T) {
+		r := newMergeRig(t, domain.Evidence{Started: true, PROpen: true}, progressWith(12, 12, main, none))
+
+		view, err := r.e.svc.StartMerge(ctx, "s1", "gregory", true)
+
+		r.wantMerge(t, view, err, "change/export-csv", "c0ffee1")
+	})
+
+	t.Run("an in-progress item whose progress names the build branch feat/export-csv starts on feat/export-csv", func(t *testing.T) {
+		r := newMergeRig(t, evidenceInProgress, progressWith(12, 12, main, none))
+		r.withBuildBranch(progressWith(12, 12, main, none), "feat/export-csv")
+		r.heads.heads["feat/export-csv"] = "fea7001"
+
+		view, err := r.e.svc.StartMerge(ctx, "s1", "gregory", true)
+
+		r.wantMerge(t, view, err, "feat/export-csv", "fea7001")
+	})
+
+	t.Run("a backlog item of a gated project with acceptance none and its drafting branch starts on docs/propose-export-csv", func(t *testing.T) {
+		r := newMergeRig(t, evidenceBacklog, progressWith(0, 12, none, none))
+		r.e.svc.Gated = func(project string) bool { return project == "susan" }
+		r.e.svc.Settings.Acceptors = []string{"gregory"}
+
+		view, err := r.e.svc.StartMerge(ctx, "s1", "gregory", true)
+
+		r.wantMerge(t, view, err, "docs/propose-export-csv", "d0c5000")
+	})
+
+	t.Run("a repository without default branch has nothing to merge", func(t *testing.T) {
+		r := newMergeRig(t, evidenceInProgress, progressWith(12, 12, main, none))
+		r.gate.defaultErr = &application.DefaultBranchMissingError{Repository: "heysusan/susan-dev"}
+
+		_, err := r.e.svc.StartMerge(ctx, "s1", "gregory", true)
+
+		r.wantNothingToMerge(t, err)
+	})
+
+	// tooling
+	t.Run("a changed tooling path gives a ToolingChangedError, no run and a verification_refused event with the code and the path", func(t *testing.T) {
+		r := newMergeRig(t, evidenceInProgress, progressWith(12, 12, main, none))
+		r.gate.tooling = []string{".awf/workflows/merge-change.yaml"}
+
+		_, err := r.e.svc.StartMerge(ctx, "s1", "gregory", true)
+
+		changed, ok := errors.AsType[*application.ToolingChangedError](err)
+		if !ok || !slices.Equal(changed.Paths, []string{".awf/workflows/merge-change.yaml"}) {
+			t.Errorf("error %v, want a ToolingChangedError naming .awf/workflows/merge-change.yaml", err)
+		}
+		if !slices.Equal(r.gate.toolingAsked, []string{"susan@c0ffee1..ba5e001"}) {
+			t.Errorf("tooling read: %v, want susan@c0ffee1..ba5e001", r.gate.toolingAsked)
+		}
+		if len(r.starter.started) != 0 {
+			t.Errorf("starts: %+v, want none", r.starter.started)
+		}
+		events := r.events(t)
+		if len(events) != 1 || events[0].Type != domain.VerificationRefused || events[0].Code != "tooling_changed" ||
+			!slices.Equal(events[0].Paths, []string{".awf/workflows/merge-change.yaml"}) {
+			t.Errorf("events: %+v, want one verification_refused with tooling_changed and the path", events)
+		}
+	})
+
+	t.Run("the start appends verification_requested with the run, the branch, the head, the base, the image and the author", func(t *testing.T) {
+		r := newMergeRig(t, evidenceInProgress, progressWith(12, 12, main, none))
+
+		if _, err := r.e.svc.StartMerge(ctx, "s1", "gregory", true); err != nil {
+			t.Fatalf("error %v, want a start", err)
+		}
+
+		events := r.events(t)
+		want := domain.GateEvent{
+			Stream: "gate:susan/export-csv", Version: 1, Type: domain.VerificationRequested, Run: "run-7",
+			Branch: "change/export-csv", Commit: "c0ffee1", Base: "ba5e001", Image: mergeImage, Author: "gregory",
+		}
+		if len(events) != 1 {
+			t.Fatalf("events: %+v, want one verification_requested", events)
+		}
+		got := events[0]
+		got.At = time.Time{}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("event %+v, want %+v", got, want)
+		}
+	})
+
+	t.Run("an item whose project reference is heysusan/susan-dev appends to gate:susan/export-csv", func(t *testing.T) {
+		r := newMergeRig(t, evidenceInProgress, progressWith(12, 12, main, none))
+		r.withProjectItem(t, "s4", "heysusan/susan-dev", "export-csv", evidenceInProgress)
+		r.e.svc.ProjectName = func(ref string) string {
+			if ref == "heysusan/susan-dev" {
+				return "susan"
+			}
+			return ref
+		}
+
+		if _, err := r.e.svc.StartMerge(ctx, "s4", "gregory", true); err != nil {
+			t.Fatalf("error %v, want a start", err)
+		}
+
+		events := r.events(t)
+		if len(events) != 1 || events[0].Type != domain.VerificationRequested {
+			t.Errorf("events of gate:susan/export-csv: %+v, want one verification_requested", events)
+		}
+	})
+}
+
+func TestStartMergeAcceptor(t *testing.T) {
+	ctx := context.Background()
+	none, main := application.PlaceNone, application.PlaceMain
+	gatedRig := func(t *testing.T, sso bool) *mergeRig {
+		r := newMergeRig(t, evidenceInProgress, progressWith(12, 12, main, none))
+		r.e.svc.Gated = func(project string) bool { return project == "susan" }
+		r.e.svc.Settings.Acceptors = []string{"alice"}
+		r.e.svc.Settings.SSO = sso
+		return r
+	}
+
+	for _, c := range []struct {
+		name   string
+		author string
+		sso    bool
+	}{
+		{"on a gated project, bob not listed gives a NotAnAcceptorError, no run and no event", "bob", false},
+		{"on a gated project, local with SSO on gives a NotAnAcceptorError, no run and no event", "local", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := gatedRig(t, c.sso)
+
+			_, err := r.e.svc.StartMerge(ctx, "s1", c.author, true)
+
+			if _, ok := errors.AsType[*application.NotAnAcceptorError](err); !ok {
+				t.Errorf("error %v, want a NotAnAcceptorError", err)
+			}
+			r.wantNoRunNoEvent(t)
+		})
+	}
+
+	for _, c := range []struct {
+		name   string
+		author string
+		sso    bool
+	}{
+		{"on a gated project, alice listed starts the run", "alice", true},
+		{"on a gated project, local with SSO off starts the run", "local", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := gatedRig(t, c.sso)
+
+			view, err := r.e.svc.StartMerge(ctx, "s1", c.author, true)
+
+			r.wantMerge(t, view, err, "change/export-csv", "c0ffee1")
+		})
+	}
+
+	t.Run("on a gated project, a request with no author gives an AuthorMissingError, no run and no event", func(t *testing.T) {
+		r := gatedRig(t, true)
+
+		_, err := r.e.svc.StartMerge(ctx, "s1", "", false)
+
+		if _, ok := errors.AsType[*application.AuthorMissingError](err); !ok {
+			t.Errorf("error %v, want an AuthorMissingError", err)
+		}
+		r.wantNoRunNoEvent(t)
+	})
+
+	t.Run("on a project that is not gated, bob starts the run", func(t *testing.T) {
+		r := newMergeRig(t, evidenceInProgress, progressWith(12, 12, main, none))
+		r.e.svc.Gated = func(string) bool { return false }
+		r.e.svc.Settings.Acceptors = []string{"alice"}
+
+		view, err := r.e.svc.StartMerge(ctx, "s1", "bob", true)
+
+		r.wantMerge(t, view, err, "change/export-csv", "c0ffee1")
+	})
+}
+
+func TestStartMergeNotConfigured(t *testing.T) {
+	ctx := context.Background()
+	for _, c := range []struct {
+		name  string
+		unset func(*application.Service)
+		port  string
+	}{
+		{"a nil GateEvents gives a NotConfiguredError and starts no run", func(s *application.Service) { s.GateEvents = nil }, "GateEvents"},
+		{"a nil GateReader gives a NotConfiguredError and starts no run", func(s *application.Service) { s.GateReader = nil }, "GateReader"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newMergeRig(t, evidenceInProgress, progressWith(12, 12, application.PlaceMain, application.PlaceNone))
+			c.unset(r.e.svc)
+
+			_, err := r.e.svc.StartMerge(ctx, "s1", "gregory", true)
+
+			missing, ok := errors.AsType[*application.NotConfiguredError](err)
+			if !ok || missing.Port != c.port {
+				t.Errorf("error %v, want a NotConfiguredError for %s", err, c.port)
+			}
+			if len(r.starter.started) != 0 {
+				t.Errorf("starts: %+v, want none", r.starter.started)
+			}
+		})
+	}
 }
 
 func TestLastMerge(t *testing.T) {

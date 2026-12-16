@@ -29,5 +29,5 @@ type GateEvent struct {
 
 // GateStream gives the stream of the gate events of change in project.
 func GateStream(project, change string) string {
-	return "" // RED stub
+	return "gate:" + project + "/" + change
 }
