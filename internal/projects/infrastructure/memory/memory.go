@@ -4,6 +4,7 @@ package memory
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -34,6 +35,7 @@ type Store struct {
 	links     []runLink         // in the order they were linked
 	favorites map[string]string // owner in lower case -> the first spelling added
 	waivers   []domain.Waiver   // in the order they were added
+	events    map[string][]domain.GateEvent
 }
 
 type runLink struct {
@@ -343,16 +345,32 @@ func (f *FavoriteClients) Add(_ context.Context, owner string, _ time.Time) erro
 	return nil
 }
 
-// BeginMerge writes the branch and the head that the merge run checks.
-func (l *RunLinks) BeginMerge(_ context.Context, run domain.RunID, branch, head string) error {
+// BeginMerge writes the branch, the head, the base, the image and the attempt of the merge run, and appends e.
+func (l *RunLinks) BeginMerge(_ context.Context, run domain.RunID, branch, head, base, image string, attempt int, e domain.GateEvent) error {
 	l.s.mu.Lock()
 	defer l.s.mu.Unlock()
 	for i := range l.s.links {
 		if k := &l.s.links[i]; k.run == run {
 			k.merge.Run, k.merge.Item, k.merge.Branch, k.merge.Head = k.run, k.item, branch, head
+			k.merge.Base, k.merge.Image, k.merge.Attempt = base, image, attempt
 		}
 	}
+	l.s.append(e)
 	return nil
+}
+
+// append gives e the next version of its stream and keeps it; the caller holds the lock. An event with no stream is
+// not kept.
+func (s *Store) append(e domain.GateEvent) {
+	if e.Stream == "" {
+		return
+	}
+	if s.events == nil {
+		s.events = map[string][]domain.GateEvent{}
+	}
+	e.Version = len(s.events[e.Stream]) + 1
+	e.Paths = slices.Clone(e.Paths)
+	s.events[e.Stream] = append(s.events[e.Stream], e)
 }
 
 func (f *FavoriteClients) Remove(_ context.Context, owner string) error {
@@ -373,14 +391,16 @@ func (f *FavoriteClients) All(context.Context) ([]string, error) {
 	return out, nil
 }
 
-// RecordMerge writes the outcome of r on a merge record that has none yet.
-func (l *RunLinks) RecordMerge(_ context.Context, run domain.RunID, r application.MergeRecord) (bool, error) {
+// RecordMerge writes the outcome of r and appends e on a merge record that has no outcome yet or reads verified while
+// r does not.
+func (l *RunLinks) RecordMerge(_ context.Context, run domain.RunID, r application.MergeRecord, e domain.GateEvent) (bool, error) {
 	l.s.mu.Lock()
 	defer l.s.mu.Unlock()
 	for i := range l.s.links {
 		k := &l.s.links[i]
-		if k.run == run && k.merge.Branch != "" && k.merge.Outcome == "" {
+		if k.run == run && k.merge.Branch != "" && takesOutcome(k.merge.Outcome, r.Outcome) {
 			k.merge.Outcome, k.merge.PullRequest, k.merge.Commit, k.merge.ForgeStatus = r.Outcome, r.PullRequest, r.Commit, r.ForgeStatus
+			l.s.append(e)
 			return true, nil
 		}
 	}
@@ -398,15 +418,39 @@ func (l *RunLinks) MergeOf(_ context.Context, run domain.RunID) (application.Mer
 	return application.MergeRecord{}, false, nil
 }
 
-// PendingMerges lists the merge records without outcome in link order.
+// takesOutcome tells whether a record that reads current takes the outcome next.
+func takesOutcome(current, next domain.MergeOutcome) bool {
+	return current == "" || (current == domain.MergeVerified && next != domain.MergeVerified)
+}
+
+// PendingMerges lists the merge records without a final outcome in link order.
 func (l *RunLinks) PendingMerges(context.Context) ([]application.MergeRecord, error) {
 	l.s.mu.Lock()
 	defer l.s.mu.Unlock()
 	out := []application.MergeRecord{}
 	for _, k := range l.s.links {
-		if k.merge.Branch != "" && k.merge.Outcome == "" {
+		if k.merge.Branch != "" && (k.merge.Outcome == "" || k.merge.Outcome == domain.MergeVerified) {
 			out = append(out, k.merge)
 		}
+	}
+	return out, nil
+}
+
+// Append appends e to its stream with the next version.
+func (l *RunLinks) Append(_ context.Context, e domain.GateEvent) error {
+	l.s.mu.Lock()
+	defer l.s.mu.Unlock()
+	l.s.append(e)
+	return nil
+}
+
+// Stream reads the events of stream in version order.
+func (l *RunLinks) Stream(_ context.Context, stream string) ([]domain.GateEvent, error) {
+	l.s.mu.Lock()
+	defer l.s.mu.Unlock()
+	out := slices.Clone(l.s.events[stream])
+	for i := range out {
+		out[i].Paths = slices.Clone(out[i].Paths)
 	}
 	return out, nil
 }

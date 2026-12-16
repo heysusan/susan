@@ -60,6 +60,15 @@ var migrations = []string{
 		gate TEXT NOT NULL, reason TEXT NOT NULL, author TEXT NOT NULL, granted TEXT NOT NULL, expires TEXT NOT NULL
 	);
 	CREATE INDEX waivers_change ON waivers(project, change);`,
+	`ALTER TABLE run_links ADD COLUMN merge_base TEXT NOT NULL DEFAULT '';
+	ALTER TABLE run_links ADD COLUMN merge_image TEXT NOT NULL DEFAULT '';
+	ALTER TABLE run_links ADD COLUMN merge_attempt INTEGER NOT NULL DEFAULT 0;
+	CREATE TABLE gate_events (
+		stream TEXT NOT NULL, version INTEGER NOT NULL, type TEXT NOT NULL, at TEXT NOT NULL, run TEXT NOT NULL,
+		branch TEXT NOT NULL, commit_sha TEXT NOT NULL, base TEXT NOT NULL, image TEXT NOT NULL, author TEXT NOT NULL,
+		outcome TEXT NOT NULL, code TEXT NOT NULL, cause TEXT NOT NULL, status INTEGER NOT NULL, paths TEXT NOT NULL,
+		PRIMARY KEY (stream, version)
+	);`,
 }
 
 // DB is the open database. Items, Requests and States return the three repositories over it.

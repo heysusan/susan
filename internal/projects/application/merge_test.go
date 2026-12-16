@@ -86,10 +86,10 @@ func (r *mergeRig) pastMerge(t *testing.T, outcome domain.MergeOutcome) {
 	if err := links.Link(ctx, "r0", "s1", "r0", domain.MergeRun); err != nil {
 		t.Fatal(err)
 	}
-	if err := links.BeginMerge(ctx, "r0", "change/export-csv", "0ld0001"); err != nil {
+	if err := links.BeginMerge(ctx, "r0", "change/export-csv", "0ld0001", "", "", 0, domain.GateEvent{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := links.RecordMerge(ctx, "r0", application.MergeRecord{Outcome: outcome}); err != nil {
+	if _, err := links.RecordMerge(ctx, "r0", application.MergeRecord{Outcome: outcome}, domain.GateEvent{}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -311,10 +311,10 @@ func TestLastMerge(t *testing.T) {
 		if err := links.Link(ctx, "r1", "s1", "r1", domain.MergeRun); err != nil {
 			t.Fatal(err)
 		}
-		if err := links.BeginMerge(ctx, "r1", "change/export-csv", "c0ffee1"); err != nil {
+		if err := links.BeginMerge(ctx, "r1", "change/export-csv", "c0ffee1", "", "", 0, domain.GateEvent{}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := links.RecordMerge(ctx, "r1", application.MergeRecord{Outcome: domain.MergeConflict}); err != nil {
+		if _, err := links.RecordMerge(ctx, "r1", application.MergeRecord{Outcome: domain.MergeConflict}, domain.GateEvent{}); err != nil {
 			t.Fatal(err)
 		}
 		if err := links.Link(ctx, "r2", "s1", "r2", domain.WorkRun); err != nil {
@@ -392,7 +392,7 @@ func newFinishRig(t *testing.T) (*mergeRig, *fakeMergeRequests) {
 	if err := links.Link(ctx, "r1", "s1", "r1", domain.MergeRun); err != nil {
 		t.Fatal(err)
 	}
-	if err := links.BeginMerge(ctx, "r1", "change/export-csv", "c0ffee1"); err != nil {
+	if err := links.BeginMerge(ctx, "r1", "change/export-csv", "c0ffee1", "", "", 0, domain.GateEvent{}); err != nil {
 		t.Fatal(err)
 	}
 	port := &fakeMergeRequests{}

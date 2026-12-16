@@ -203,16 +203,28 @@ type MergeRecord struct {
 	PullRequest int
 	Commit      string
 	ForgeStatus int
+	Base        string
+	Image       string
+	Attempt     int
+}
+
+// GateEvents is the driven port that keeps the gate events that go with no merge record (verification_refused). Append
+// sets Version to the last version of the stream plus one; Stream reads the events of a stream in version order.
+type GateEvents interface {
+	Append(ctx context.Context, e domain.GateEvent) error
+	Stream(ctx context.Context, stream string) ([]domain.GateEvent, error)
 }
 
 // MergeRecords is the driven port that keeps the merge record on the link of a merge run. Only the links where
 // BeginMerge wrote a branch hold a record: any other link gives found == false, is absent from PendingMerges, and
 // RecordMerge returns false for it.
 type MergeRecords interface {
-	// BeginMerge writes the branch and the head that the merge run checks.
-	BeginMerge(ctx context.Context, run domain.RunID, branch, head string) error
-	// RecordMerge writes the outcome of r only when the link has no outcome yet. recorded is false otherwise.
-	RecordMerge(ctx context.Context, run domain.RunID, r MergeRecord) (recorded bool, err error)
+	// BeginMerge writes the branch, the head, the base, the image and the attempt of the merge run, and appends e, in one
+	// transaction.
+	BeginMerge(ctx context.Context, run domain.RunID, branch, head, base, image string, attempt int, e domain.GateEvent) error
+	// RecordMerge writes the outcome of r and appends e, in one transaction, when the link has no outcome yet or reads
+	// verified and r does not. recorded is false otherwise, and nothing is written.
+	RecordMerge(ctx context.Context, run domain.RunID, r MergeRecord, e domain.GateEvent) (recorded bool, err error)
 	MergeOf(ctx context.Context, run domain.RunID) (MergeRecord, bool, error)
 	// PendingMerges lists the records without outcome.
 	PendingMerges(ctx context.Context) ([]MergeRecord, error)

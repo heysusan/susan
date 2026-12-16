@@ -11,4 +11,5 @@ const (
 	MergeMainMoved    MergeOutcome = "main_moved"
 	MergeForgeRefused MergeOutcome = "forge_refused"
 	MergeRunFailed    MergeOutcome = "run_failed"
+	MergeVerified     MergeOutcome = "verified"
 )

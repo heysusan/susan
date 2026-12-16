@@ -36,7 +36,7 @@ func (f *fakeFinisher) FinishMerge(ctx context.Context, run projdomain.RunID, en
 		<-f.release
 	}
 	if f.record != nil {
-		if _, err := f.record.RecordMerge(ctx, run, projapp.MergeRecord{Outcome: projdomain.MergeMerged, Commit: end.PushCommit}); err != nil {
+		if _, err := f.record.RecordMerge(ctx, run, projapp.MergeRecord{Outcome: projdomain.MergeMerged, Commit: end.PushCommit}, projdomain.GateEvent{}); err != nil {
 			return err
 		}
 	}
@@ -92,7 +92,7 @@ func linkRun(t *testing.T, store *memory.Store, run projdomain.RunID, kind projd
 		t.Fatal(err)
 	}
 	if kind == projdomain.MergeRun {
-		if err := store.Links().BeginMerge(ctx, run, "change/export-csv", "h1"); err != nil {
+		if err := store.Links().BeginMerge(ctx, run, "change/export-csv", "h1", "", "", 0, projdomain.GateEvent{}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -201,7 +201,7 @@ func TestMergeSweep(t *testing.T) {
 
 	t.Run("a second sweep after a record makes no port call", func(t *testing.T) {
 		reads, calls := len(op.reads), finisher.count()
-		if _, err := store.Links().RecordMerge(ctx, "r2", projapp.MergeRecord{Outcome: projdomain.MergeRunFailed}); err != nil {
+		if _, err := store.Links().RecordMerge(ctx, "r2", projapp.MergeRecord{Outcome: projdomain.MergeRunFailed}, projdomain.GateEvent{}); err != nil {
 			t.Fatal(err)
 		}
 

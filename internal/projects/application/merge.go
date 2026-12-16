@@ -63,7 +63,7 @@ func (s *Service) StartMerge(ctx context.Context, id domain.ItemID) (RunView, er
 	if err != nil {
 		return RunView{}, err
 	}
-	if err := s.MergeRecords.BeginMerge(ctx, started.ID, branch, head); err != nil {
+	if err := s.MergeRecords.BeginMerge(ctx, started.ID, branch, head, "", "", 0, domain.GateEvent{}); err != nil {
 		return RunView{}, &RunNotLinkedError{Item: id, Run: started.ID, Err: errors.Join(err, s.Runs.Cancel(ctx, started.ID))}
 	}
 	return RunView{Run: started}, nil
@@ -94,7 +94,7 @@ func (s *Service) FinishMerge(ctx context.Context, run domain.RunID, end MergeRu
 	if err != nil {
 		return err
 	}
-	if _, err := s.MergeRecords.RecordMerge(ctx, run, outcome); err != nil {
+	if _, err := s.MergeRecords.RecordMerge(ctx, run, outcome, domain.GateEvent{}); err != nil {
 		return &StorageError{Op: op, Err: err}
 	}
 	return nil

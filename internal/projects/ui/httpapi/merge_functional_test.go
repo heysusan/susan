@@ -175,10 +175,10 @@ func TestMergeRoute(t *testing.T) {
 		if err := links.Link(ctx, "r0", domain.ItemID(r.item), "r0", domain.MergeRun); err != nil {
 			t.Fatal(err)
 		}
-		if err := links.BeginMerge(ctx, "r0", "change/export-csv", "0ld0001"); err != nil {
+		if err := links.BeginMerge(ctx, "r0", "change/export-csv", "0ld0001", "", "", 0, domain.GateEvent{}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := links.RecordMerge(ctx, "r0", application.MergeRecord{Outcome: domain.MergeConflict}); err != nil {
+		if _, err := links.RecordMerge(ctx, "r0", application.MergeRecord{Outcome: domain.MergeConflict}, domain.GateEvent{}); err != nil {
 			t.Fatal(err)
 		}
 

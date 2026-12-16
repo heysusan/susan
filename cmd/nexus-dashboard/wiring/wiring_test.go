@@ -605,11 +605,11 @@ func mergeFacts(t *testing.T, op *fakeOp, state, branch string, outcome projdoma
 		t.Fatal(err)
 	}
 	if branch != "" {
-		if err := store.Links().BeginMerge(ctx, "r1", branch, "h1"); err != nil {
+		if err := store.Links().BeginMerge(ctx, "r1", branch, "h1", "", "", 0, projdomain.GateEvent{}); err != nil {
 			t.Fatal(err)
 		}
 		if outcome != "" {
-			if _, err := store.Links().RecordMerge(ctx, "r1", projapp.MergeRecord{Outcome: outcome, Commit: "m1"}); err != nil {
+			if _, err := store.Links().RecordMerge(ctx, "r1", projapp.MergeRecord{Outcome: outcome, Commit: "m1"}, projdomain.GateEvent{}); err != nil {
 				t.Fatal(err)
 			}
 		}

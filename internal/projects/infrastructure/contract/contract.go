@@ -4,6 +4,7 @@ package contract
 
 import (
 	"context"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -20,6 +21,7 @@ type Repositories struct {
 	Links         interface {
 		application.RunLinks
 		application.MergeRecords
+		application.GateEvents
 	}
 	Favorites application.FavoriteClients
 	States    interface {
@@ -540,8 +542,8 @@ func Run(t *testing.T, fresh func(t *testing.T) Repositories) {
 		first := application.MergeRecord{Outcome: domain.MergeMerged, PullRequest: 12, Commit: "m1"}
 		second := application.MergeRecord{Outcome: domain.MergeForgeRefused, ForgeStatus: 405}
 
-		ok1, err1 := r.Links.RecordMerge(ctx, "run-m", first)
-		ok2, err2 := r.Links.RecordMerge(ctx, "run-m", second)
+		ok1, err1 := r.Links.RecordMerge(ctx, "run-m", first, event(gateStream, domain.MainAdvanced))
+		ok2, err2 := r.Links.RecordMerge(ctx, "run-m", second, event(gateStream, domain.ForgeRefused))
 
 		if !ok1 || err1 != nil || ok2 || err2 != nil {
 			t.Fatalf("RecordMerge: first %v (%v), second %v (%v), want true then false", ok1, err1, ok2, err2)
@@ -557,7 +559,7 @@ func Run(t *testing.T, fresh func(t *testing.T) Repositories) {
 		r := fresh(t)
 		beginMerge(t, r, "run-done", "a", "change/export-csv", "h1")
 		beginMerge(t, r, "run-open", "b", "docs/propose-export-csv", "h2")
-		if _, err := r.Links.RecordMerge(ctx, "run-done", application.MergeRecord{Outcome: domain.MergeConflict}); err != nil {
+		if _, err := r.Links.RecordMerge(ctx, "run-done", application.MergeRecord{Outcome: domain.MergeConflict}, event(gateStream, domain.VerificationFailed)); err != nil {
 			t.Fatal(err)
 		}
 
@@ -578,7 +580,7 @@ func Run(t *testing.T, fresh func(t *testing.T) Repositories) {
 
 		_, found, err := r.Links.MergeOf(ctx, "run-w")
 		pending, perr := r.Links.PendingMerges(ctx)
-		recorded, rerr := r.Links.RecordMerge(ctx, "run-w", application.MergeRecord{Outcome: domain.MergeMerged})
+		recorded, rerr := r.Links.RecordMerge(ctx, "run-w", application.MergeRecord{Outcome: domain.MergeMerged}, event(gateStream, domain.MainAdvanced))
 
 		if found || err != nil {
 			t.Errorf("MergeOf(run-w) found %v (%v), want false", found, err)
@@ -588,6 +590,174 @@ func Run(t *testing.T, fresh func(t *testing.T) Repositories) {
 		}
 		if recorded || rerr != nil {
 			t.Errorf("RecordMerge(run-w) = %v (%v), want false", recorded, rerr)
+		}
+	})
+
+	t.Run("GateEvents: events read back in order with their fields, Cause and Paths included", func(t *testing.T) {
+		r := fresh(t)
+		want := []domain.GateEvent{
+			{Stream: gateStream, Version: 1, Type: domain.VerificationRequested, At: eventAt, Run: "run-m",
+				Branch: "change/export-csv", Commit: "h1", Base: "b1", Image: "registry/susan:1", Author: "gregory"},
+			{Stream: gateStream, Version: 2, Type: domain.VerificationFailed, At: eventAt.Add(time.Minute), Run: "run-m",
+				Outcome: string(domain.MergeRunFailed), Cause: "tree_mismatch"},
+			{Stream: gateStream, Version: 3, Type: domain.VerificationRefused, At: eventAt.Add(2 * time.Minute),
+				Code: "tooling_changed", Paths: []string{".awf/factory.json", ".awf/workflows/x.yaml"}, Status: 405},
+		}
+		for _, e := range want {
+			e.Version = 0
+			if err := r.Links.Append(ctx, e); err != nil {
+				t.Fatalf("Append(%s) = %v", e.Type, err)
+			}
+		}
+
+		got, err := r.Links.Stream(ctx, gateStream)
+
+		if err != nil {
+			t.Fatalf("Stream(%s) = %v", gateStream, err)
+		}
+		sameEvents(t, got, want)
+	})
+
+	t.Run("GateEvents: the versions of one stream go 1, 2, 3 with no gap, and another stream starts at 1", func(t *testing.T) {
+		r := fresh(t)
+		const other = "gate:susan/import-json"
+		for _, stream := range []string{gateStream, other, gateStream, gateStream} {
+			if err := r.Links.Append(ctx, event(stream, domain.VerificationRequested)); err != nil {
+				t.Fatalf("Append(%s) = %v", stream, err)
+			}
+		}
+
+		first, err1 := r.Links.Stream(ctx, gateStream)
+		second, err2 := r.Links.Stream(ctx, other)
+
+		if v := versions(first); err1 != nil || !slices.Equal(v, []int{1, 2, 3}) {
+			t.Errorf("versions of %s = %v (%v), want [1 2 3]", gateStream, v, err1)
+		}
+		if v := versions(second); err2 != nil || !slices.Equal(v, []int{1}) {
+			t.Errorf("versions of %s = %v (%v), want [1]", other, v, err2)
+		}
+	})
+
+	t.Run("GateEvents: the event of BeginMerge and an Append on the same stream share one version sequence", func(t *testing.T) {
+		r := fresh(t)
+		if err := r.Links.Link(ctx, "run-m", "a", "run-m", domain.MergeRun); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.Links.Append(ctx, event(gateStream, domain.VerificationRefused)); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.Links.BeginMerge(ctx, "run-m", "change/export-csv", "h1", "b1", "registry/susan:1", 0,
+			event(gateStream, domain.VerificationRequested)); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.Links.Append(ctx, event(gateStream, domain.VerificationRefused)); err != nil {
+			t.Fatal(err)
+		}
+
+		got, err := r.Links.Stream(ctx, gateStream)
+
+		types := make([]domain.GateEventType, len(got))
+		for i, e := range got {
+			types[i] = e.Type
+		}
+		wantTypes := []domain.GateEventType{domain.VerificationRefused, domain.VerificationRequested, domain.VerificationRefused}
+		if err != nil || !slices.Equal(versions(got), []int{1, 2, 3}) || !slices.Equal(types, wantTypes) {
+			t.Fatalf("Stream(%s) = versions %v, types %v (%v), want [1 2 3] and %v", gateStream, versions(got), types, err, wantTypes)
+		}
+	})
+
+	t.Run("MergeRecord: BeginMerge with a base, an image and the attempt 2, then verified, then merged", func(t *testing.T) {
+		r := fresh(t)
+		if err := r.Links.Link(ctx, "run-m", "a", "run-m", domain.MergeRun); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.Links.BeginMerge(ctx, "run-m", "change/export-csv", "h1", "b1", "registry/susan:1", 2,
+			event(gateStream, domain.VerificationRequested)); err != nil {
+			t.Fatal(err)
+		}
+		verified, err1 := r.Links.RecordMerge(ctx, "run-m", application.MergeRecord{Outcome: domain.MergeVerified, Commit: "m1"},
+			event(gateStream, domain.VerificationPassed))
+		merged, err2 := r.Links.RecordMerge(ctx, "run-m", application.MergeRecord{Outcome: domain.MergeMerged, Commit: "m1"},
+			event(gateStream, domain.MainAdvanced))
+
+		if !verified || err1 != nil || !merged || err2 != nil {
+			t.Fatalf("RecordMerge: verified %v (%v), merged %v (%v), want true twice", verified, err1, merged, err2)
+		}
+		got, found, err := r.Links.MergeOf(ctx, "run-m")
+		want := application.MergeRecord{Run: "run-m", Item: "a", Branch: "change/export-csv", Head: "h1", Base: "b1",
+			Image: "registry/susan:1", Attempt: 2, Outcome: domain.MergeMerged, Commit: "m1"}
+		if err != nil || !found || got != want {
+			t.Fatalf("MergeOf(run-m) = %+v, %v, %v, want %+v", got, found, err, want)
+		}
+		events, err := r.Links.Stream(ctx, gateStream)
+		if err != nil || len(events) != 3 || events[1].Type != domain.VerificationPassed || events[2].Type != domain.MainAdvanced {
+			t.Fatalf("Stream(%s) = %+v (%v), want verification_requested, verification_passed, main_advanced", gateStream, events, err)
+		}
+	})
+
+	t.Run("MergeRecord: a second RecordMerge after merged returns false", func(t *testing.T) {
+		r := fresh(t)
+		beginMerge(t, r, "run-m", "a", "change/export-csv", "h1")
+		if ok, err := r.Links.RecordMerge(ctx, "run-m", application.MergeRecord{Outcome: domain.MergeVerified, Commit: "m1"},
+			event(gateStream, domain.VerificationPassed)); !ok || err != nil {
+			t.Fatalf("RecordMerge(verified) = %v (%v), want true", ok, err)
+		}
+		if ok, err := r.Links.RecordMerge(ctx, "run-m", application.MergeRecord{Outcome: domain.MergeMerged, Commit: "m1"},
+			event(gateStream, domain.MainAdvanced)); !ok || err != nil {
+			t.Fatalf("RecordMerge(merged) = %v (%v), want true", ok, err)
+		}
+
+		again, err := r.Links.RecordMerge(ctx, "run-m", application.MergeRecord{Outcome: domain.MergeMerged, Commit: "m1"},
+			event(gateStream, domain.MainAdvanced))
+
+		if again || err != nil {
+			t.Fatalf("second RecordMerge(merged) = %v (%v), want false", again, err)
+		}
+		if got, _, _ := r.Links.MergeOf(ctx, "run-m"); got.Outcome != domain.MergeMerged {
+			t.Fatalf("MergeOf(run-m).Outcome = %q, want merged", got.Outcome)
+		}
+	})
+
+	t.Run("MergeRecord: a RecordMerge refused because the outcome is already final appends no event", func(t *testing.T) {
+		r := fresh(t)
+		beginMerge(t, r, "run-m", "a", "change/export-csv", "h1")
+		if ok, err := r.Links.RecordMerge(ctx, "run-m", application.MergeRecord{Outcome: domain.MergeConflict},
+			event(gateStream, domain.VerificationFailed)); !ok || err != nil {
+			t.Fatalf("RecordMerge(conflict) = %v (%v), want true", ok, err)
+		}
+		before, err := r.Links.Stream(ctx, gateStream)
+		if err != nil || len(before) != 2 {
+			t.Fatalf("Stream(%s) before = %+v (%v), want verification_requested and verification_failed", gateStream, before, err)
+		}
+
+		ok, err := r.Links.RecordMerge(ctx, "run-m", application.MergeRecord{Outcome: domain.MergeMerged},
+			event(gateStream, domain.MainAdvanced))
+
+		after, serr := r.Links.Stream(ctx, gateStream)
+		if ok || err != nil || serr != nil || len(after) != 2 {
+			t.Fatalf("RecordMerge on a final outcome = %v (%v), then %d events (%v), want false and 2 events", ok, err, len(after), serr)
+		}
+	})
+
+	t.Run("MergeRecord: PendingMerges lists a verified link", func(t *testing.T) {
+		r := fresh(t)
+		beginMerge(t, r, "run-v", "a", "change/export-csv", "h1")
+		beginMerge(t, r, "run-done", "b", "change/import-json", "h2")
+		if ok, err := r.Links.RecordMerge(ctx, "run-v", application.MergeRecord{Outcome: domain.MergeVerified, Commit: "m1"},
+			event(gateStream, domain.VerificationPassed)); !ok || err != nil {
+			t.Fatalf("RecordMerge(run-v, verified) = %v (%v), want true", ok, err)
+		}
+		if _, err := r.Links.RecordMerge(ctx, "run-done", application.MergeRecord{Outcome: domain.MergeMerged},
+			event("gate:susan/import-json", domain.MainAdvanced)); err != nil {
+			t.Fatal(err)
+		}
+
+		got, err := r.Links.PendingMerges(ctx)
+
+		want := []application.MergeRecord{{Run: "run-v", Item: "a", Branch: "change/export-csv", Head: "h1",
+			Outcome: domain.MergeVerified, Commit: "m1"}}
+		if err != nil || !slices.Equal(got, want) {
+			t.Fatalf("PendingMerges = %+v (%v), want %+v", got, err, want)
 		}
 	})
 
@@ -612,13 +782,55 @@ func changeOf(i *domain.Item) string {
 	return i.Change()
 }
 
+// gateStream is the stream of the gate events of export-csv in the project susan.
+const gateStream = "gate:susan/export-csv"
+
+var eventAt = time.Date(2026, 12, 16, 10, 15, 30, 123456789, time.UTC)
+
+// event is a gate event of type typ on stream, at eventAt, with no version: the store sets it.
+func event(stream string, typ domain.GateEventType) domain.GateEvent {
+	return domain.GateEvent{Stream: stream, Type: typ, At: eventAt, Run: "run-m", Branch: "change/export-csv"}
+}
+
+func versions(events []domain.GateEvent) []int {
+	out := make([]int, len(events))
+	for i, e := range events {
+		out[i] = e.Version
+	}
+	return out
+}
+
+// SameEvents fails t unless got holds want in order, field by field: the times compare with Equal, the paths as
+// slices (nil and empty are the same).
+func SameEvents(t *testing.T, got, want []domain.GateEvent) {
+	t.Helper()
+	sameEvents(t, got, want)
+}
+
+func sameEvents(t *testing.T, got, want []domain.GateEvent) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("%d events %+v, want %d: %+v", len(got), got, len(want), want)
+	}
+	for i := range want {
+		g, w := got[i], want[i]
+		if !g.At.Equal(w.At) || !slices.Equal(g.Paths, w.Paths) {
+			t.Errorf("event %d: At %v, Paths %v; want %v and %v", i, g.At, g.Paths, w.At, w.Paths)
+		}
+		g.At, w.At, g.Paths, w.Paths = time.Time{}, time.Time{}, nil, nil
+		if !reflect.DeepEqual(g, w) {
+			t.Errorf("event %d = %+v, want %+v", i, g, w)
+		}
+	}
+}
+
 func beginMerge(t *testing.T, r Repositories, run domain.RunID, item domain.ItemID, branch, head string) {
 	t.Helper()
 	ctx := context.Background()
 	if err := r.Links.Link(ctx, run, item, run, domain.MergeRun); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.Links.BeginMerge(ctx, run, branch, head); err != nil {
+	if err := r.Links.BeginMerge(ctx, run, branch, head, "", "", 0, event(gateStream, domain.VerificationRequested)); err != nil {
 		t.Fatal(err)
 	}
 }
