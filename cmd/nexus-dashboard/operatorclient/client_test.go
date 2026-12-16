@@ -700,6 +700,13 @@ func TestMergeRequestCodes(t *testing.T) {
 			}
 			statusCause(t, err, 502)
 		}},
+		{"502 gate_not_configured gives GateNotConfiguredError", 502, "gate_not_configured", 0, func(t *testing.T, err error) {
+			var e *projapp.GateNotConfiguredError
+			if !errors.As(err, &e) {
+				t.Fatalf("err = %v (%T), want *GateNotConfiguredError", err, err)
+			}
+			statusCause(t, err, 502)
+		}},
 		{"another answer gives OperatorUnreachableError", 500, "unreachable", 0, func(t *testing.T, err error) {
 			var e *projapp.OperatorUnreachableError
 			if !errors.As(err, &e) {

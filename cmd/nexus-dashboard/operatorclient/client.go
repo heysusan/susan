@@ -101,6 +101,8 @@ func (c *Client) merge(ctx context.Context, timeout time.Duration, project strin
 		return &projapp.ForgeUnavailableError{Repository: project, Err: refused}
 	case status == http.StatusBadGateway && refused.Code == "merge_pending":
 		return &projapp.MergePendingError{Project: project, Number: number, Err: refused}
+	case status == http.StatusBadGateway && refused.Code == "gate_not_configured":
+		return &projapp.GateNotConfiguredError{Err: refused}
 	}
 	return &projapp.OperatorUnreachableError{Err: refused}
 }

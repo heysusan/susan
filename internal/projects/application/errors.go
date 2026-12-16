@@ -316,6 +316,14 @@ func (*MergePendingError) Error() string {
 }
 func (e *MergePendingError) Unwrap() error { return e.Err }
 
+// GateNotConfiguredError means the operator has no token of the gate account for a gated project: nothing is merged.
+type GateNotConfiguredError struct{ Err error }
+
+func (*GateNotConfiguredError) Error() string {
+	return "The gate account is not configured in the operator: nothing is merged."
+}
+func (e *GateNotConfiguredError) Unwrap() error { return e.Err }
+
 // ReviewNotFoundError means the item has no change, no project, or its change has no EGM review record.
 type ReviewNotFoundError struct{ Item domain.ItemID }
 
