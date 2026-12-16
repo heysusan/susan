@@ -520,3 +520,69 @@ func TestCombineFactsKeepsStoppedForBudget(t *testing.T) {
 		t.Errorf("Confirmed = false, want true")
 	}
 }
+
+func TestForgeFactsGated(t *testing.T) {
+	gated := func(project string) bool { return project == "p" }
+	item := func(t *testing.T, r *forgeRig) *domain.Item {
+		t.Helper()
+		it, found, err := r.store.Items().Find(context.Background(), "csv")
+		if err != nil || !found {
+			t.Fatalf("item csv: found %v, error %v", found, err)
+		}
+		return it
+	}
+	facts := func(t *testing.T, r *forgeRig, g func(string) bool) domain.Evidence {
+		t.Helper()
+		e, err := application.ForgeFacts{Sync: r.sync, Gated: g}.Facts(context.Background(), item(t, r))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+
+	t.Run("an open pull request of a gated project gives no PROpen", func(t *testing.T) {
+		r, _ := branchRig(t)
+		r.forge.set(prOf(7, "test/smoke", true, false, application.CIPassed))
+		r.refresh(t)
+		if e := facts(t, r, gated); e.PROpen || e.PRMerged {
+			t.Fatalf("evidence: %+v", e)
+		}
+	})
+
+	t.Run("a merged pull request of a gated project gives no PRMerged", func(t *testing.T) {
+		r, _ := branchRig(t)
+		r.forge.set(prOf(7, "test/smoke", true, false, application.CIPassed))
+		r.refresh(t)
+		r.forge.set(prOf(7, "test/smoke", false, true, application.CIPassed))
+		r.refresh(t)
+		if e := facts(t, r, gated); e.PROpen || e.PRMerged {
+			t.Fatalf("evidence: %+v", e)
+		}
+	})
+
+	t.Run("a merged branch of a gated project still gives BranchMerged", func(t *testing.T) {
+		r, forge := branchRig(t)
+		forge.branch("test/smoke", "b1", 2)
+		r.refresh(t)
+		forge.branch("main", "m2", 0)
+		forge.branch("test/smoke", "b1", 0)
+		r.refresh(t)
+		if e := facts(t, r, gated); !e.BranchMerged {
+			t.Fatalf("evidence: %+v", e)
+		}
+	})
+
+	t.Run("a project that is not gated reads its pull requests as before", func(t *testing.T) {
+		r, _ := branchRig(t)
+		r.forge.set(prOf(7, "test/smoke", true, false, application.CIPassed))
+		r.refresh(t)
+		if e := facts(t, r, func(string) bool { return false }); !e.PROpen {
+			t.Fatalf("open: %+v", e)
+		}
+		r.forge.set(prOf(7, "test/smoke", false, true, application.CIPassed))
+		r.refresh(t)
+		if e := facts(t, r, nil); !e.PRMerged {
+			t.Fatalf("merged: %+v", e)
+		}
+	})
+}

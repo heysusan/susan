@@ -351,6 +351,8 @@ type ForgeFacts struct {
 	// Branch is the branch an item is worked on; nil means the build branches of its change (domain.ChangeBranches:
 	// <type>/<name> or feat/<change>, then change/<change>), then <change>.
 	Branch func(*domain.Item) string
+	// Gated says whether a project merges through the gate: its pull requests then play no part in its status; nil gates none.
+	Gated func(project string) bool
 }
 
 // BuildBranch is the build branch of an item on the forge: its name, the default branch of its repository, how many commits
@@ -379,6 +381,9 @@ func (f ForgeFacts) Facts(_ context.Context, item *domain.Item) (domain.Evidence
 	}
 	var e domain.Evidence
 	for _, b := range branches {
+		if f.Gated != nil && f.Gated(item.Project()) {
+			break
+		}
 		if pr, ok := f.Sync.ByBranch(repository, b); ok {
 			e.PROpen, e.PRMerged = pr.Open, pr.Merged
 			break
