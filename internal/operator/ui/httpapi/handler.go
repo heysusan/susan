@@ -614,6 +614,7 @@ func (h *handler) problemOf(err error) (int, problem) {
 		forgeRefused *application.ForgeRefusedError
 		forgeDown    *application.ForgeUnavailableError
 		pending      *application.MergePendingError
+		gateMissing  *application.GateNotConfiguredError
 		exhausted    *application.BudgetExhaustedError
 		unreadable   *application.BudgetUnreadableError
 		invalidCap   *domain.InvalidCapError
@@ -657,6 +658,10 @@ func (h *handler) problemOf(err error) (int, problem) {
 	case errors.As(err, &pending):
 		status, code = http.StatusBadGateway, "merge_pending"
 		title, hint = "La forge n'a pas fini de calculer la demande de fusion", "Rien n'a été fusionné : la forge n'a confirmé ni la tête ni la possibilité de fusionner en 60 secondes. Relancez la fusion dans un instant."
+	case errors.As(err, &gateMissing):
+		status, code = http.StatusBadGateway, "gate_not_configured"
+		title, hint = "Le compte de porte de la forge n'est pas configuré", "Rien n'a été envoyé à la forge : ce projet passe par le compte de porte, dont l'opérateur n'a pas de jeton. Déposez le jeton du compte de porte dans le secret de l'opérateur, puis réessayez."
+		h.opts.Log.Error("the gate account token is not configured", "cause", rootCause(err))
 	case errors.As(err, &forgeRefused):
 		status, code = http.StatusBadGateway, "forge_refused"
 		title, hint = "La forge a refusé la fusion", "Rien n'a été fusionné. Vérifiez dans les réglages du dépôt que la fusion en avance rapide (fast-forward) est permise, et les droits du compte de forge du projet."

@@ -298,3 +298,57 @@ func TestMergePendingRoute(t *testing.T) {
 		}
 	})
 }
+
+// Scenario « Gate token missing » of branch-merge, through the three routes of the operator.
+func TestGateNotConfiguredRoute(t *testing.T) {
+	for _, c := range []struct {
+		name      string
+		gateToken func(context.Context) (string, error)
+	}{
+		{"without a gate token, each route of a gated project gives 502 gate_not_configured and no forge call", nil},
+		{"with a gate token file missing, each route of a gated project gives 502 gate_not_configured and no forge call", func(context.Context) (string, error) {
+			return "", &application.GateTokenMissingError{Path: "/run/nexus/gate/token"}
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := &routeForge{headBranch: "feat/export-csv"}
+			service := &application.Service{
+				Forge:        f,
+				Tokens:       routeTokens{},
+				Projects:     &memProjectSource{projects: []application.ProjectRepository{{Name: "proj-a", Repository: "susan/proj-a"}}},
+				Clock:        func() time.Time { return t0 },
+				Sleep:        func(context.Context, time.Duration) error { return nil },
+				GateToken:    c.gateToken,
+				GateProjects: []domain.ProjectID{"proj-a"},
+			}
+			h := httpapi.NewHandler(memOperator(), httpapi.BearerToken("run-token"), httpapi.Options{
+				Clock:  func() time.Time { return t0 },
+				Merges: service,
+			})
+
+			for name, rec := range map[string]*httptest.ResponseRecorder{
+				"state": mergeCall(h, http.MethodGet, "/v1/projects/proj-a/merge-requests/state?branch=feat/export-csv&commit=abc123", ""),
+				"open":  mergeCall(h, http.MethodPost, "/v1/projects/proj-a/merge-requests", `{"branch":"feat/export-csv"}`),
+				"merge": mergeCall(h, http.MethodPost, "/v1/projects/proj-a/merge-requests/7/merge", `{"commit":"abc123"}`),
+			} {
+				if rec.Code != http.StatusBadGateway {
+					t.Errorf("%s: status = %d, want 502: %s", name, rec.Code, rec.Body)
+					continue
+				}
+				got := decodeMergeError(t, rec)
+				if got.Error.Code != "gate_not_configured" {
+					t.Errorf("%s: code = %q, want gate_not_configured", name, got.Error.Code)
+				}
+				if got.Error.Title == "" || got.Error.Hint == "" {
+					t.Errorf("%s: error = %+v, want a title and a hint", name, got.Error)
+				}
+				if strings.Contains(rec.Body.String(), "/run/nexus/gate/token") {
+					t.Errorf("%s: the answer holds the path of the token file: %s", name, rec.Body)
+				}
+			}
+			if f.calls != 0 {
+				t.Errorf("the forge received %d calls, want none", f.calls)
+			}
+		})
+	}
+}
