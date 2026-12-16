@@ -158,7 +158,7 @@ func (e *Executor) startWorkspace(ctx context.Context, spec application.StartSpe
 		// the workspace container, which no other container shares.
 		value := func(k string) string { v, _ := spec.Inputs.Value(k); return v }
 		wsEnv = append(wsEnv, "PUSH_ISOLATED=1", "PUSH_BRANCH="+value("branch"), "PUSH_EXPECTED_HEAD="+value("expected_head"),
-			"PUSH_BASE="+value("base"), "PUSH_REPORT_FILE=/tmp/nexus-push-report")
+			"PUSH_BASE="+value("base"), "PUSH_REPORT_FILE="+pushReportFile)
 	}
 	created, err := e.create(ctx, ws, map[string]any{
 		"Image":      e.cfg.Image,

@@ -88,3 +88,27 @@ func TestTheRelayRefusesWhatTheRunMayNotRun(t *testing.T) {
 		}
 	}
 }
+
+// Spec branch-merge, « Integrity of the verified commit »: the agent cannot exec into the workspace container, which runs
+// the push and holds its report; the relay targets only the container of a service (docker.ServiceName).
+func TestNoExecIntoThePush(t *testing.T) {
+	engine, endpoint := relayFor(t)
+	for _, service := range []string{"tools", "workspace", "-workspace", "nexus-run-run-7-workspace"} {
+		call := podexec.OperatorCall(endpoint, "run-7", "token-of-run-7", service)
+		_, _ = call(context.Background(), podexec.Command("/state/work", "/tmp/nexus-exec-1.pid", []string{"psql"}), podexec.Streams{Out: &bytes.Buffer{}, Err: &bytes.Buffer{}})
+	}
+	var targets []string
+	for _, call := range engine.seen() {
+		if name, ok := strings.CutSuffix(strings.TrimPrefix(strings.TrimSuffix(call, "?"), "POST /containers/"), "/exec"); ok && strings.HasPrefix(call, "POST /containers/") {
+			targets = append(targets, name)
+		}
+	}
+	if len(targets) == 0 {
+		t.Fatal("no exec reached the engine: the declared program of the service tools did not run")
+	}
+	for _, name := range targets {
+		if name == docker.WorkspaceName("run-7") || name != docker.ServiceName("run-7", "tools") {
+			t.Errorf("an exec targets %s; only %s may be targeted", name, docker.ServiceName("run-7", "tools"))
+		}
+	}
+}

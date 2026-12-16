@@ -284,9 +284,16 @@ func (e *fakeEngine) serve(w http.ResponseWriter, r *http.Request) {
 		binary.BigEndian.PutUint32(frame[4:], uint32(len(c.Logs)))
 		_, _ = w.Write(append(frame, c.Logs...))
 	case r.Method == http.MethodGet && action == "archive":
-		// The folder asked, with a Dockerfile, under its base name, as the engine gives it.
 		base := filepath.Base(r.URL.Query().Get("path"))
 		tw := tar.NewWriter(w)
+		if content, isFile := c.Files[r.URL.Query().Get("path")]; isFile {
+			// A file the container holds, alone under its base name, as the engine gives it.
+			_ = tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: base, Mode: 0o644, Size: int64(len(content))})
+			_, _ = io.WriteString(tw, content)
+			_ = tw.Close()
+			return
+		}
+		// The folder asked, with a Dockerfile, under its base name, as the engine gives it.
 		_ = tw.WriteHeader(&tar.Header{Typeflag: tar.TypeDir, Name: base + "/", Mode: 0o755})
 		_ = tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: base + "/Dockerfile", Mode: 0o644, Size: 13})
 		_, _ = io.WriteString(tw, "FROM busybox\n")

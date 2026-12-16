@@ -48,6 +48,64 @@ func TestObserveTellsWhatBecameOfTheContainer(t *testing.T) {
 	}
 }
 
+// Spec branch-merge, « Integrity of the verified commit »: on the docker engine, the push report of a merge-change run is
+// the file /tmp/nexus-push-report of its workspace container, read once that container has stopped.
+func TestObservePushReport(t *testing.T) {
+	start := func(t *testing.T) (*fakeEngine, *docker.Executor) {
+		t.Helper()
+		engine := newEngine(t)
+		exec := workspaceExecutor(t, engine.socket, "")
+		spec := stackRun("run-9")
+		spec.Workflow = "merge-change"
+		spec.Inputs = domain.NewInputs(map[string]string{"branch": "change/export-csv", "expected_head": "m1", "base": "b1"})
+		if err := exec.Start(context.Background(), spec); err != nil {
+			t.Fatal(err)
+		}
+		return engine, exec
+	}
+
+	t.Run("a stopped workspace container whose archive holds the report gives that push", func(t *testing.T) {
+		engine, exec := start(t)
+		engine.set(docker.WorkspaceName("run-9"), func(c *container) {
+			c.Files["/tmp/nexus-push-report"] = "pushed\tchange/export-csv\tm1\t"
+		})
+		engine.exit(docker.ContainerName("run-9"), 0)
+		engine.exit(docker.WorkspaceName("run-9"), 0)
+
+		got, err := exec.Observe(context.Background(), "susan", "run-9")
+		want := domain.Push{Status: domain.PushPushed, Branch: "change/export-csv", Commit: "m1"}
+		if err != nil || got.Phase != application.WorkloadSucceeded || got.Push == nil || *got.Push != want {
+			t.Errorf("got %+v, push %+v, err %v; want succeeded with push %+v", got, got.Push, err, want)
+		}
+	})
+
+	t.Run("a workspace container that is gone gives no push", func(t *testing.T) {
+		engine, exec := start(t)
+		engine.exit(docker.ContainerName("run-9"), 0)
+		engine.mu.Lock()
+		delete(engine.containers, docker.WorkspaceName("run-9"))
+		engine.mu.Unlock()
+
+		got, err := exec.Observe(context.Background(), "susan", "run-9")
+		if err != nil || got.Phase != application.WorkloadSucceeded || got.Push != nil {
+			t.Errorf("got %+v, push %+v, err %v; want succeeded with no push", got, got.Push, err)
+		}
+	})
+
+	t.Run("an agent container that exited while the workspace container still runs gives an active workload with no push", func(t *testing.T) {
+		engine, exec := start(t)
+		engine.set(docker.WorkspaceName("run-9"), func(c *container) {
+			c.Files["/tmp/nexus-push-report"] = "pushed\tchange/export-csv\tm1\t" // written early: the push is not over
+		})
+		engine.exit(docker.ContainerName("run-9"), 0)
+
+		got, err := exec.Observe(context.Background(), "susan", "run-9")
+		if err != nil || got.Phase != application.WorkloadActive || got.Push != nil {
+			t.Errorf("got %+v, push %+v, err %v; want active with no push", got, got.Push, err)
+		}
+	})
+}
+
 // clock is the time of the operator, which the test moves forward.
 type clock struct{ now time.Time }
 
