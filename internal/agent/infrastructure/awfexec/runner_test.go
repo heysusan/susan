@@ -156,12 +156,27 @@ func TestTerminateReachesTheChildrenOfAwf(t *testing.T) {
 
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		if err := syscall.Kill(pid, 0); err != nil {
-			return // le fils n'existe plus
+		if !alive(pid) {
+			return // le fils est mort
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
 	t.Fatal("le processus fils d'awf a survécu à l'arrêt")
+}
+
+// alive dit si le processus pid tourne encore. Un zombie est mort : dans un conteneur dont le processus 1 ne récupère pas
+// les orphelins (nexus-agent dans le pod d'un run), le fils tué d'awf reste zombie, et kill(pid, 0) réussit encore sur lui.
+func alive(pid int) bool {
+	if err := syscall.Kill(pid, 0); err != nil {
+		return false
+	}
+	raw, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if err != nil {
+		return true // ponytail: sans /proc (macOS), seul kill(pid, 0) répond
+	}
+	// L'état suit la parenthèse qui ferme le nom de la commande : « pid (nom) Z ... ».
+	i := strings.LastIndexByte(string(raw), ')')
+	return i < 0 || i+2 >= len(raw) || raw[i+2] != 'Z'
 }
 
 func TestAResumeRunsAwfResumeFromTheStepWithTheAnswerAsInput(t *testing.T) {

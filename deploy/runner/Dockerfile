@@ -57,8 +57,9 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/nexus-exec ./cmd/n
 
 FROM debian:stable-slim
 # git pour le clone et la remise du dépôt, jq pour les scripts du pack ; ca-certificates pour un dépôt en HTTPS ; procps pour
-# `ps`, que Stryker lance pour arrêter ses processus de test (sans lui, `spawn ps ENOENT` fait échouer la revue).
-RUN apt-get update && apt-get install -y --no-install-recommends git jq ca-certificates procps && rm -rf /var/lib/apt/lists/*
+# `ps`, que Stryker lance pour arrêter ses processus de test (sans lui, `spawn ps ENOENT` fait échouer la revue) ; wget pour
+# les tests de internal/deploychart, qui lancent la sonde de vie du runner Forgejo (files/runner-liveness.sh) comme sur dind.
+RUN apt-get update && apt-get install -y --no-install-recommends git jq ca-certificates procps wget && rm -rf /var/lib/apt/lists/*
 COPY --from=awf /out/awf /usr/local/bin/awf
 COPY --from=build /out/nexus-collector /usr/local/bin/nexus-collector
 COPY --from=build /out/nexus-agent /usr/local/bin/nexus-agent

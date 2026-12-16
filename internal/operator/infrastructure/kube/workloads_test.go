@@ -236,6 +236,18 @@ func TestARunWhoseAgentRunsIsActive(t *testing.T) {
 	}
 }
 
+func TestAnActiveRunCarriesTheStartOfItsAgent(t *testing.T) {
+	started := metav1.NewTime(time.Date(2026, 12, 16, 17, 20, 33, 0, time.UTC))
+	pod := startingPod(corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: started}})
+	pod.Status.Phase = corev1.PodRunning
+	got, err := observe(t, interceptor.Funcs{}, job(), pod)
+
+	mustDo(t, err)
+	if got.Phase != application.WorkloadActive || !got.Since.Equal(started.Time) {
+		t.Errorf("got %+v", got)
+	}
+}
+
 func TestARunStuckBeforeItsAgentStartsIsActiveSoThatItsSilenceMakesItLost(t *testing.T) {
 	for _, reason := range []string{"ErrImagePull", "ImagePullBackOff", "CrashLoopBackOff", "CreateContainerConfigError", "InvalidImageName"} {
 		t.Run(reason, func(t *testing.T) {

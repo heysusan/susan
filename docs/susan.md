@@ -88,13 +88,16 @@ Le jeton n'apparaît jamais dans la sortie.
 
 ### Jeton client sur le cluster
 
-Sur le cluster nexus, le jeton client est la clé `token` du Secret `nexus-dashboard-client-token`, dans l'espace de noms de la release. `nexusctl` est l'enveloppe de `kubectl` pour le cluster nexus :
+Sur le cluster nexus, le jeton client est la clé `token` du Secret `nexus-dashboard-client-token`, dans l'espace de noms de la release (`nexus-system`). `nexusctl` est l'enveloppe de `kubectl` pour le cluster nexus ; la lecture d'un Secret demande un accès ouvert par `nexusadm grant request` avec `--allow-sensitive` :
 
 ```sh
-nexusctl get secret nexus-dashboard-client-token -n <espace de noms de la release> -o jsonpath='{.data.token}' | base64 -d
+nexusadm grant request client-token --rule 'nexus-system:secrets/nexus-dashboard-client-token:get' --allow-sensitive --duration 15m --holder <nom> --reason "Lire le jeton client de susan"
+nexusctl --nexusconfig client-token -n nexus-system get secret nexus-dashboard-client-token -o jsonpath='{.data.token}' | base64 -d
 ```
 
-Placez la valeur dans `SUSAN_TOKEN`, ou dans la clé `token` d'un `susan/config.json` en mode `0600`, avec l'adresse de l'Ingress du tableau de bord dans `SUSAN_ENDPOINT` ou la clé `endpoint`.
+Placez la valeur dans `SUSAN_TOKEN`, ou dans la clé `token` d'un `susan/config.json` en mode `0600`, avec `https://dashboard.nexus.kube.home` dans `SUSAN_ENDPOINT` ou la clé `endpoint`.
+
+Le tableau de bord du cluster se trouve derrière la connexion Forgejo (oauth2-proxy). Celle-ci laisse passer sans session `POST /api/runs` et les routes du relais, que le tableau de bord n'ouvre qu'au jeton client ; toutes les autres routes, `GET /api/runs` compris, demandent la connexion. Ce passage repose sur l'option `preserveRequestMethod` du forwardAuth de Traefik (version 3.4 ou plus). Pour le vérifier, envoyez `curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'Content-Type: application/json' -d '{"project":"x","workflow":"y"}' https://dashboard.nexus.kube.home/api/runs` : le tableau de bord répond `401` sans jeton. Une réponse `302` signale que la connexion intercepte encore la demande : `susan` échoue alors. Le détail est dans la section « Single sign-on » du README du chart `deploy/helm/nexus-factory`.
 
 ### Rotation du jeton client
 
@@ -113,7 +116,7 @@ Le jeton client est partagé par tous les postes. Qui le lit (fichier de `susan`
 
 ## Routes du tableau de bord sans jeton
 
-Le jeton client protège seulement `POST /api/runs` et le relais. Les routes appelées par la PWA restent sans authentification, `POST /api/items` et `POST /api/items/{id}/runs` compris : un hôte qui joint le tableau de bord peut créer un item et démarrer un run par ces routes sans jeton. L'édition Solo n'écoute que sur `127.0.0.1` ; sur le cluster, l'Ingress du tableau de bord n'est joignable que depuis le réseau du homelab.
+Le jeton client protège seulement `POST /api/runs` et le relais. Les routes appelées par la PWA restent sans authentification, `POST /api/items` et `POST /api/items/{id}/runs` compris : un hôte qui joint le tableau de bord peut créer un item et démarrer un run par ces routes sans jeton. L'édition Solo n'écoute que sur `127.0.0.1`. Sur le cluster, l'Ingress du tableau de bord n'est joignable que depuis le réseau du homelab, et ces routes demandent en plus la connexion Forgejo ; seules `POST /api/runs` et les routes du relais passent sans elle, avec le jeton client.
 
 ## Codes de sortie
 
