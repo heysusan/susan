@@ -78,9 +78,12 @@ services:
       # Forge that the operator merges pull requests on; empty without FORGEJO_URL, and the merge routes answer 502.
       NEXUS_OPERATOR_FORGE_URL: ${FORGEJO_URL:-}
       # Gated projects, comma-separated: the gate account nexus-gate is the only path to their main (README, « The
-      # gate »). Its token is read in NEXUS_CREDENTIALS_DIR/nexus-gate-token; empty without NEXUS_CREDENTIALS_DIR.
+      # gate »).
       NEXUS_OPERATOR_GATE_PROJECTS: ${NEXUS_GATE_PROJECTS:-}
+      # The gate account reads its token in NEXUS_CREDENTIALS_DIR/nexus-gate-token; the operator sets the protection of
+      # main with the admin token of the forge, in NEXUS_CREDENTIALS_DIR/forge-admin-token.
       NEXUS_OPERATOR_GATE_TOKEN_FILE: ${NEXUS_CREDENTIALS_DIR:+/credentials/nexus-gate-token}
+      NEXUS_OPERATOR_FORGE_ADMIN_TOKEN_FILE: ${NEXUS_CREDENTIALS_DIR:+/credentials/forge-admin-token}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - keys:/keys:ro
