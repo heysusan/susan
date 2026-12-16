@@ -53,6 +53,12 @@ spec:
             - --cookie-expire=8h
             - --skip-provider-button=true
             - --set-xauthrequest=true # X-Auth-Request-User and -Email on the 202: the author of a commit the dashboard asks for
+            # The routes of the susan command, which the dashboard opens to the client token only: the sign-in would answer
+            # its Bearer token with a redirect to Forgejo. The method needs preserveRequestMethod on the Middleware: GET /api/runs,
+            # the run list of the pages, keeps the sign-in. The path is matched without its query string; no dot nor
+            # percent sign, so that no dot segment leaves /api/operator/v1/.
+            - --skip-auth-route=POST=^/api/runs$
+            - --skip-auth-route=^/api/operator/v1/[A-Za-z0-9/_-]+$
           env:
             - name: OAUTH2_PROXY_CLIENT_ID
               valueFrom: { secretKeyRef: { name: oauth2-proxy, key: client-id } }
@@ -88,6 +94,8 @@ spec:
   forwardAuth:
     address: http://oauth2-proxy.{{ $ns }}.svc:4180/
     trustForwardHeader: false
+    # oauth2-proxy matches its --skip-auth-route on the method of this call, which is GET without this option (Traefik 3.4 or later).
+    preserveRequestMethod: true
     # Copied from the answer of oauth2-proxy over any header of the same name the browser sent.
     authResponseHeaders: [X-Auth-Request-User, X-Auth-Request-Email]
     addAuthCookiesToResponse: [_oauth2_proxy, _oauth2_proxy_0, _oauth2_proxy_1, _oauth2_proxy_2]

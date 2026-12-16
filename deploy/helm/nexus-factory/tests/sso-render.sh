@@ -110,6 +110,10 @@ section_oauth2_proxy() {
     '"--set-xauthrequest=true" in args("oauth2-proxy") and all(d["spec"]["forwardAuth"].get("authResponseHeaders") == ["X-Auth-Request-User", "X-Auth-Request-Email"] for d in find("Middleware", "dashboard-auth"))'
   check "dashboard and operator get the same runner-flow image of the release" nexus \
     'env("nexus-dashboard", "NEXUS_DASHBOARD_RUNNER_IMAGE") == env("nexus-operator", "NEXUS_OPERATOR_RUNNER_IMAGE") and env("nexus-operator", "NEXUS_OPERATOR_RUNNER_IMAGE")[0].startswith("localhost:32000/nexus/nexus-runner-flow:")'
+  check "oauth2-proxy skips the sign-in for the client token routes only" nexus \
+    '[a for a in args("oauth2-proxy") if a.startswith("--skip-auth-route")] == ["--skip-auth-route=POST=^/api/runs$", "--skip-auth-route=^/api/operator/v1/[A-Za-z0-9/_-]+$"]'
+  check "Middleware dashboard-auth forwards the method of the request" nexus \
+    'find("Middleware", "dashboard-auth") and all(d["spec"]["forwardAuth"].get("preserveRequestMethod") is True for d in find("Middleware", "dashboard-auth"))'
   check "dashboard sets NEXUS_DASHBOARD_SSO to true" nexus 'env("nexus-dashboard", "NEXUS_DASHBOARD_SSO") == ["true"]'
   check "dashboard Ingress carries the dashboard-auth Middleware" nexus \
     'find("Ingress", "nexus-dashboard") and all((d["metadata"].get("annotations") or {}).get("traefik.ingress.kubernetes.io/router.middlewares") == "nexus-system-dashboard-auth@kubernetescrd" for d in find("Ingress", "nexus-dashboard"))'

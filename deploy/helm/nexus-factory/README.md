@@ -143,6 +143,23 @@ With `sso.enabled` (true in `values-nexus.yaml`), people sign in to the dashboar
 
 The render fails when `ingress.className` is neither `public` nor `traefik`, since the Middleware works under Traefik only. The browser reaches Forgejo at `https://forgejo.nexus.kube.home`; `oauth2-proxy` calls its token, userinfo and keys endpoints at `http://forgejo.nexus-forge.svc:3000`, inside the cluster. The operator calls the dashboard through its Service, outside the Middleware; run pods do not reach it (their egress opens the operator port only). With `dashboard.networkPolicy.enabled` (on in `values-nexus.yaml`), the NetworkPolicy `nexus-dashboard` admits on port 8090 the pods of `dashboard.networkPolicy.ingressNamespace` (`ingress`, where MicroK8s runs Traefik) and the operator, and refuses every other pod of the cluster, which would otherwise skip the Middleware. The kubelet is not subject to it: probes and port-forwards keep working. `deploy/smoke-test.sh` reaches it through a port-forward (variable `NEXUS_ACCESS`, see the header of the script).
 
+#### Routes of the `susan` command
+
+The `susan` command presents the client token in an `Authorization: Bearer` header, which the sign-in does not accept. `oauth2-proxy` passes two route families with no session (`--skip-auth-route`), and the dashboard requires the client token on both:
+
+| Route | Matched by `oauth2-proxy` |
+|---|---|
+| `POST /api/runs` | `POST=^/api/runs$`; `GET /api/runs`, the run list of the pages, keeps the sign-in |
+| `/api/operator/v1/...`, the relay to the operator | `^/api/operator/v1/[A-Za-z0-9/_-]+$`, any method; a path with a dot or a percent sign keeps the sign-in |
+
+`oauth2-proxy` compares the path without its query string, and the method of the call it receives. Traefik makes that call with `GET` unless the Middleware sets `preserveRequestMethod: true`, an option of Traefik 3.4 and later. On an older Traefik, `POST /api/runs` stays behind the sign-in and `susan submit` fails. After an upgrade of the chart or of MicroK8s, check it from a workstation:
+
+```
+curl -s -o /dev/null -w '%{http_code}\n' -X POST https://dashboard.nexus.kube.home/api/runs
+```
+
+The dashboard answers `401` without a client token. A `302` means that the call still goes through the sign-in.
+
 The access rule lives in Forgejo. The site administrator (the account `forge.user`, `gplanchat` on nexus) creates once:
 
 - the organisation `nexus`, with `+ > New organisation`, visibility private;
