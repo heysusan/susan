@@ -59,10 +59,10 @@ states:
         exit 1
       }
       cfg=$(git show "{{.inputs.base}}:.awf/factory.json") || fail "Le commit {{.inputs.base}} n'a pas de .awf/factory.json : aucune commande de test à lancer."
-      hexagons=$(jq -r '.hexagons|keys[]' <<<"$cfg") || fail "Le .awf/factory.json du commit {{.inputs.base}} ne se lit pas."
+      hexagons=$(printf '%s' "$cfg" | jq -r '.hexagons|keys[]') || fail "Le .awf/factory.json du commit {{.inputs.base}} ne se lit pas."
       for h in $hexagons; do
-        d=$(jq -r --arg h "$h" '.hexagons[$h].deps // empty' <<<"$cfg")
-        t=$(jq -r --arg h "$h" '.hexagons[$h].test // empty' <<<"$cfg")
+        d=$(printf '%s' "$cfg" | jq -r --arg h "$h" '.hexagons[$h].deps // empty')
+        t=$(printf '%s' "$cfg" | jq -r --arg h "$h" '.hexagons[$h].test // empty')
         [ -n "$t" ] || fail "L'hexagone $h n'a pas de commande test dans .awf/factory.json du commit {{.inputs.base}}."
         { [ -z "$d" ] || { echo "$h, deps : $d"; bash -c "$d"; }; } && echo "$h, test : $t" && bash -c "$t" || fail "Échec de l'hexagone $h."
       done

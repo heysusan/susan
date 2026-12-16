@@ -74,7 +74,8 @@ function mergeChange(repo: string, expectedHead: string, base: string) {
   const r = spawnSync('awf', ['run', 'merge-change', '--output', 'buffered', '--input', 'branch=change/x', '--input', `expected_head=${expectedHead}`, '--input', `base=${base}`], {
     cwd: repo,
     encoding: 'utf8',
-    env: { ...process.env, ...GIT_ENV, ...pack.env },
+    // awf runs the steps with $SHELL; the runner image sets none, and awf falls back to /bin/sh (dash there).
+    env: { ...process.env, ...GIT_ENV, ...pack.env, SHELL: '/bin/sh' },
   });
   return { status: r.status, output: `${r.stdout}${r.stderr}`, branch: git(repo, 'rev-parse', 'change/x'), clean: git(repo, 'status', '--porcelain') === '' };
 }
