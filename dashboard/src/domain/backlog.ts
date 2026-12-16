@@ -23,13 +23,15 @@ export interface BacklogItem {
   readonly stoppedForBudget?: boolean;
   /** The last merge run of the item; absent or null without a merge link. */
   readonly lastMerge?: LastMerge | null;
+  /** The project of the item merges through the gate: « Fusionner » takes the place of « Accepter ». */
+  readonly gated?: boolean;
 }
 
 export interface LastMerge {
   readonly run: string;
   readonly branch: string;
-  /** Null while the merge run has no recorded end. */
-  readonly outcome: 'merged' | 'conflict' | 'tests_failed' | 'branch_moved' | 'main_moved' | 'forge_refused' | 'run_failed' | null;
+  /** Null while the merge run has no recorded end; `verified` while the advance of main waits for the forge. */
+  readonly outcome: 'merged' | 'verified' | 'conflict' | 'tests_failed' | 'branch_moved' | 'main_moved' | 'forge_refused' | 'run_failed' | null;
   /** HTTP status of the forge for `forge_refused`; null otherwise. */
   readonly forgeStatus: number | null;
 }

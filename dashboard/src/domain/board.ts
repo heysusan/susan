@@ -101,7 +101,8 @@ export type DisabledReason =
   | 'drafting-branch-left'
   | 'all-tasks-done'
   | 'untyped-name'
-  | 'no-build-branch';
+  | 'no-build-branch'
+  | 'local-writes';
 
 export interface ActionOffer {
   readonly action: BoardAction;
@@ -142,9 +143,14 @@ export function cardOffers(
   page: { readonly localWrites: boolean; readonly repositories?: RepositoryDirectory },
 ): readonly ActionOffer[] {
   const p = item.progress;
-  if (isActive(lastRun) || !page.localWrites || p?.known === false) {
+  if (isActive(lastRun) || p?.known === false || item.lastMerge?.outcome === 'verified') {
     return [];
   }
+  const offers = writableOffers(item, lastRun, p);
+  return page.localWrites ? offers : offers.map((o) => ({ ...o, enabled: false, reason: 'local-writes' }));
+}
+
+function writableOffers(item: BacklogItem, lastRun: LastRun, p: ChangeProgress | null): readonly ActionOffer[] {
   const noProject = item.project === null ? 'no-project' : null;
   switch (columnOf(item, lastRun)) {
     case 'idea':
@@ -153,7 +159,7 @@ export function cardOffers(
       // ponytail: a design card always has a known progress here (no active run, unknown excluded above).
       switch (p === null ? null : designStageOf(p)) {
         case 'draft':
-          return [offer('review', null, 0, false), offer('accept'), offer('revise', null, 0, false)];
+          return [offer('review', null, 0, false), offer(item.gated === true ? 'merge' : 'accept'), offer('revise', null, 0, false)];
         case 'accepted-on-branch':
           return [offer('merge')];
         case 'accepted':

@@ -94,6 +94,9 @@ interface LaneNodes {
 
 /** What the server wrote on `<html>`: whether the page may launch runs, and which project its repository validates. */
 const localWrites = (): boolean => document.documentElement.dataset['localWrites'] === 'true';
+
+// ponytail: the page shows NO_LOCAL_WRITES once and hides the offers disabled with local-writes; show them disabled when the page tests ask for it.
+const writable = (o: ActionOffer): boolean => o.reason !== 'local-writes';
 /** The public address of the forge that the server writes on <html>; empty without forge. */
 const forgeUrl = (): string => document.documentElement.dataset['forgeUrl'] ?? '';
 
@@ -468,7 +471,7 @@ export class BoardPageElement extends ReactiveElement<Page> {
       if (id !== null && card === undefined) this.leavePanel();
       return;
     }
-    const offers = cardOffers(card.item, card.lastRun, { localWrites: localWrites(), repositories: this.edits.repositories }).map((o) => o.action);
+    const offers = cardOffers(card.item, card.lastRun, { localWrites: localWrites(), repositories: this.edits.repositories }).filter(writable).map((o) => o.action);
     const { item, lastRun } = card;
     const handlers = {
       close: () => this.closeDiscussion(),
@@ -732,7 +735,7 @@ export class BoardPageElement extends ReactiveElement<Page> {
     message: string | undefined,
   ): Node[] {
     const page = { localWrites: localWrites(), repositories: this.edits.repositories };
-    const offers = cardOffers(item, lastRun, page);
+    const offers = cardOffers(item, lastRun, page).filter(writable);
     const p = item.progress;
     const repository = item.repository ?? projectLabel(item.project, this.edits.repositories) ?? 'Sans projet';
     const m = item.milestone;

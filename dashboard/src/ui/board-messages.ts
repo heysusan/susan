@@ -4,7 +4,7 @@ import type { CancelOutcome } from '../application/run-control';
 import type { BacklogItem, LastMerge } from '../domain/backlog';
 import { WORKFLOW_OF, type ActionOffer, type BoardAction, type Column, type DisabledReason, type RunAction } from '../domain/board';
 import { formatEuros, formatTokens } from '../domain/costs';
-import { UNTYPED_NAME } from './backlog-messages';
+import { NO_LOCAL_WRITES, UNTYPED_NAME } from './backlog-messages';
 import type { RunCause, RunProgress } from '../domain/kanban';
 import { ACTION, actionLabel, STATUS } from './labels';
 
@@ -36,6 +36,8 @@ export function disabledReason(reason: DisabledReason, offer: ActionOffer, item:
       return `La branche ${branch(item)} existe encore alors que l'acceptation est sur main. Si elle porte une mise à jour des spécifications, fusionnez-la sur la forge ; supprimez-la ensuite, puis cliquez de nouveau sur « ${actionLabel(offer.action)} ».`;
     case 'untyped-name':
       return UNTYPED_NAME;
+    case 'local-writes':
+      return NO_LOCAL_WRITES;
     case 'no-build-branch':
       return `La branche de build du change n'apparaît pas encore sur la forge : « ${actionLabel('merge')} » n'a pas de branche à fusionner. Rechargez la page dans un instant ; si la branche manque toujours, relancez l'application du change.`;
     case 'all-tasks-done': {

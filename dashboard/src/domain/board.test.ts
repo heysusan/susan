@@ -212,8 +212,12 @@ describe('cardOffers', () => {
       expect(cardOffers(item({ runs: ['r1'], progress: known({ draftingBranch: true }) }), run, local)).toEqual([]);
     });
 
-    it('offers no review at the draft stage without local writes (Offers before the acceptance)', () => {
-      expect(cardOffers(item({ progress: known({ draftingBranch: true }) }), none, { localWrites: false })).toEqual([]);
+    it('disables the offers of the draft stage with local-writes without local writes (Without local writes)', () => {
+      expect(cardOffers(item({ progress: known({ draftingBranch: true }) }), none, { localWrites: false })).toEqual([
+        offer({ action: 'review', primary: false, enabled: false, reason: 'local-writes' }),
+        offer({ action: 'accept', enabled: false, reason: 'local-writes' }),
+        offer({ action: 'revise', primary: false, enabled: false, reason: 'local-writes' }),
+      ]);
     });
 
     it('offers confirm once accepted (Accepted on main)', () => {
@@ -297,9 +301,11 @@ describe('cardOffers', () => {
       expect(cardOffers(item({ status: 'awaiting-answer', runs: ['r1'], progress: accepted() }), running, local)).toEqual([]);
     });
 
-    it('offers nothing in awaiting-answer without local writes (Ingress without the sign-in)', () => {
+    it('disables answer with local-writes in awaiting-answer without local writes (Without local writes)', () => {
       const page = { localWrites: false };
-      expect(cardOffers(item({ status: 'awaiting-answer', runs: ['r1'], progress: accepted() }), completed, page)).toEqual([]);
+      expect(cardOffers(item({ status: 'awaiting-answer', runs: ['r1'], progress: accepted() }), completed, page)).toEqual([
+        offer({ action: 'answer', enabled: false, reason: 'local-writes' }),
+      ]);
     });
 
     it('offers no launching action in in-review (Offers after the acceptance)', () => {
@@ -415,6 +421,9 @@ describe('cardOffers', () => {
     item({ status: 'in-progress', progress: known({ accepted: 'main', tasks: { done: 12, total: 12 }, changeBranch: 'change/export-csv' }) }),
     item({ status: 'in-review', lastMerge: null, progress: known({ accepted: 'main', tasks: { done: 12, total: 12 }, changeBranch: 'change/export-csv' }) }),
     item({ status: 'done', progress: known({ accepted: 'main', tasks: { done: 12, total: 12 }, archived: 'branch' }) }),
+    item({ gated: true, progress: known({ draftingBranch: true }) }),
+    item({ gated: true, status: 'in-progress', progress: known({ accepted: 'main', tasks: { done: 12, total: 12 }, changeBranch: 'change/export-csv' }) }),
+    item({ gated: true, status: 'in-review', progress: known({ accepted: 'main', tasks: { done: 12, total: 12 }, changeBranch: 'change/export-csv' }) }),
   ];
 
   it.each([launched, running, pending])('offers nothing while the run is active (Active run)', (run) => {
@@ -423,15 +432,166 @@ describe('cardOffers', () => {
     }
   });
 
-  it('offers nothing without local writes', () => {
+  it('disables every offer with local-writes without local writes (Without local writes)', () => {
     for (const card of cards) {
-      expect(cardOffers(card, completed, { localWrites: false })).toEqual([]);
+      const offered = cardOffers(card, completed, local);
+      const disabled = cardOffers(card, completed, { localWrites: false });
+      expect(disabled.map((o) => [o.action, o.primary])).toEqual(offered.map((o) => [o.action, o.primary]));
+      for (const o of disabled) {
+        expect([o.enabled, o.reason]).toEqual([false, 'local-writes']);
+      }
+    }
+  });
+
+  it('offers nothing without local writes while the run is active (Active run)', () => {
+    for (const card of cards) {
+      expect(cardOffers({ ...card, runs: ['r1'] }, running, { localWrites: false })).toEqual([]);
     }
   });
 
   it('marks one offer at most as primary', () => {
     for (const card of cards) {
       expect(cardOffers(card, completed, local).filter((o) => o.primary).length).toBeLessThanOrEqual(1);
+    }
+  });
+});
+
+describe('cardOffers of the gate', () => {
+  type Outcome = NonNullable<BacklogItem['lastMerge']>['outcome'] | 'verified';
+  const merge = (outcome: Outcome, branch = 'change/export-csv') =>
+    ({ run: 'm1', branch, outcome, commit: 'c0ffee1', forgeStatus: outcome === 'forge_refused' ? 405 : null }) as unknown as BacklogItem['lastMerge'];
+  const accepted = (over: Partial<Extract<ChangeProgress, { known: true }>> = {}) =>
+    known({ accepted: 'main', changeBranch: 'change/export-csv', ...over });
+  const all = { done: 12, total: 12 };
+
+  // One row per row of the tables of « Actions before the acceptance », « Actions after the acceptance »
+  // and « Actions of a delivered change », for a project that is not gated and for a gated project.
+  const rows: [string, Partial<BacklogItem>, LastRun, ActionOffer[]][] = [
+    ['Idée', { change: 'feat-export-csv' }, none, [offer({ action: 'draft' })]],
+    [
+      'Brouillon of a project that is not gated',
+      { gated: false, progress: known({ draftingBranch: true }) },
+      none,
+      [offer({ action: 'review', primary: false }), offer({ action: 'accept' }), offer({ action: 'revise', primary: false })],
+    ],
+    [
+      'Brouillon of a gated project',
+      { gated: true, progress: known({ draftingBranch: true }) },
+      none,
+      [offer({ action: 'review', primary: false }), offer({ action: 'merge' }), offer({ action: 'revise', primary: false })],
+    ],
+    ['Acceptation à fusionner', { gated: false, progress: known({ draftingBranch: true, accepted: 'branch' }) }, none, [offer({ action: 'merge' })]],
+    ['Accepté', { progress: known({ accepted: 'main' }) }, none, [offer({ action: 'confirm' })]],
+    ['Prêt', { status: 'ready', progress: accepted({ changeBranch: null }) }, none, [offer({ action: 'apply' })]],
+    ['En cours', { status: 'in-progress', runs: ['r1'], progress: accepted({ tasks: { done: 5, total: 12 } }) }, completed, [offer({ action: 'apply' })]],
+    ['Pull request à ouvrir', { status: 'in-progress', runs: ['r1'], progress: accepted({ tasks: all }) }, completed, [offer({ action: 'merge' })]],
+    ['Pull request à ouvrir of a gated project', { gated: true, status: 'in-progress', runs: ['r1'], progress: accepted({ tasks: all }) }, completed, [offer({ action: 'merge' })]],
+    ['En attente de votre réponse', { status: 'awaiting-answer', runs: ['r1'], progress: accepted() }, completed, [offer({ action: 'answer' })]],
+    ['À relire, every task done', { status: 'in-review', runs: ['r1'], progress: accepted({ tasks: all }) }, completed, [offer({ action: 'merge' })]],
+    ['À relire of a gated project, every task done', { gated: true, status: 'in-review', runs: ['r1'], progress: accepted({ tasks: all }) }, completed, [offer({ action: 'merge' })]],
+    [
+      'Livré, archive none',
+      { status: 'done', runs: ['r1'], progress: accepted({ tasks: all }) },
+      completed,
+      [offer({ action: 'sync', primary: false }), offer({ action: 'archive' })],
+    ],
+    ['Livré, archive branch', { status: 'done', runs: ['r1'], progress: accepted({ tasks: all, archived: 'branch' }) }, completed, [offer({ action: 'merge' })]],
+    ['Livré, archive main', { status: 'done', runs: ['r1'], progress: accepted({ tasks: all, archived: 'main' }) }, completed, []],
+  ];
+
+  it.each(rows)('offers exactly the actions of the row %s', (_, over, run, expected) => {
+    expect(cardOffers(item(over), run, local)).toEqual(expected);
+  });
+
+  it('offers merge in place of accept at the draft stage of a gated project (Draft of a gated project)', () => {
+    const actions = cardOffers(item({ gated: true, progress: known({ draftingBranch: true }) }), none, local).map((o) => o.action);
+    expect(actions).toContain('merge');
+    expect(actions).not.toContain('accept');
+  });
+
+  it('offers accept, not merge, at the draft stage of a project that is not gated (Accept a drafted change)', () => {
+    const actions = cardOffers(item({ gated: false, progress: known({ draftingBranch: true }) }), none, local).map((o) => o.action);
+    expect(actions).toContain('accept');
+    expect(actions).not.toContain('merge');
+  });
+
+  it('offers accept at the draft stage of an item that carries no gated field', () => {
+    expect(cardOffers(item({ progress: known({ draftingBranch: true }) }), none, local).map((o) => o.action)).toEqual(['review', 'accept', 'revise']);
+  });
+
+  it('offers merge again at the draft stage of a gated project after main moved (New verification stopped on the tooling paths)', () => {
+    const draft = item({ gated: true, runs: ['m1'], lastMerge: merge('main_moved', 'docs/propose-export-csv'), progress: known({ draftingBranch: true }) });
+    expect(cardOffers(draft, completed, local)).toContainEqual(offer({ action: 'merge' }));
+  });
+
+  describe('last merge verified (Advance waiting for the forge)', () => {
+    it('offers nothing at the draft stage of a gated project', () => {
+      const draft = item({ gated: true, runs: ['m1'], lastMerge: merge('verified', 'docs/propose-export-csv'), progress: known({ draftingBranch: true }) });
+      expect(cardOffers(draft, completed, local)).toEqual([]);
+    });
+
+    it('offers nothing in in-review with every task done', () => {
+      const review = item({ gated: true, status: 'in-review', runs: ['m1'], lastMerge: merge('verified'), progress: accepted({ tasks: all }) });
+      expect(cardOffers(review, completed, local)).toEqual([]);
+    });
+
+    it('offers nothing on a pull request to open', () => {
+      const applied = item({ gated: true, status: 'in-progress', runs: ['m1'], lastMerge: merge('verified'), progress: accepted({ tasks: all }) });
+      expect(cardOffers(applied, completed, local)).toEqual([]);
+    });
+
+    it('offers nothing while the archive waits for its merge', () => {
+      const archived = item({ gated: true, status: 'done', runs: ['m1'], lastMerge: merge('verified', 'docs/propose-export-csv'), progress: accepted({ tasks: all, archived: 'branch' }) });
+      expect(cardOffers(archived, completed, local)).toEqual([]);
+    });
+
+    it('offers nothing either without local writes', () => {
+      const review = item({ gated: true, status: 'in-review', runs: ['m1'], lastMerge: merge('verified'), progress: accepted({ tasks: all }) });
+      expect(cardOffers(review, completed, { localWrites: false })).toEqual([]);
+    });
+  });
+
+  it.each(['main_moved', 'conflict', 'tests_failed', 'branch_moved', 'forge_refused', 'run_failed'] as const)(
+    'offers merge in in-review of a gated project with every task done after the outcome %s (Offers of a card to review)',
+    (outcome) => {
+      const review = item({ gated: true, status: 'in-review', runs: ['m1'], lastMerge: merge(outcome), progress: accepted({ tasks: all }) });
+      expect(cardOffers(review, completed, local)).toEqual([offer({ action: 'merge' })]);
+    },
+  );
+
+  it('offers nothing while the new verification after main moved is running (Verification again after main moved)', () => {
+    const review = item({ gated: true, status: 'in-review', runs: ['m1', 'm2'], lastMerge: merge(null), progress: accepted({ tasks: all }) });
+    expect(cardOffers(review, { kind: 'listed', id: 'm2', status: 'running' }, local)).toEqual([]);
+  });
+
+  it('offers merge in in-progress after a retry ended on a conflict (Retry ended on a conflict)', () => {
+    const retried = item({ gated: true, status: 'in-progress', runs: ['m2'], lastMerge: merge('conflict'), progress: accepted({ tasks: all }) });
+    expect(cardOffers(retried, completed, local)).toEqual([offer({ action: 'merge' })]);
+  });
+
+  it('offers apply in in-progress after a new verification refused with open tasks (New verification refused with open tasks)', () => {
+    const refused = item({ gated: true, status: 'in-progress', runs: ['m1'], lastMerge: merge('main_moved'), progress: accepted({ tasks: { done: 11, total: 12 } }) });
+    expect(cardOffers(refused, completed, local)).toEqual([offer({ action: 'apply' })]);
+  });
+
+  it('offers nothing on a gated project while the progress is unknown (Progress unknown)', () => {
+    expect(cardOffers(item({ gated: true, runs: ['r1'], progress: unknown }), completed, local)).toEqual([]);
+    expect(cardOffers(item({ gated: true, status: 'in-review', runs: ['r1'], progress: unknown }), completed, local)).toEqual([]);
+  });
+
+  it('disables merge with local-writes at the draft stage of a gated project without local writes (Without local writes)', () => {
+    expect(cardOffers(item({ gated: true, progress: known({ draftingBranch: true }) }), none, { localWrites: false })).toEqual([
+      offer({ action: 'review', primary: false, enabled: false, reason: 'local-writes' }),
+      offer({ action: 'merge', enabled: false, reason: 'local-writes' }),
+      offer({ action: 'revise', primary: false, enabled: false, reason: 'local-writes' }),
+    ]);
+  });
+
+  it('marks one offer at most as primary on every row (Actions of a card)', () => {
+    for (const [, over, run] of rows) {
+      for (const localWrites of [true, false]) {
+        expect(cardOffers(item(over), run, { localWrites }).filter((o) => o.primary).length).toBeLessThanOrEqual(1);
+      }
     }
   });
 });
