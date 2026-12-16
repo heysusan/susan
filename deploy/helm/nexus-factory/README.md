@@ -155,10 +155,10 @@ The `susan` command presents the client token in an `Authorization: Bearer` head
 `oauth2-proxy` compares the path without its query string, and the method of the call it receives. Traefik makes that call with `GET` unless the Middleware sets `preserveRequestMethod: true`, an option of Traefik 3.4 and later. On an older Traefik, `POST /api/runs` stays behind the sign-in and `susan submit` fails. After an upgrade of the chart or of MicroK8s, check it from a workstation:
 
 ```
-curl -s -o /dev/null -w '%{http_code}\n' -X POST https://dashboard.nexus.kube.home/api/runs
+curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'Content-Type: application/json' -d '{"project":"x","workflow":"y"}' https://dashboard.nexus.kube.home/api/runs
 ```
 
-The dashboard answers `401` without a client token. A `302` means that the call still goes through the sign-in.
+The dashboard answers `401` without a client token; without a body, it answers `400` first. A `302` means that the call still goes through the sign-in.
 
 The access rule lives in Forgejo. The site administrator (the account `forge.user`, `gplanchat` on nexus) creates once:
 
