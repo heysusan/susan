@@ -2,11 +2,12 @@ name: merge-change
 version: "1.0.0"
 description: >-
   Vérifie qu'une branche peut être fusionnée dans la branche par défaut, dans le clone d'un run. Le run part du clone de
-  l'espace de travail : `head` vérifie que la branche est encore à `expected_head`, `merge` y fusionne la branche par
-  défaut notée dans `nexus.defaultBranch` (`main` sans réglage), `test` lance pour chaque hexagone de .awf/factory.json sa
-  commande `deps` quand elle existe, puis sa commande `test` par tdd-gate.sh green. En cas de conflit, la fusion est
-  annulée ; en cas d'échec de `deps` ou de `test`, la branche revient à `expected_head`. Dans les deux cas l'espace de
-  travail ne pousse aucun commit nouveau. Le nom de l'étape en échec (head, merge, test) dit la cause.
+  l'espace de travail : `head` vérifie que la branche est encore à `expected_head`, `merge` y fusionne le commit `base`
+  (la tête de la branche par défaut lue par le dashboard au lancement), `test` lance pour chaque hexagone de
+  .awf/factory.json du commit `base`, jamais de celui de la branche, sa commande `deps` quand elle existe, puis sa
+  commande `test`. En cas de conflit, la fusion est annulée ; en cas d'échec de `deps` ou de `test`, ou d'un hexagone
+  sans commande `test`, la branche revient à `expected_head`. Dans les deux cas l'espace de travail ne pousse aucun
+  commit nouveau. Le nom de l'étape en échec (head, merge, test) dit la cause.
 
 inputs:
   - name: branch
@@ -17,6 +18,10 @@ inputs:
     type: string
     required: true
     description: Le commit attendu en tête de la branche, lu sur la forge au lancement.
+  - name: base
+    type: string
+    required: true
+    description: Le commit de la branche par défaut à fusionner, lu sur la forge au lancement ; ses commandes de test s'appliquent.
 
 states:
   initial: head
@@ -35,10 +40,9 @@ states:
   merge:
     type: step
     command: |
-      default=$(git config nexus.defaultBranch || echo main)
       git switch "{{.inputs.branch}}" || exit 1
-      if ! git merge --no-edit "refs/remotes/origin/$default"; then
-        echo "Fichiers en conflit avec $default :"
+      if ! git merge --no-edit "{{.inputs.base}}"; then
+        echo "Fichiers en conflit avec {{.inputs.base}} :"
         git diff --name-only --diff-filter=U
         git merge --abort
         exit 1
@@ -49,17 +53,21 @@ states:
   test:
     type: step
     command: |
-      for h in $(jq -r '.hexagons|keys[]' .awf/factory.json); do
-        d=$(jq -r --arg h "$h" '.hexagons[$h].deps // empty' .awf/factory.json)
-        t=$(jq -r --arg h "$h" '.hexagons[$h].test // empty' .awf/factory.json)
-        { [ -z "$d" ] || { echo "$h, deps : $d"; bash -c "$d"; }; } && echo "$h, test : $t" && bash {{.awf.scripts_dir}}/tdd-gate.sh green "$h" || {
-          echo "Échec de l'hexagone $h : la branche revient à {{.inputs.expected_head}}."
-          git reset --hard "{{.inputs.expected_head}}"
-          exit 1
-        }
+      fail() {
+        echo "$1 La branche revient à {{.inputs.expected_head}}."
+        git reset --hard "{{.inputs.expected_head}}"
+        exit 1
+      }
+      cfg=$(git show "{{.inputs.base}}:.awf/factory.json") || fail "Le commit {{.inputs.base}} n'a pas de .awf/factory.json : aucune commande de test à lancer."
+      hexagons=$(jq -r '.hexagons|keys[]' <<<"$cfg") || fail "Le .awf/factory.json du commit {{.inputs.base}} ne se lit pas."
+      for h in $hexagons; do
+        d=$(jq -r --arg h "$h" '.hexagons[$h].deps // empty' <<<"$cfg")
+        t=$(jq -r --arg h "$h" '.hexagons[$h].test // empty' <<<"$cfg")
+        [ -n "$t" ] || fail "L'hexagone $h n'a pas de commande test dans .awf/factory.json du commit {{.inputs.base}}."
+        { [ -z "$d" ] || { echo "$h, deps : $d"; bash -c "$d"; }; } && echo "$h, test : $t" && bash -c "$t" || fail "Échec de l'hexagone $h."
       done
     on_success: done
-    on_failure: {message: "TEST : une commande deps ou test échoue sur le résultat de la fusion, la branche revient au commit attendu. Corrigez la branche, puis relancez.", status: 1}
+    on_failure: {message: "TEST : une commande deps ou test échoue sur le résultat de la fusion, ou le .awf/factory.json du commit base n'en donne pas, la branche revient au commit attendu. Corrigez la branche ou les commandes de la branche par défaut, puis relancez.", status: 1}
 
   done:
     type: terminal
