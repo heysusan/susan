@@ -1,7 +1,7 @@
 import { from, type Observable } from 'rxjs';
 import type { BacklogGateway, DraftSpec, Idea } from '../application/backlog';
 import { GatewayRejectedError, GatewayUnreachableError } from '../application/errors';
-import type { BacklogItem } from '../domain/backlog';
+import type { BacklogItem, Gate } from '../domain/backlog';
 import type { ChangeProgress } from '../domain/board';
 import { problemOf } from './http-requests-gateway';
 import type { components } from './openapi.gen';
@@ -43,6 +43,7 @@ export const toItem = (i: Schemas['Item']): BacklogItem => ({
   progress: toProgress(i.progress),
   stoppedForBudget: i.stopped_for_budget,
   lastMerge: i.lastMerge,
+  gated: i.gated,
 });
 
 const JSON_BODY = { 'Content-Type': 'application/json' };
@@ -90,6 +91,14 @@ export class HttpBacklogGateway implements BacklogGateway {
   merge = (id: string): Observable<string> =>
     from(this.send(`/items/${encodeURIComponent(id)}/merge`, { method: 'POST' }).then(async (r) => ((await r.json()) as Schemas['StartedRun']).run_id));
 
+  getGate = (id: string): Observable<Gate> =>
+    from(
+      this.send(`/items/${encodeURIComponent(id)}/gate`, { method: 'GET' }).then(async (r) => {
+        const gate = (await r.json()) as Schemas['Gate'];
+        return { gated: gate.gated, events: gate.events.map((e) => ({ ...e, at: new Date(e.at) })) };
+      }),
+    );
+
   private async send(path: string, init: RequestInit): Promise<Response> {
     let response: Response;
     try {
@@ -99,7 +108,7 @@ export class HttpBacklogGateway implements BacklogGateway {
     }
     if (!response.ok) {
       const problem = await problemOf(response);
-      throw new GatewayRejectedError(response.status, problem.code, problem.refusal);
+      throw new GatewayRejectedError(response.status, problem.code, problem.refusal, problem.paths === undefined ? undefined : { paths: problem.paths });
     }
     return response;
   }

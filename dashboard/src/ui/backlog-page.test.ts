@@ -60,6 +60,7 @@ const run = (id: string, status: RunStatus): Run => ({
 });
 
 class FakeBacklog implements BacklogGateway {
+  getGate = () => of({ gated: false, events: [] });
   items: BacklogItem[] = [];
   reads = 0;
   confirmError: Error | null = null;

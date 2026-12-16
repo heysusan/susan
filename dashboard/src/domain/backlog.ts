@@ -34,6 +34,47 @@ export interface LastMerge {
   readonly outcome: 'merged' | 'verified' | 'conflict' | 'tests_failed' | 'branch_moved' | 'main_moved' | 'forge_refused' | 'run_failed' | null;
   /** HTTP status of the forge for `forge_refused`; null otherwise. */
   readonly forgeStatus: number | null;
+  /** The commit the merge run tested; absent or null while none is recorded. */
+  readonly commit?: string | null;
+  /** `main_moved` while a verification started after main moved has no outcome; absent or null otherwise. */
+  readonly after?: 'main_moved' | null;
+}
+
+export type GateEventType =
+  | 'verification_requested'
+  | 'verification_refused'
+  | 'verification_passed'
+  | 'verification_failed'
+  | 'main_moved'
+  | 'branch_moved'
+  | 'forge_refused'
+  | 'main_advanced';
+
+/** One step of the gate of a change; the fields other than `type` and `at` are absent when not set. */
+export interface GateEvent {
+  readonly type: GateEventType;
+  readonly at: Date;
+  readonly run?: string;
+  readonly branch?: string;
+  readonly commit?: string;
+  readonly base?: string;
+  readonly image?: string;
+  readonly author?: string;
+  readonly outcome?: string;
+  /** The code of a `verification_refused`. */
+  readonly code?: string;
+  /** The cause of a `verification_failed`. */
+  readonly cause?: string;
+  /** HTTP status of the forge for `forge_refused`. */
+  readonly status?: number;
+  /** The tooling paths of a `verification_refused` with `tooling_changed`. */
+  readonly paths?: readonly string[];
+}
+
+/** Whether the project of an item is gated, and the gate events of its change in append order. */
+export interface Gate {
+  readonly gated: boolean;
+  readonly events: readonly GateEvent[];
 }
 
 export type LastRun =

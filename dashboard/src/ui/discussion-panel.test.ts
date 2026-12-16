@@ -49,6 +49,7 @@ const item = (id: string, over: Partial<KanbanItem> = {}): KanbanItem => ({
 const DRAFT = item('Export CSV', { id: 'item-1', change: 'export-csv', progress: known({ draftingBranch: true }) });
 
 class InMemoryBacklog implements BacklogGateway {
+  getGate = () => of({ gated: false, events: [] });
   items: BacklogItem[] = [];
   reads = 0;
   started: [string, DraftSpec][] = [];

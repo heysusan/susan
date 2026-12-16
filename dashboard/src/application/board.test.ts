@@ -1,6 +1,6 @@
 import { BehaviorSubject, of, Subject, throwError, type Observable } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { LAUNCH_GRACE_MS, type BacklogItem } from '../domain/backlog';
+import { LAUNCH_GRACE_MS, type BacklogItem, type Gate, type GateEvent, type LastMerge } from '../domain/backlog';
 import type { KanbanBoard, KanbanFilter, KanbanItem, RunProgress } from '../domain/kanban';
 import { COLUMNS, designStageOf, type ChangeProgress, type Column } from '../domain/board';
 import type { Run, RunStatus } from '../domain/run';
@@ -94,6 +94,15 @@ class FakeBacklog implements BacklogGateway {
     }
     this.items = this.items.map((i) => (i.id === id ? { ...i, runs: [...i.runs, this.nextRun] } : i));
     return of(this.nextRun);
+  };
+
+  /** The gate of each item, by id; an item absent reads as not gated, with no event. Every id read, in order. */
+  gates = new Map<string, Gate>();
+  gateReads: string[] = [];
+
+  getGate = (id: string): Observable<Gate> => {
+    this.gateReads.push(id);
+    return of(this.gates.get(id) ?? { gated: false, events: [] });
   };
 }
 
@@ -479,11 +488,101 @@ describe('ChangeBoard.launch', () => {
     expect(cardOf(board.current, 'Export')).toMatchObject({ column: 'in-progress', lastRun: { kind: 'none' } });
   });
 
+  /** The 409 of a branch that changes the tooling paths, as the gateway raises it. */
+  const toolingRejection = () => new GatewayRejectedError(409, 'tooling_changed', null, { paths: ['.awf/workflows/merge-change.yaml'] });
+
+  it('gives tooling-changed with the paths on a 409 tooling_changed, starts no run and keeps the card in its column (Tooling paths changed)', async () => {
+    const { gateway, board } = setup();
+    const applied = item('Export', { gated: true, status: 'in-progress', progress: progress({ accepted: 'main', tasks: { done: 12, total: 12 }, changeBranch: 'change/export-csv' }) });
+    gateway.items = [applied];
+    await board.refresh();
+    gateway.mergeError = toolingRejection();
+
+    expect(await board.launch(applied, 'merge')).toEqual({ kind: 'failed', reason: 'tooling-changed', paths: ['.awf/workflows/merge-change.yaml'] });
+    expect(gateway.started).toEqual([]);
+    expect(cardOf(board.current, 'Export')).toMatchObject({ column: 'in-progress', lastRun: { kind: 'none' } });
+  });
+
+  it('gives not-an-acceptor on a 403 not_an_acceptor and starts no run (Merge posted by a non-acceptor)', async () => {
+    const { gateway, board } = setup();
+    const draft = item('Export', { gated: true, progress: progress({ draftingBranch: true }) });
+    gateway.items = [draft];
+    await board.refresh();
+    gateway.mergeError = new GatewayRejectedError(403, 'not_an_acceptor');
+
+    expect(await board.launch(draft, 'merge')).toEqual({ kind: 'failed', reason: 'not-an-acceptor' });
+    expect(gateway.started).toEqual([]);
+    expect(cardOf(board.current, 'Export')).toMatchObject({ column: 'design', lastRun: { kind: 'none' } });
+  });
+
   it('gives the failure of another rejection', async () => {
     const { gateway, board } = setup();
     const idea = item('Export');
     gateway.startError = new GatewayRejectedError(403, 'cross_site_request');
     expect(await board.launch(idea, 'draft')).toEqual({ kind: 'failed', reason: 'cross-site' });
+  });
+});
+
+describe('ChangeBoard and the gate of a card', () => {
+  const at = new Date('2026-12-16T10:00:00Z');
+  const merge = (outcome: LastMerge['outcome']): LastMerge =>
+    ({ run: 'run-m', branch: 'change/export-csv', outcome, forgeStatus: null, commit: 'm1', after: null }) as LastMerge;
+  const applied = (id: string, outcome: LastMerge['outcome'], over: Partial<KanbanItem> = {}) =>
+    item(id, {
+      gated: true, status: 'in-review', runs: ['run-m'], lastMerge: merge(outcome),
+      progress: progress({ accepted: 'main', tasks: { done: 12, total: 12 }, changeBranch: 'change/export-csv' }), ...over,
+    });
+  const requested: GateEvent = { type: 'verification_requested', at, run: 'run-m', author: 'alice' } as GateEvent;
+  const refused: GateEvent = { type: 'verification_refused', at, code: 'tooling_changed', paths: ['.awf/workflows/merge-change.yaml'] } as GateEvent;
+  const failed: GateEvent = { type: 'verification_failed', at, run: 'run-m', cause: 'branch_head' } as GateEvent;
+
+  it('reads the gate of a gated card whose last merge is main_moved with no active run, and gives its last event (New verification stopped on the tooling paths)', async () => {
+    const { gateway, runs, board } = setup();
+    gateway.items = [applied('Export', 'main_moved')];
+    runs.statuses.set('run-m', 'completed');
+    gateway.gates.set('Export', { gated: true, events: [requested, refused] });
+
+    await board.refresh();
+
+    expect(gateway.gateReads).toContain('Export');
+    expect(cardOf(board.current, 'Export')).toMatchObject({ lastGateEvent: refused });
+  });
+
+  it('reads the gate of a gated card whose last merge is run_failed, and gives its last event (Branch moved after the verification)', async () => {
+    const { gateway, runs, board } = setup();
+    gateway.items = [applied('Export', 'run_failed')];
+    runs.statuses.set('run-m', 'failed');
+    gateway.gates.set('Export', { gated: true, events: [requested, failed] });
+
+    await board.refresh();
+
+    expect(cardOf(board.current, 'Export')).toMatchObject({ lastGateEvent: failed });
+  });
+
+  it('reads no gate for a card that is not gated, whose last merge is not main_moved nor run_failed, or whose run is active', async () => {
+    const { gateway, runs, board } = setup();
+    gateway.items = [
+      applied('Plain', 'main_moved', { gated: false, runs: ['run-p'] }),
+      applied('Conflict', 'conflict', { runs: ['run-c'] }),
+      applied('Running', 'main_moved', { runs: ['run-r'] }),
+    ];
+    runs.statuses.set('run-p', 'completed');
+    runs.statuses.set('run-c', 'failed');
+    runs.statuses.set('run-r', 'running');
+
+    await board.refresh();
+
+    expect(gateway.gateReads).toEqual([]);
+    expect(cardOf(board.current, 'Plain')).toMatchObject({ lastGateEvent: null });
+  });
+
+  it('gives the gate events of a card when its history opens (Forge refusal in the history)', async () => {
+    const { gateway, board } = setup();
+    const forge: GateEvent = { type: 'forge_refused', at, commit: 'm1', status: 405 } as GateEvent;
+    gateway.gates.set('Export', { gated: true, events: [requested, forge] });
+
+    expect(await board.gateHistory('Export')).toEqual({ kind: 'read', gate: { gated: true, events: [requested, forge] } });
+    expect(gateway.gateReads).toEqual(['Export']);
   });
 });
 

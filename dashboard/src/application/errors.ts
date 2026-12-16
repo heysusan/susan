@@ -21,17 +21,20 @@ export interface OperatorRefusal {
 export class GatewayRejectedError extends Error {
   readonly detail: string | null;
   readonly field: string | null;
+  /** The tooling paths the branch changes, with the code `tooling_changed`; empty otherwise. */
+  readonly paths: readonly string[];
 
   constructor(
     readonly status: number,
     readonly code: string | null,
     readonly refusal: OperatorRefusal | null = null,
-    options?: { cause?: unknown; detail?: string; field?: string },
+    options?: { cause?: unknown; detail?: string; field?: string; paths?: readonly string[] },
   ) {
     super('The dashboard server rejected the request.', options);
     this.name = 'GatewayRejectedError';
     this.detail = options?.detail ?? null;
     this.field = options?.field ?? null;
+    this.paths = options?.paths ?? [];
   }
 }
 

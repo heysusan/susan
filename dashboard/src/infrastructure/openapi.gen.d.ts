@@ -225,6 +225,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/items/{id}/gate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Gives whether the project of an item is gated and the gate events of its change
+         * @description Reads the gate events of the change of the item in the order they were appended. An item without a change gets no event.
+         */
+        get: operations["getItemGate"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/items/{id}/waivers": {
         parameters: {
             query?: never;
@@ -1213,6 +1233,8 @@ export interface components {
             buildBranch?: components["schemas"]["BuildBranch"];
             /** @description Last merge run linked to the item; absent without a merge link. */
             lastMerge?: components["schemas"]["LastMerge"];
+            /** @description True when the operator lists the project of the item as gated. */
+            gated: boolean;
         };
         BuildBranch: {
             /** @description Name of the build branch, as ChangeProgress.changeBranch names it. */
@@ -1233,9 +1255,40 @@ export interface components {
              * @description Recorded end of the merge run; null while none is recorded.
              * @enum {string|null}
              */
-            outcome: "merged" | "conflict" | "tests_failed" | "branch_moved" | "main_moved" | "forge_refused" | "run_failed" | null;
+            outcome: "verified" | "merged" | "conflict" | "tests_failed" | "branch_moved" | "main_moved" | "forge_refused" | "run_failed" | null;
             /** @description HTTP status of the forge for `forge_refused`; null otherwise. */
             forgeStatus: number | null;
+            /** @description Commit the merge run tested; null while none is recorded. */
+            commit: string | null;
+            /**
+             * @description `main_moved` when the run has no outcome and the previous merge link of its branch reads `main_moved`; null otherwise.
+             * @enum {string|null}
+             */
+            after: "main_moved" | null;
+        };
+        /** @description Whether the project of an item is gated, and the gate events of its change in append order. */
+        Gate: {
+            gated: boolean;
+            events: components["schemas"]["GateEvent"][];
+        };
+        /** @description One step of the gate of a change; the fields other than type and at are absent when not set. */
+        GateEvent: {
+            /** @enum {string} */
+            type: "verification_requested" | "verification_refused" | "verification_passed" | "verification_failed" | "main_moved" | "branch_moved" | "forge_refused" | "main_advanced";
+            /** Format: date-time */
+            at: string;
+            run?: string;
+            branch?: string;
+            commit?: string;
+            base?: string;
+            image?: string;
+            author?: string;
+            outcome?: string;
+            code?: string;
+            cause?: string;
+            /** @description HTTP status of the forge for `forge_refused`. */
+            status?: number;
+            paths?: string[];
         };
         /**
          * @description Where a folder of a change is; null when the progress is not known.
@@ -2604,6 +2657,38 @@ export interface operations {
             };
             /** @description The review record is not a JSON object with a findings array (`review_unreadable`). */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getItemGate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The gate of the item. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Gate"];
+                };
+            };
+            /** @description No item has this identifier (`item_not_found`). */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

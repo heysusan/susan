@@ -11,7 +11,7 @@ import { GatewayRejectedError, GatewayUnreachableError, RunNotFoundError } from 
 import type { Clock, RunList, RunsGateway } from '../application/ports';
 import { RequestsBoard } from '../application/requests';
 import { FollowRun, ShowRuns } from '../application/usecases';
-import type { BacklogItem, LastMerge } from '../domain/backlog';
+import type { BacklogItem, Gate, GateEvent, LastMerge } from '../domain/backlog';
 import type { KanbanItem, Milestone, RunCause, RunProgress, SavedView } from '../domain/kanban';
 import { InMemoryKanban } from '../application/in-memory-kanban';
 import type { BudgetEntry, BudgetReading, CapReading } from '../domain/budget';
@@ -20,7 +20,7 @@ import type { Run, RunStatus } from '../domain/run';
 import { MercureConnection } from '../infrastructure/mercure-connection';
 import { type EventSourceLike, MercureFeed } from '../infrastructure/mercure-feed';
 import { NO_LOCAL_WRITES, UNTYPED_NAME } from './backlog-messages';
-import { CORRECTIONS_REQUIRED, disabledReason, EMPTY_COLUMN, launchNotStarted, mergeCause, milestonesUnread, NO_ESTIMATE, NOTHING_TO_MERGE, NO_REPOSITORY_MILESTONES, planFailure, PREPARING_PROJECT, progressReason, RUN_ACTIVE, stageLine } from './board-messages';
+import { advancePending, NOT_AN_ACCEPTOR, toolingChanged, CORRECTIONS_REQUIRED, disabledReason, EMPTY_COLUMN, launchNotStarted, mergeCause, milestonesUnread, NO_ESTIMATE, NOTHING_TO_MERGE, NO_REPOSITORY_MILESTONES, planFailure, PREPARING_PROJECT, progressReason, RUN_ACTIVE, stageLine } from './board-messages';
 import { STYLE } from './board-page-style';
 import { configureBudget } from './budget-services';
 import { configureCosts } from './costs-services';
@@ -144,6 +144,15 @@ class InMemoryBacklog implements BacklogGateway {
     }
     this.items = this.items.map((i) => (i.id === id ? { ...i, runs: [...i.runs, this.nextRun] } : i));
     return of(this.nextRun);
+  };
+
+  /** The gate of each item, by id; an item absent reads as not gated, with no event. Every id read, in order. */
+  gates = new Map<string, Gate>();
+  gateReads: string[] = [];
+
+  getGate = (id: string): Observable<Gate> => {
+    this.gateReads.push(id);
+    return of(this.gates.get(id) ?? { gated: false, events: [] });
   };
 }
 
@@ -665,7 +674,8 @@ describe('<nexus-board-page>', () => {
 
   /** The paragraph of the card that holds `message`. */
   const paragraphOf = (c: HTMLElement, message: string): HTMLElement | undefined => [...c.querySelectorAll<HTMLElement>('p')].find((p) => text(p).includes(message));
-  const lastMerge = (outcome: LastMerge['outcome'], branch = 'feat/export-csv'): LastMerge => ({ run: 'run-m', branch, outcome, forgeStatus: null });
+  const lastMerge = (outcome: LastMerge['outcome'], branch = 'feat/export-csv'): LastMerge =>
+    ({ run: 'run-m', branch, outcome, forgeStatus: null, commit: 'm1', after: null }) as LastMerge;
 
   it('shows the cause of the conflict with the link to the run at « Acceptation à fusionner », and offers « Fusionner » (Merge stopped on a conflict)', async () => {
     const merge = lastMerge('conflict', 'docs/propose-export-csv');
@@ -728,6 +738,127 @@ describe('<nexus-board-page>', () => {
     expect(offers(c, 'Fusionner')).toBe(true);
     expect(buttonOf(c, 'Fusionner')!.classList.contains('primary')).toBe(true);
     expect(text(c)).not.toMatch(/rien n'a été fusionné/i);
+  });
+
+  const TOOLING = '.awf/workflows/merge-change.yaml';
+  const at = new Date('2026-12-16T10:00:00Z');
+  /** A gated card of 12 / 12 on change/export-csv, in review, whose last merge run `run-m` ended with `outcome`. */
+  const gatedCard = (outcome: LastMerge['outcome']): KanbanItem => item('Export CSV', {
+    id: 'item-1', gated: true, status: 'in-review', runs: ['run-m'], lastMerge: lastMerge(outcome, 'change/export-csv'),
+    progress: known({ accepted: 'main', tasks: { done: 12, total: 12 }, changeBranch: 'change/export-csv', changeBranchUrl: CHANGE_URL }),
+  });
+  const listed = (c: HTMLElement): string[] => [...c.querySelectorAll('li')].map((li) => text(li));
+
+  it('lists the tooling paths of a 409 tooling_changed on the card, says what to do, starts no run and offers « Fusionner » again (Tooling paths changed)', async () => {
+    await mount(() => {
+      gateway.items = [item('Export CSV', {
+        gated: true, status: 'in-progress', runs: ['run-1'],
+        progress: known({ accepted: 'main', tasks: { done: 12, total: 12 }, changeBranch: 'change/export-csv', changeBranchUrl: CHANGE_URL }),
+      })];
+      runs.statuses.set('run-1', 'completed');
+      gateway.mergeError = new GatewayRejectedError(409, 'tooling_changed', null, { paths: [TOOLING] });
+    });
+    await click(card('Export CSV', column('in-progress')), 'Fusionner');
+
+    const c = card('Export CSV', column('in-progress'));
+    expect(text(c)).toContain(toolingChanged('change/export-csv'));
+    expect(listed(c)).toContain(TOOLING);
+    expect(gateway.started).toEqual([]);
+    expect(offers(c, 'Fusionner')).toBe(true);
+  });
+
+  it('says on 403 not_an_acceptor that your account cannot move main and whom to ask (Merge posted by a non-acceptor)', async () => {
+    await mount(() => {
+      gateway.items = [item('Export CSV', { gated: true, progress: known({ draftingBranch: true, draftingBranchUrl: DRAFTING_URL }) })];
+      gateway.mergeError = new GatewayRejectedError(403, 'not_an_acceptor');
+    });
+    await click(card('Export CSV', column('design')), 'Fusionner');
+
+    const c = card('Export CSV', column('design'));
+    expect(text(c.querySelector('[role="alert"]'))).toBe(NOT_AN_ACCEPTOR);
+    expect(gateway.started).toEqual([]);
+  });
+
+  /** Mounts the gated card whose last merge ended with `outcome`, with `last` as the last event of its gate. */
+  const mountGated = async (outcome: LastMerge['outcome'], last: GateEvent): Promise<HTMLElement> => {
+    await mount(() => {
+      gateway.items = [gatedCard(outcome)];
+      runs.statuses.set('run-m', outcome === 'run_failed' ? 'failed' : 'completed');
+      gateway.gates.set('item-1', { gated: true, events: [{ type: 'verification_requested', at, run: 'run-m', author: 'alice' } as GateEvent, last] });
+    });
+    expect(gateway.gateReads).toContain('item-1');
+    return card('Export CSV');
+  };
+
+  it('says after main_moved that the new verification did not start for the tooling paths it names, and offers « Fusionner » (New verification stopped on the tooling paths)', async () => {
+    const refused = { type: 'verification_refused', at, code: 'tooling_changed', paths: [TOOLING] } as GateEvent;
+    const c = await mountGated('main_moved', refused);
+    const cause = paragraphOf(c, mergeCause(lastMerge('main_moved', 'change/export-csv'), refused)!);
+    expect(cause, 'the paragraph of the refusal').toBeDefined();
+    expect(text(c)).toContain(TOOLING);
+    expect(offers(c, 'Fusionner')).toBe(true);
+  });
+
+  it('says after main_moved that the branch got a commit after the verification, and offers « Fusionner » (refusal branch_moved of Cause of a failed merge on its card)', async () => {
+    const refused = { type: 'verification_refused', at, code: 'branch_moved' } as GateEvent;
+    const c = await mountGated('main_moved', refused);
+    expect(paragraphOf(c, mergeCause(lastMerge('main_moved', 'change/export-csv'), refused)!), 'the paragraph of the refusal').toBeDefined();
+    expect(offers(c, 'Fusionner')).toBe(true);
+  });
+
+  it('says after main_moved that main moved during each of the last 4 verifications, and offers « Fusionner » (Limit of the verifications after main moved)', async () => {
+    const refused = { type: 'verification_refused', at, code: 'reverification_limit' } as GateEvent;
+    const c = await mountGated('main_moved', refused);
+    expect(paragraphOf(c, mergeCause(lastMerge('main_moved', 'change/export-csv'), refused)!), 'the paragraph of the limit').toBeDefined();
+    expect(offers(c, 'Fusionner')).toBe(true);
+  });
+
+  it('says that the tree the tests ran on is not the merge, and offers « Fusionner » (Tree of the verification not the merge)', async () => {
+    const failed = { type: 'verification_failed', at, run: 'run-m', cause: 'tree_mismatch' } as GateEvent;
+    const c = await mountGated('run_failed', failed);
+    const cause = paragraphOf(c, mergeCause(lastMerge('run_failed', 'change/export-csv'), failed)!);
+    expect(cause, 'the paragraph of tree_mismatch').toBeDefined();
+    expect(cause!.querySelector('a[href="runs/run-m"]')).not.toBeNull();
+    expect(offers(c, 'Fusionner')).toBe(true);
+  });
+
+  it('says that the branch no longer holds the commit the verification pushed, and offers « Fusionner » (Branch moved after the verification)', async () => {
+    const failed = { type: 'verification_failed', at, run: 'run-m', cause: 'branch_head' } as GateEvent;
+    const c = await mountGated('run_failed', failed);
+    expect(paragraphOf(c, mergeCause(lastMerge('run_failed', 'change/export-csv'), failed)!), 'the paragraph of branch_head').toBeDefined();
+    expect(offers(c, 'Fusionner')).toBe(true);
+  });
+
+  it('reads « Vérifié : avance de main en attente » with m1 and the Secret nexus-gate, and offers no action (Advance waiting for the forge)', async () => {
+    await mount(() => {
+      gateway.items = [gatedCard('verified')];
+      runs.statuses.set('run-m', 'completed');
+    });
+    const c = card('Export CSV');
+    expect(text(c)).toContain(advancePending(lastMerge('verified', 'change/export-csv')));
+    expect(c.querySelectorAll('.actions button')).toHaveLength(0);
+  });
+
+  it('opens « Historique de la porte » and says on its first line that the forge rejected the advance with 405 (Forge refusal in the history)', async () => {
+    await mount(() => {
+      gateway.items = [gatedCard('forge_refused')];
+      runs.statuses.set('run-m', 'completed');
+      gateway.gates.set('item-1', {
+        gated: true,
+        events: [
+          { type: 'verification_requested', at: new Date('2026-12-16T10:00:00Z'), run: 'run-m', author: 'alice', commit: 'b0c1d2e3f4' } as GateEvent,
+          { type: 'verification_passed', at: new Date('2026-12-16T10:05:00Z'), run: 'run-m', commit: 'a1b2c3d4e5' } as GateEvent,
+          { type: 'forge_refused', at: new Date('2026-12-16T10:06:00Z'), commit: 'a1b2c3d4e5', status: 405 } as GateEvent,
+        ],
+      });
+    });
+    await click(card('Export CSV'), 'Historique de la porte');
+
+    expect(gateway.gateReads).toContain('item-1');
+    const [first] = listed(card('Export CSV'));
+    expect(first).toMatch(/forge/);
+    expect(first).toContain('405');
+    expect(first).toMatch(/main n'a pas bougé/);
   });
 
   it('links to feat/export-csv and offers « Fusionner », enabled, on a card of 12 / 12 in « En cours » whose build branch is feat/export-csv', async () => {

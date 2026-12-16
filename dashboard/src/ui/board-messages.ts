@@ -1,7 +1,7 @@
 import type { Estimate, PlanFailure } from '../application/board';
 import type { OperatorRefusal } from '../application/errors';
 import type { CancelOutcome } from '../application/run-control';
-import type { BacklogItem, LastMerge } from '../domain/backlog';
+import type { BacklogItem, GateEvent, LastMerge } from '../domain/backlog';
 import { WORKFLOW_OF, type ActionOffer, type BoardAction, type Column, type DisabledReason, type RunAction } from '../domain/board';
 import { formatEuros, formatTokens } from '../domain/costs';
 import { NO_LOCAL_WRITES, UNTYPED_NAME } from './backlog-messages';
@@ -120,8 +120,58 @@ export const NOTHING_TO_MERGE =
 
 const AGAIN = `cliquez de nouveau sur « ${actionLabel('merge')} »`;
 
-/** Why the last merge of a card failed, and what to do; null when it merged or has no recorded end. */
-export function mergeCause({ branch: b, outcome, forgeStatus }: LastMerge): string | null {
+/** 409 `tooling_changed` on « Fusionner »: the card lists the paths under this message. */
+export const toolingChanged = (branch: string): string =>
+  `${branch} change l'outillage de l'usine (les chemins ci-dessous) : aucune vérification d'une telle branche ne tourne avant le change 1b, aucune vérification n'a tourné et main n'a pas bougé. Retirez ces changements de ${branch}, puis ${AGAIN}.`;
+
+/** 403 `not_an_acceptor` on « Fusionner ». */
+export const NOT_AN_ACCEPTOR =
+  "Votre compte ne peut pas faire avancer main de ce projet : aucune vérification n'a démarré et main n'a pas bougé. Demandez à l'administrateur du tableau de bord d'ajouter votre compte à NEXUS_DASHBOARD_ACCEPTORS.";
+
+/** The card of a last merge `verified`: the advance of main waits for the forge. */
+export const advancePending = ({ commit }: LastMerge): string =>
+  `Vérifié : avance de main en attente (${commit ?? 'commit inconnu'}). La forge ou le compte de la porte n'a pas répondu à l'avance, main n'a pas bougé. Si l'attente dure au-delà d'une actualisation, vérifiez le Secret nexus-gate, ou le fichier <NEXUS_CREDENTIALS_DIR>/nexus-gate-token sur Solo.`;
+
+/** Why the new verification after `main_moved` did not start, by the code of the last `verification_refused`; null for another code. */
+function refusedAfterMainMoved(b: string, event: GateEvent): string | null {
+  const head = 'main a avancé pendant la vérification, rien n\'a été fusionné';
+  switch (event.code) {
+    case 'tooling_changed':
+      return `${head}, et la nouvelle vérification n'a pas démarré : ${b} change les chemins d'outillage ${(event.paths ?? []).join(', ')}. Retirez ces changements de ${b}, puis ${AGAIN}.`;
+    case 'reverification_limit':
+      return `${head} : main a avancé pendant chacune des 4 dernières vérifications, aucune nouvelle vérification n'a démarré. Quand main est plus calme, ${AGAIN}.`;
+    case 'branch_moved':
+      return `${head}, et ${b} a reçu un commit après la vérification : aucune nouvelle vérification n'a démarré. Pour vérifier sa nouvelle tête, ${AGAIN}.`;
+    default:
+      return null;
+  }
+}
+
+/** Why the verification failed, by the cause of the last `verification_failed`; null for another cause. */
+function failedVerification(b: string, event: GateEvent): string | null {
+  switch (event.cause) {
+    case 'tree_mismatch':
+      return `L'arbre sur lequel les tests ont tourné n'est pas la fusion de ${b} et de main dont la vérification est partie, main n'a pas bougé. Pour vérifier de nouveau, ${AGAIN}.`;
+    case 'branch_head':
+      return `${b} sur la forge ne porte plus le commit que la vérification a poussé, main n'a pas bougé. Pour vérifier sa nouvelle tête, ${AGAIN}.`;
+    default:
+      return null;
+  }
+}
+
+/**
+ * Why the last merge of a card failed, and what to do; null when it merged or has no recorded end. `last`, the last gate
+ * event of a gated card, names the refusal after `main_moved` or the cause of `run_failed`.
+ */
+export function mergeCause({ branch: b, outcome, forgeStatus }: LastMerge, last: GateEvent | null = null): string | null {
+  const gate =
+    last === null ? null
+    : outcome === 'main_moved' && last.type === 'verification_refused' ? refusedAfterMainMoved(b, last)
+    : outcome === 'run_failed' && last.type === 'verification_failed' ? failedVerification(b, last)
+    : null;
+  if (gate !== null) {
+    return gate;
+  }
   switch (outcome) {
     case 'conflict':
       return `La fusion de ${b} s'est arrêtée sur un conflit avec main, rien n'a été fusionné. Résolvez le conflit sur ${b}, puis ${AGAIN}.`;

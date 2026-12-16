@@ -1,5 +1,5 @@
 import { BehaviorSubject, debounceTime, filter, firstValueFrom, type Observable, type Subscription } from 'rxjs';
-import { backlogOrder, draftingRequestOf, lastRunOf, type BacklogItem, type LastRun, type Priority } from '../domain/backlog';
+import { backlogOrder, draftingRequestOf, lastRunOf, type BacklogItem, type Gate, type LastRun, type Priority } from '../domain/backlog';
 import type { RunStatus, StepStatus } from '../domain/run';
 import { GatewayRejectedError, GatewayUnreachableError, RunNotFoundError, type OperatorRefusal } from './errors';
 import type { Clock, RunsGateway } from './ports';
@@ -34,6 +34,8 @@ export interface BacklogGateway {
   start(id: string, spec: DraftSpec): Observable<string>;
   /** Starts the merge run of the branch of the item that waits for a merge; gives the run identifier. */
   merge(id: string): Observable<string>;
+  /** Reads whether the project of the item is gated, and the gate events of its change in append order. */
+  getGate(id: string): Observable<Gate>;
 }
 
 /** An item changed, a run started or finished, or a step of a run changed. */

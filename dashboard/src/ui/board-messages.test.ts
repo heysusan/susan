@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import type { BacklogItem, LastMerge } from '../domain/backlog';
+import type { BacklogItem, GateEvent, LastMerge } from '../domain/backlog';
 import { COLUMNS, type ActionOffer, type DisabledReason } from '../domain/board';
 import {
+  advancePending,
+  NOT_AN_ACCEPTOR,
+  toolingChanged,
   answerNotRecorded,
   answerRequired,
   boardReadFailure,
@@ -332,5 +335,105 @@ describe('Revision of a change', () => {
     expect(RESOLVE_HINT(2)).toBe(
       'Laissez le champ vide pour corriger les 2 bloquants de la relecture, ou écrivez les corrections à faire à leur place.',
     );
+  });
+});
+
+describe('Gate of a gated project on its card', () => {
+  const TOOLING = '.awf/workflows/merge-change.yaml';
+  /** The phrase every new message of the gate uses to say that main did not move. */
+  const MAIN_STILL = /main n'a pas bougé/;
+  const merge = (outcome: LastMerge['outcome'], commit: string | null = 'm1'): LastMerge =>
+    ({ run: 'run-m', branch: 'change/export-csv', outcome, forgeStatus: null, commit, after: null }) as LastMerge;
+  const at = new Date('2026-12-16T10:00:00Z');
+  const refused = (code: string, paths?: readonly string[]): GateEvent =>
+    ({ type: 'verification_refused', at, branch: 'change/export-csv', code, ...(paths === undefined ? {} : { paths }) }) as GateEvent;
+  const failed = (cause: string): GateEvent => ({ type: 'verification_failed', at, branch: 'change/export-csv', cause }) as GateEvent;
+
+  it('says that the branch changes the tooling of the factory, that no verification ran and main did not move, and to drop the change from the branch then click « Fusionner » (Tooling paths changed)', () => {
+    const message = toolingChanged('change/export-csv');
+    expect(message).toContain('change/export-csv');
+    expect(message).toMatch(/outillage/i);
+    expect(message).toMatch(/aucune vérification/i);
+    expect(message).toMatch(MAIN_STILL);
+    expect(message).toContain('« Fusionner »');
+  });
+
+  it('says that your account cannot move main, that no verification started, and to ask for NEXUS_DASHBOARD_ACCEPTORS (Merge posted by a non-acceptor)', () => {
+    expect(NOT_AN_ACCEPTOR).toMatch(/votre compte/i);
+    expect(NOT_AN_ACCEPTOR).toContain('main');
+    expect(NOT_AN_ACCEPTOR).toMatch(/aucune vérification/i);
+    expect(NOT_AN_ACCEPTOR).toMatch(/administrat/i);
+    expect(NOT_AN_ACCEPTOR).toContain('NEXUS_DASHBOARD_ACCEPTORS');
+  });
+
+  it('says after main_moved that the new verification did not start because the branch changes the tooling paths it names, to drop them, and « Fusionner » (New verification stopped on the tooling paths)', () => {
+    const message = mergeCause(merge('main_moved'), refused('tooling_changed', [TOOLING]));
+    expect(message).toMatch(/main a avancé/);
+    expect(message).toContain(TOOLING);
+    expect(message).toMatch(/outillage/i);
+    expect(message).toMatch(/nouvelle vérification/i);
+    expect(message).toContain('« Fusionner »');
+    expect(message).not.toBe(mergeCause(merge('main_moved')));
+  });
+
+  it('says after main_moved that main moved during each of the last 4 verifications, that no new one started, and « Fusionner » (Limit of the verifications after main moved)', () => {
+    const message = mergeCause(merge('main_moved'), refused('reverification_limit'));
+    expect(message).toMatch(/main a avancé/);
+    expect(message).toContain('4 dernières vérifications');
+    expect(message).toMatch(/aucune nouvelle vérification/i);
+    expect(message).toContain('« Fusionner »');
+  });
+
+  it('says after main_moved that the branch got a commit after the verification, so that no new verification started, and to click « Fusionner » for its new head (refusal branch_moved of Cause of a failed merge on its card)', () => {
+    const message = mergeCause(merge('main_moved'), refused('branch_moved'));
+    expect(message).toMatch(/main a avancé/);
+    expect(message).toContain('change/export-csv');
+    expect(message).toMatch(/commit/);
+    expect(message).toMatch(/aucune nouvelle vérification/i);
+    expect(message).toContain('« Fusionner »');
+  });
+
+  it('says that the tree the tests ran on is not the merge of the branch and main, that main did not move, and « Fusionner » (Tree of the verification not the merge)', () => {
+    const message = mergeCause(merge('run_failed'), failed('tree_mismatch'));
+    expect(message).toMatch(/arbre/);
+    expect(message).toMatch(/fusion de change\/export-csv et de main/);
+    expect(message).toMatch(MAIN_STILL);
+    expect(message).toContain('« Fusionner »');
+  });
+
+  it('says that the branch on the forge no longer holds the commit the verification pushed, that main did not move, and « Fusionner » to verify the new head (Branch moved after the verification)', () => {
+    const message = mergeCause(merge('run_failed'), failed('branch_head'));
+    expect(message).toContain('change/export-csv');
+    expect(message).toMatch(/forge/);
+    expect(message).toMatch(/commit/);
+    expect(message).toMatch(MAIN_STILL);
+    expect(message).toContain('« Fusionner »');
+    expect(message).not.toBe(mergeCause(merge('run_failed')));
+  });
+
+  it('gives one message per refusal code and per failure cause', () => {
+    const messages = [
+      mergeCause(merge('main_moved'), refused('tooling_changed', [TOOLING])),
+      mergeCause(merge('main_moved'), refused('reverification_limit')),
+      mergeCause(merge('main_moved'), refused('branch_moved')),
+      mergeCause(merge('run_failed'), failed('tree_mismatch')),
+      mergeCause(merge('run_failed'), failed('branch_head')),
+      toolingChanged('change/export-csv'),
+      NOT_AN_ACCEPTOR,
+    ];
+    expect(new Set(messages).size).toBe(messages.length);
+  });
+
+  it('reads « Vérifié : avance de main en attente » with the commit, says that the forge or the gate account did not answer and main did not move, and names the Secret nexus-gate and its file on Solo (Advance waiting for the forge)', () => {
+    const message = advancePending(merge('verified', 'm1'));
+    expect(message).toContain('Vérifié : avance de main en attente');
+    expect(message).toContain('m1');
+    expect(message).toMatch(/forge/);
+    expect(message).toMatch(/compte de la porte/);
+    expect(message).toMatch(MAIN_STILL);
+    expect(message).toMatch(/actualisation/);
+    expect(message).toContain('Secret nexus-gate');
+    expect(message).toContain('<NEXUS_CREDENTIALS_DIR>/nexus-gate-token');
+    expect(message).toContain('Solo');
   });
 });

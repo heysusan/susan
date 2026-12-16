@@ -29,7 +29,7 @@ import { archiveStageOf, cardOffers, COLUMNS, designStageOf, pullRequestToOpen, 
 import { pullRequestUrl } from '../domain/forge-links';
 import { backlogFailure, NO_LOCAL_WRITES } from './backlog-messages';
 import { lastRunView, status } from './backlog-page';
-import { boardReadFailure, boardSummary, moreCards, VIEW_NAME_REQUIRED, viewKeptOnPage, disabledReason, EMPTY_COLUMN, failureLine, formatEstimate, launchNotStarted, mergeCause, NO_ESTIMATE, NOTHING_TO_MERGE, planFailure, PREPARING_PROJECT, progressReason, reviewLine, RUN_ACTIVE, runningSince, runStepLine, stageLine, stepsDoneText, tasksLine } from './board-messages';
+import { boardReadFailure, boardSummary, moreCards, VIEW_NAME_REQUIRED, viewKeptOnPage, disabledReason, EMPTY_COLUMN, failureLine, formatEstimate, launchNotStarted, mergeCause, NO_ESTIMATE, NOT_AN_ACCEPTOR, NOTHING_TO_MERGE, advancePending, toolingChanged, planFailure, PREPARING_PROJECT, progressReason, reviewLine, RUN_ACTIVE, runningSince, runStepLine, stageLine, stepsDoneText, tasksLine } from './board-messages';
 import { SHEET } from './board-page-style';
 import { boardFeed, changeBoard, followConversation, pageVisibility, savedViews } from './board-services';
 import { budgetHref } from './budget-gauge';
@@ -44,6 +44,7 @@ import { fillRepositoryList, repositoryList } from './project-field';
 import { ReactiveElement } from './reactive-element';
 import { repositoryCatalog } from './repositories-services';
 import { services } from './services';
+import { GATE_HISTORY_UNREAD, gateHistoryLines } from './gate-history';
 
 /** The state of the cards that the page holds itself. */
 interface CardState {
@@ -150,6 +151,10 @@ export class BoardPageElement extends ReactiveElement<Page> {
   private readonly launching$ = new BehaviorSubject<ReadonlyMap<string, BoardAction>>(new Map());
   /** The cards whose last launch was refused for a prerequisite that « Préparer le dépôt » fixes. */
   private readonly notReady = new Set<string>();
+  /** The tooling paths of the last 409 `tooling_changed` of each card, listed under its message. */
+  private readonly toolingPaths = new Map<string, readonly string[]>();
+  /** The list of « Historique de la porte » of each gated card, kept across renders. */
+  private readonly histories = new Map<string, HTMLElement>();
   /** The « Préparer le dépôt » of each card and lane, kept across renders so that an open panel stays open. */
   private readonly preparations = new Map<string, HTMLElement>();
   private readonly messages$ = new BehaviorSubject<ReadonlyMap<string, string>>(new Map());
@@ -727,7 +732,7 @@ export class BoardPageElement extends ReactiveElement<Page> {
   }
 
   private card(
-    { item, lastRun, cause, runProgress }: BoardCard,
+    { item, lastRun, cause, runProgress, lastGateEvent }: BoardCard,
     column: Column,
     title: 'h4' | 'h5',
     busy: boolean,
@@ -792,16 +797,26 @@ export class BoardPageElement extends ReactiveElement<Page> {
       nodes.push(h('p', { class: 'message' }, h('a', { href: pr, target: '_blank', rel: 'noopener' }, 'Voir la pull request')));
     }
     const merge = item.lastMerge ?? null;
-    const failedMerge = merge === null ? null : mergeCause(merge);
+    const failedMerge = merge === null ? null : mergeCause(merge, lastGateEvent);
     if (merge !== null && failedMerge !== null) {
       nodes.push(h('p', { class: 'message' }, failedMerge, ' ', h('a', { href: runHref(merge.run), 'aria-label': `Voir le run ${merge.run}` }, 'Voir le run')));
+    }
+    if (merge?.outcome === 'verified') {
+      nodes.push(h('p', { class: 'message' }, advancePending(merge)));
     }
     if (offers.length > 0) {
       nodes.push(h('div', { class: 'actions' }, ...offers.flatMap((o) => this.offer(item, o, busy, launching === o.action))));
     }
+    if (item.gated === true) {
+      nodes.push(...this.gateHistory(item.id));
+    }
     nodes.push(h('div', { class: 'plan-edit' }, ...this.plans.of(item)), ...this.edits.of(item, busy));
     if (message !== undefined) {
       nodes.push(h('p', { class: 'message err', role: 'alert' }, message));
+      const paths = this.toolingPaths.get(item.id) ?? [];
+      if (paths.length > 0) {
+        nodes.push(h('ul', { class: 'tooling-paths' }, ...paths.map((path) => h('li', {}, path))));
+      }
     }
     if (item.repository !== null && message !== undefined && this.notReady.has(item.id)) {
       nodes.push(this.preparation(`${item.id}\n${item.repository}`, item.repository, 'button'));
@@ -809,6 +824,30 @@ export class BoardPageElement extends ReactiveElement<Page> {
       nodes.push(this.preparation(`${item.id}\n${item.repository}`, item.repository, 'when-not-ready'));
     }
     return nodes;
+  }
+
+  /**
+   * « Historique de la porte » and its list, kept between renders: a click reads the gate of the item and fills the list,
+   * most recent first.
+   */
+  private gateHistory(id: string): Node[] {
+    let list = this.histories.get(id);
+    if (list === undefined) {
+      list = h('ul', { class: 'gate-history' });
+      this.histories.set(id, list);
+    }
+    const shown = list;
+    const button = h('button', { type: 'button', class: 'pos-chip' }, 'Historique de la porte');
+    button.addEventListener('click', () => {
+      void this.board.gateHistory(id).then((read) => {
+        shown.replaceChildren(
+          ...(read.kind === 'read'
+            ? gateHistoryLines(read.gate.events).map((line) => h('li', {}, line))
+            : [h('li', { role: 'alert' }, GATE_HISTORY_UNREAD)]),
+        );
+      });
+    });
+    return [button, shown];
   }
 
   /**
@@ -919,7 +958,7 @@ export class BoardPageElement extends ReactiveElement<Page> {
       if (outcome.kind === 'not-started' && PREPARABLE_REFUSALS.has(outcome.refusal?.code ?? '')) {
         this.notReady.add(item.id); // read with the message, which the next line sets and which renders the card
       }
-      this.setMessage(item.id, launchMessage(action, outcome, item));
+      this.setMessage(item.id, launchMessage(action, outcome, item), outcome.kind === 'failed' && outcome.reason === 'tooling-changed' ? outcome.paths : []);
       this.setLaunching(item.id, null);
     }
     this.setBusy(item.id, false);
@@ -970,7 +1009,9 @@ export class BoardPageElement extends ReactiveElement<Page> {
     this.launching$.next(next);
   }
 
-  private setMessage(id: string, message: string | null): void {
+  /** Sets the message of a card, and the tooling paths listed under it; any other message lists none. */
+  private setMessage(id: string, message: string | null, paths: readonly string[] = []): void {
+    this.toolingPaths.set(id, paths); // read with the message, which the render below shows
     const next = new Map(this.messages$.value);
     if (message === null) next.delete(id);
     else next.set(id, message);
@@ -985,6 +1026,10 @@ const toggled = (set: ReadonlySet<string>, id: string, on: boolean): ReadonlySet
   return next;
 };
 
+/** The branch « Fusionner » posts: the build branch of the change, else its drafting branch. */
+const mergedBranchOf = (item: BacklogItem): string =>
+  (item.progress?.known === true ? item.progress.changeBranch : null) ?? `docs/propose-${item.change ?? ''}`;
+
 /** The message of a launch on its card, or null once the run started. */
 function launchMessage(action: BoardAction, outcome: LaunchOutcome, item: BacklogItem): string | null {
   switch (outcome.kind) {
@@ -995,6 +1040,15 @@ function launchMessage(action: BoardAction, outcome: LaunchOutcome, item: Backlo
     case 'run-active':
       return RUN_ACTIVE;
     case 'failed':
-      return outcome.reason === 'nothing-to-merge' ? NOTHING_TO_MERGE : backlogFailure(outcome.reason, item.change);
+      switch (outcome.reason) {
+        case 'nothing-to-merge':
+          return NOTHING_TO_MERGE;
+        case 'tooling-changed':
+          return toolingChanged(mergedBranchOf(item));
+        case 'not-an-acceptor':
+          return NOT_AN_ACCEPTOR;
+        default:
+          return backlogFailure(outcome.reason, item.change);
+      }
   }
 }

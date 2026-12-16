@@ -15,10 +15,10 @@ import {
   type Observable,
   type Subscription,
 } from 'rxjs';
-import { draftingRequestOf, lastRunOf, type BacklogItem, type LastRun, type Priority } from '../domain/backlog';
+import { draftingRequestOf, isActive, lastRunOf, type BacklogItem, type Gate, type GateEvent, type LastRun, type Priority } from '../domain/backlog';
 import { COLUMNS, columnOf, revisionOf, WORKFLOW_OF, type Column, type RunAction } from '../domain/board';
 import { NO_FILTER, type ClientCount, type KanbanBoard, type KanbanCard, type KanbanFilter, type KanbanItem, type Milestone, type RunCause, type RunProgress } from '../domain/kanban';
-import { backlogFailureOf, editItem, type BacklogEvent, type BacklogFeed, type BacklogGateway, type ConfirmOutcome, type DraftOutcome, type DraftSpec, type EditOutcome } from './backlog';
+import { backlogFailureOf, editItem, type BacklogEvent, type BacklogFailure, type BacklogFeed, type BacklogGateway, type ConfirmOutcome, type DraftOutcome, type DraftSpec, type EditOutcome } from './backlog';
 import { GatewayRejectedError, GatewayUnreachableError } from './errors';
 import type { KanbanGateway, MilestoneList } from './kanban';
 import type { Clock } from './ports';
@@ -33,6 +33,8 @@ export interface BoardCard {
   readonly cause: RunCause | null;
   /** Where the last run stands while it is pending or running; null for any other run. */
   readonly runProgress: RunProgress | null;
+  /** The last gate event of a gated card whose last merge is `main_moved` or `run_failed` with no active run; null otherwise. */
+  readonly lastGateEvent: GateEvent | null;
 }
 
 export interface BoardView {
@@ -59,8 +61,23 @@ export interface EstimateGateway {
   estimate(project: string, workflow: string): Observable<Estimate>;
 }
 
-/** 409 `nothing_to_merge`: no branch of the item waits for a merge. */
-export type LaunchOutcome = DraftOutcome | { readonly kind: 'run-active' } | { readonly kind: 'failed'; readonly reason: 'nothing-to-merge' };
+/**
+ * 409 `nothing_to_merge`: no branch of the item waits for a merge. 409 `tooling_changed`: the branch changes the tooling paths
+ * `paths`. 403 `not_an_acceptor`: the author cannot move main of the gated project.
+ */
+export type LaunchOutcome =
+  | DraftOutcome
+  | { readonly kind: 'run-active' }
+  | { readonly kind: 'failed'; readonly reason: 'nothing-to-merge' | 'not-an-acceptor' }
+  | { readonly kind: 'failed'; readonly reason: 'tooling-changed'; readonly paths: readonly string[] };
+
+export type GateHistoryOutcome = { readonly kind: 'read'; readonly gate: Gate } | { readonly kind: 'failed'; readonly reason: BacklogFailure };
+
+/** Whether the board reads the gate of a card: a gated card whose last merge needs the last gate event to say why, with no active run. */
+const needsGate = (card: BoardCard): boolean =>
+  card.item.gated === true &&
+  (card.item.lastMerge?.outcome === 'main_moved' || card.item.lastMerge?.outcome === 'run_failed') &&
+  !isActive(card.lastRun);
 
 /** The shortest time between two reads of the board that step events ask for: the counts of steps follow at this pace. */
 export const STEP_READ_MS = 5_000;
@@ -248,8 +265,9 @@ export class ChangeBoard {
     const read = ++this.reads;
     try {
       const board = await firstValueFrom(this.kanban.board(this.filter, Math.max(CARDS_PER_STEP, ...this.limits.values())));
+      const view = await this.withGates(this.viewOf(board));
       if (read === this.reads) {
-        this.subject.next({ kind: 'ready', value: this.viewOf(board) });
+        this.subject.next({ kind: 'ready', value: view });
         this.retryIf(incomplete(board));
       }
     } catch (error) {
@@ -258,6 +276,31 @@ export class ChangeBoard {
         this.subject.next({ kind: 'failed', reason: reason === 'unreachable' ? 'unreachable' : 'rejected' });
         this.retryIf(true);
       }
+    }
+  }
+
+  /** The view with the last gate event of each card that needs it; a gate that cannot be read leaves the card without one. */
+  private async withGates(view: BoardView): Promise<BoardView> {
+    const events = new Map<string, GateEvent | null>();
+    await Promise.all(
+      [...view.columns.values()].flat().filter(needsGate).map(async (card) => {
+        const read = await this.gateHistory(card.item.id);
+        events.set(card.item.id, read.kind === 'read' ? (read.gate.events.at(-1) ?? null) : null);
+      }),
+    );
+    if (events.size === 0) {
+      return view;
+    }
+    const columns = new Map([...view.columns].map(([c, cards]) => [c, cards.map((card) => (events.has(card.item.id) ? { ...card, lastGateEvent: events.get(card.item.id) ?? null } : card))]));
+    return { ...view, columns };
+  }
+
+  /** Reads the gate of an item, for « Historique de la porte ». */
+  async gateHistory(id: string): Promise<GateHistoryOutcome> {
+    try {
+      return { kind: 'read', gate: await firstValueFrom(this.gateway.getGate(id)) };
+    } catch (error) {
+      return { kind: 'failed', reason: backlogFailureOf(error) };
     }
   }
 
@@ -292,7 +335,7 @@ export class ChangeBoard {
     const read = new Map(board.columns.map((c) => [c.id, c]));
     let view: BoardView = {
       columns: new Map(
-        COLUMNS.map((id) => [id, (read.get(id)?.cards ?? []).slice(0, this.limitOf(id)).map((card): BoardCard => ({ item: card.item, column: id, lastRun: lastRun(card.lastRun), cause: card.lastRun?.cause ?? null, runProgress: card.lastRun?.progress ?? null }))]),
+        COLUMNS.map((id) => [id, (read.get(id)?.cards ?? []).slice(0, this.limitOf(id)).map((card): BoardCard => ({ item: card.item, column: id, lastRun: lastRun(card.lastRun), cause: card.lastRun?.cause ?? null, runProgress: card.lastRun?.progress ?? null, lastGateEvent: null }))]),
       ),
       totals: new Map(COLUMNS.map((id) => [id, read.get(id)?.total ?? 0])),
       clients: board.clients,
@@ -455,6 +498,12 @@ export class ChangeBoard {
       if (error instanceof GatewayRejectedError && error.code === 'nothing_to_merge') {
         return { kind: 'failed', reason: 'nothing-to-merge' };
       }
+      if (error instanceof GatewayRejectedError && error.code === 'tooling_changed') {
+        return { kind: 'failed', reason: 'tooling-changed', paths: error.paths };
+      }
+      if (error instanceof GatewayRejectedError && error.code === 'not_an_acceptor') {
+        return { kind: 'failed', reason: 'not-an-acceptor' };
+      }
       return { kind: 'failed', reason: backlogFailureOf(error) };
     }
   }
@@ -470,7 +519,7 @@ export class ChangeBoard {
     }
     const launchedItem = { ...shown.item, runs: [...shown.item.runs, runId] };
     const lastRun: LastRun = { kind: 'launched', id: runId };
-    const launched: BoardCard = { item: launchedItem, lastRun, column: columnOf(launchedItem, lastRun), cause: null, runProgress: null };
+    const launched: BoardCard = { item: launchedItem, lastRun, column: columnOf(launchedItem, lastRun), cause: null, runProgress: null, lastGateEvent: null };
     const next = launched.column === shown.column
       ? { ...view.value, columns: new Map([...view.value.columns].map(([c, cards]) => [c, cards.map((x) => (x.item.id === item.id ? launched : x))])) }
       : moved(view.value, launched);
