@@ -14,6 +14,7 @@ import (
 	"github.com/gplanchat/susan/internal/agent/application"
 	"github.com/gplanchat/susan/internal/agent/domain"
 	"github.com/gplanchat/susan/internal/agent/infrastructure/awfexec"
+	"github.com/gplanchat/susan/internal/agent/infrastructure/workspacepush"
 )
 
 // Spec run-agent : nexus-agent sort avec le code d'awf, en échec pour un signal, et avec un code propre quand le run n'a
@@ -71,6 +72,17 @@ func TestThePushIsAskedOnlyWithAPushDirectory(t *testing.T) {
 	}
 	if pusherOf(Settings{PushDir: "/state/work/.git"}) == nil {
 		t.Error("un run avec dépôt ne demande pas de push")
+	}
+}
+
+// Spec branch-merge "Push report forged on the agent channel": the agent of a verification asks for no push, only the
+// push container reports it; any other workflow keeps asking the workspace for the push.
+func TestNoPusherForAVerification(t *testing.T) {
+	if p := pusherOf(Settings{Workflow: "merge-change", PushDir: "/state/work/.git"}); p != nil {
+		t.Errorf("the agent of a merge-change run asks for a push: %#v", p)
+	}
+	if _, ok := pusherOf(Settings{Workflow: "flow-apply", PushDir: "/state/work/.git"}).(workspacepush.Files); !ok {
+		t.Error("the agent of a flow-apply run does not ask the workspace for the push")
 	}
 }
 

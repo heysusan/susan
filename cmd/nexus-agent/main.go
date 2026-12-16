@@ -129,9 +129,12 @@ func agentConfig(log *slog.Logger, settings Settings) application.Config {
 // pushWait borne l'attente du compte rendu du push : un push bloqué s'arrête de lui-même après une minute sans transfert.
 const pushWait = 5 * time.Minute
 
-// pusherOf demande le push à l'espace de travail quand le run a un dépôt ; nil sinon.
+// mergeWorkflow is the verification run: its push container pushes and reports, never its agent.
+const mergeWorkflow = "merge-change"
+
+// pusherOf demande le push à l'espace de travail quand le run a un dépôt ; nil sinon, et nil pour une vérification.
 func pusherOf(s Settings) application.Pusher {
-	if s.PushDir == "" {
+	if s.PushDir == "" || s.Workflow == mergeWorkflow {
 		return nil
 	}
 	return workspacepush.Files{Dir: s.PushDir, Wait: pushWait, Every: 500 * time.Millisecond}
