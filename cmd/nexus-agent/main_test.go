@@ -137,3 +137,15 @@ func TestTheEvidenceIsReadInTheCloneAndTheFolderOfClaudeCode(t *testing.T) {
 		t.Errorf("evidenceOf avec CLAUDE_CONFIG_DIR = %+v", got)
 	}
 }
+
+// Requirement « Questions of the openspec-tdd pack filed as requests »: at the resumption, the agent reads in the state file
+// the input that receives the answer, so the configuration of the agent names a reader of the states directory.
+func TestTheAgentReadsTheAnswerInputInTheStatesDirectory(t *testing.T) {
+	cfg := agentConfig(slog.New(slog.NewTextHandler(io.Discard, nil)), Settings{StatesDir: "/state/awf"})
+	if cfg.AnswerInputs == nil {
+		t.Fatal("AnswerInputs = nil: a resumed run gets reponse_<n> without the input the pack reads")
+	}
+	if cfg.States == nil {
+		t.Fatal("States = nil")
+	}
+}

@@ -110,13 +110,20 @@ func run() int {
 	defer stop()
 
 	events := statewatch.Watch(ctx, settings.StatesDir, 500*time.Millisecond)
-	agent := application.New(application.Config{RunID: settings.RunID, Token: settings.Token, Version: version, HeartbeatEvery: settings.Heartbeat, Logger: log,
-		DrainAfterExit: time.Second, PluginMarker: settings.PluginMarker, ResumeFrom: settings.ResumeFrom,
-		States: statewatch.Store{Dir: settings.StatesDir}, Suspension: statewatch.Suspension{Dir: settings.StatesDir, Step: settings.SuspendStep},
-		Push: pusherOf(settings), Secrets: secretsOf(settings, os.Getenv), Evidence: evidenceOf(settings, os.Getenv)},
+	agent := application.New(agentConfig(log, settings),
 		launcher{binary: "awf", spec: awfexec.Spec{Workflow: settings.Workflow, Inputs: settings.Inputs, Dir: settings.WorkDir}}, to, events)
 	result, err := agent.Run(ctx)
 	return exitCode(log, result, err)
+}
+
+// agentConfig is the configuration of the agent for the run: the states directory gives both the state file to watch and
+// the input that receives the answer of a resumed run.
+func agentConfig(log *slog.Logger, settings Settings) application.Config {
+	states := statewatch.Store{Dir: settings.StatesDir}
+	return application.Config{RunID: settings.RunID, Token: settings.Token, Version: version, HeartbeatEvery: settings.Heartbeat, Logger: log,
+		DrainAfterExit: time.Second, PluginMarker: settings.PluginMarker, ResumeFrom: settings.ResumeFrom,
+		States: states, AnswerInputs: states, Suspension: statewatch.Suspension{Dir: settings.StatesDir, Step: settings.SuspendStep},
+		Push: pusherOf(settings), Secrets: secretsOf(settings, os.Getenv), Evidence: evidenceOf(settings, os.Getenv)}
 }
 
 // pushWait borne l'attente du compte rendu du push : un push bloqué s'arrête de lui-même après une minute sans transfert.
