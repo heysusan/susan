@@ -44,7 +44,7 @@ func (s *Service) StartMerge(ctx context.Context, id domain.ItemID, author strin
 	if !found {
 		return RunView{}, &ItemNotFoundError{ItemID: id}
 	}
-	gated := s.Gated != nil && s.Gated(item.Project())
+	gated := s.gated(item.Project())
 	if gated {
 		if !authored || author == "" {
 			return RunView{}, &AuthorMissingError{}
@@ -368,10 +368,11 @@ func mergeBranch(v ItemView, gated bool) string {
 	return ""
 }
 
-// lastMerge is the record of the last merge link of linked, or nil when there is none or no MergeRecords.
-func (s *Service) lastMerge(ctx context.Context, linked []RunLink) (*MergeRecord, error) {
+// lastMerge is the record of the last merge link of linked, or nil when there is none or no MergeRecords. after is
+// MergeMainMoved when that record has no outcome and the merge link before it on its branch reads main_moved.
+func (s *Service) lastMerge(ctx context.Context, linked []RunLink) (last *MergeRecord, after domain.MergeOutcome, err error) {
 	if s.MergeRecords == nil {
-		return nil, nil
+		return nil, "", nil
 	}
 	for i := len(linked) - 1; i >= 0; i-- {
 		if linked[i].Kind != domain.MergeRun {
@@ -379,12 +380,28 @@ func (s *Service) lastMerge(ctx context.Context, linked []RunLink) (*MergeRecord
 		}
 		r, found, err := s.MergeRecords.MergeOf(ctx, linked[i].Run)
 		if err != nil {
-			return nil, &StorageError{Op: "read the last merge of an item", Err: err}
+			return nil, "", &StorageError{Op: "read the last merge of an item", Err: err}
 		}
-		if found {
-			return &r, nil
+		if !found {
+			if last == nil {
+				return nil, "", nil
+			}
+			continue
 		}
-		return nil, nil
+		if last == nil {
+			last = &r
+			if r.Outcome != "" {
+				return last, "", nil
+			}
+			continue
+		}
+		if r.Branch != last.Branch {
+			continue
+		}
+		if r.Outcome == domain.MergeMainMoved {
+			return last, domain.MergeMainMoved, nil
+		}
+		return last, "", nil
 	}
-	return nil, nil
+	return last, "", nil
 }

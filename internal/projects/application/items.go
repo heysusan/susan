@@ -37,6 +37,11 @@ type ItemView struct {
 	Branch *BuildBranch
 	// LastMerge is the record of the last merge link of the item; nil without merge link or without MergeRecords.
 	LastMerge *MergeRecord
+	// LastMergeAfter is MergeMainMoved when LastMerge has no outcome and the merge link before it on its branch reads
+	// main_moved; "" otherwise.
+	LastMergeAfter domain.MergeOutcome
+	// Gated says whether the project of the item is gated.
+	Gated bool
 }
 
 // ItemFilter narrows ListItems. Empty fields match everything; a list field matches any of its values.
@@ -407,6 +412,7 @@ func (s *Service) baseView(ctx context.Context, item *domain.Item) (ItemView, er
 	}
 	runs := []domain.RunID{}
 	var last *MergeRecord
+	var after domain.MergeOutcome
 	if s.Links != nil {
 		linked, err := s.Links.LinksOf(ctx, item.ID())
 		if err != nil {
@@ -415,14 +421,14 @@ func (s *Service) baseView(ctx context.Context, item *domain.Item) (ItemView, er
 		for _, l := range linked {
 			runs = append(runs, l.Run)
 		}
-		if last, err = s.lastMerge(ctx, linked); err != nil {
+		if last, after, err = s.lastMerge(ctx, linked); err != nil {
 			return ItemView{}, err
 		}
 	}
 	repository, client := s.repositoryOf(item)
 	v := ItemView{
 		Item: item, Status: c.Status, Blocked: c.Blocked, StoppedForBudget: c.StoppedForBudget, Runs: runs, Repository: repository, Client: client,
-		Milestone: s.milestoneOf(item, repository), LastMerge: last,
+		Milestone: s.milestoneOf(item, repository), LastMerge: last, LastMergeAfter: after, Gated: s.gated(item.Project()),
 	}
 	if s.Branches != nil {
 		if b, ok := s.Branches.BuildBranch(item); ok {

@@ -234,11 +234,35 @@ func (s *Server) GetItem(ctx context.Context, req GetItemRequestObject) (GetItem
 	detail.Parent, detail.Change, detail.BlockedBy, detail.Creator, detail.ExternalRef = base.Parent, base.Change, base.BlockedBy, base.Creator, base.ExternalRef
 	detail.Status, detail.Blocked, detail.Project, detail.Runs, detail.Progress = base.Status, base.Blocked, base.Project, base.Runs, base.Progress
 	detail.ClosedAt, detail.CloseReason, detail.StoppedForBudget, detail.LastMerge = base.ClosedAt, base.CloseReason, base.StoppedForBudget, base.LastMerge
-	detail.Client, detail.Repository, detail.Milestone, detail.BuildBranch = base.Client, base.Repository, base.Milestone, base.BuildBranch
+	detail.Client, detail.Repository, detail.Milestone, detail.BuildBranch, detail.Gated = base.Client, base.Repository, base.Milestone, base.BuildBranch, base.Gated
 	for _, q := range requests {
 		detail.Requests = append(detail.Requests, s.requestOf(q))
 	}
 	return GetItem200JSONResponse(detail), nil
+}
+
+// GetItemGate gives whether the project of an item is gated and the gate events of its change.
+func (s *Server) GetItemGate(ctx context.Context, req GetItemGateRequestObject) (GetItemGateResponseObject, error) {
+	g, err := s.svc.Gate(ctx, domain.ItemID(req.Id))
+	if err != nil {
+		return nil, err
+	}
+	out := Gate{Gated: g.Gated, Events: make([]GateEvent, 0, len(g.Events))}
+	for _, e := range g.Events {
+		event := GateEvent{
+			Type: GateEventType(e.Type), At: e.At, Run: optional(e.Run), Branch: optional(e.Branch), Commit: optional(e.Commit),
+			Base: optional(e.Base), Image: optional(e.Image), Author: optional(e.Author), Outcome: optional(e.Outcome),
+			Code: optional(e.Code), Cause: optional(e.Cause),
+		}
+		if e.Status != 0 {
+			event.Status = &e.Status
+		}
+		if len(e.Paths) > 0 {
+			event.Paths = &e.Paths
+		}
+		out.Events = append(out.Events, event)
+	}
+	return GetItemGate200JSONResponse(out), nil
 }
 
 func (s *Server) GetItemReview(ctx context.Context, req GetItemReviewRequestObject) (GetItemReviewResponseObject, error) {
@@ -862,7 +886,7 @@ func (s *Server) itemOf(v application.ItemView) Item {
 	c := i.Creator()
 	out := Item{
 		Id: string(i.ID()), Type: ItemType(i.Type()), Title: i.Title(), Priority: Priority(i.Priority()),
-		Creator: Creator{Kind: CreatorKind(c.Kind), Name: c.Name}, Status: ItemStatus(v.Status), Blocked: v.Blocked, StoppedForBudget: v.StoppedForBudget,
+		Creator: Creator{Kind: CreatorKind(c.Kind), Name: c.Name}, Status: ItemStatus(v.Status), Blocked: v.Blocked, StoppedForBudget: v.StoppedForBudget, Gated: v.Gated,
 		Description: optional(i.Description()), Parent: optional(string(i.Parent())), Change: optional(i.Change()), ExternalRef: optional(i.ExternalRef()),
 		Project: optional(i.Project()), Runs: make([]string, len(v.Runs)), CloseReason: optional(i.CloseReason()),
 		Client: optional(v.Client), Repository: optional(v.Repository),
@@ -895,7 +919,11 @@ func (s *Server) itemOf(v application.ItemView) Item {
 		}
 	}
 	if m := v.LastMerge; m != nil {
-		out.LastMerge = &LastMerge{Branch: m.Branch, Run: string(m.Run)}
+		out.LastMerge = &LastMerge{Branch: m.Branch, Run: string(m.Run), Commit: optional(m.Commit)}
+		if v.LastMergeAfter != "" {
+			a := LastMergeAfter(v.LastMergeAfter)
+			out.LastMerge.After = &a
+		}
 		if m.Outcome != "" {
 			o := LastMergeOutcome(m.Outcome)
 			out.LastMerge.Outcome = &o

@@ -573,6 +573,31 @@ paths:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
         '500': { $ref: '#/components/responses/InternalError' }
+  /items/{id}/gate:
+    get:
+      operationId: getItemGate
+      tags: [items]
+      summary: Gives whether the project of an item is gated and the gate events of its change
+      description: >-
+        Reads the gate events of the change of the item in the order they were appended. An item without a change gets
+        no event.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, minLength: 1 }
+      responses:
+        '200':
+          description: The gate of the item.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Gate' }
+        '404':
+          description: No item has this identifier (`item_not_found`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '500': { $ref: '#/components/responses/InternalError' }
   /items/{id}/waivers:
     parameters:
       - name: id
@@ -2231,7 +2256,7 @@ components:
           description: Your name for a person, the run for an agent.
     Item:
       type: object
-      required: [id, type, title, priority, creator, status, blocked, stopped_for_budget, runs]
+      required: [id, type, title, priority, creator, status, blocked, stopped_for_budget, runs, gated]
       properties:
         id: { type: string }
         type: { $ref: '#/components/schemas/ItemType' }
@@ -2282,6 +2307,9 @@ components:
         lastMerge:
           $ref: '#/components/schemas/LastMerge'
           description: Last merge run linked to the item; absent without a merge link.
+        gated:
+          type: boolean
+          description: True when the operator lists the project of the item as gated.
     BuildBranch:
       type: object
       required: [name, defaultBranch, ahead, pullRequest]
@@ -2300,17 +2328,57 @@ components:
     LastMerge:
       type: object
       description: Merge run linked to an item, with the branch it checks and its recorded end.
-      required: [run, branch, outcome, forgeStatus]
+      required: [run, branch, outcome, forgeStatus, commit, after]
       properties:
         run: { type: string }
         branch: { type: string, description: Branch that the merge run checks. }
         outcome:
           type: [string, 'null']
           description: Recorded end of the merge run; null while none is recorded.
-          enum: [merged, conflict, tests_failed, branch_moved, main_moved, forge_refused, run_failed, null]
+          enum: [verified, merged, conflict, tests_failed, branch_moved, main_moved, forge_refused, run_failed, null]
         forgeStatus:
           type: [integer, 'null']
           description: HTTP status of the forge for `forge_refused`; null otherwise.
+        commit:
+          type: [string, 'null']
+          description: Commit the merge run tested; null while none is recorded.
+        after:
+          type: [string, 'null']
+          description: >-
+            `main_moved` when the run has no outcome and the previous merge link of its branch reads `main_moved`; null
+            otherwise.
+          enum: [main_moved, null]
+    Gate:
+      type: object
+      description: Whether the project of an item is gated, and the gate events of its change in append order.
+      required: [gated, events]
+      properties:
+        gated: { type: boolean }
+        events:
+          type: array
+          items: { $ref: '#/components/schemas/GateEvent' }
+    GateEvent:
+      type: object
+      description: One step of the gate of a change; the fields other than type and at are absent when not set.
+      required: [type, at]
+      properties:
+        type:
+          type: string
+          enum: [verification_requested, verification_refused, verification_passed, verification_failed, main_moved, branch_moved, forge_refused, main_advanced]
+        at: { type: string, format: date-time }
+        run: { type: string }
+        branch: { type: string }
+        commit: { type: string }
+        base: { type: string }
+        image: { type: string }
+        author: { type: string }
+        outcome: { type: string }
+        code: { type: string }
+        cause: { type: string }
+        status: { type: integer, description: HTTP status of the forge for `forge_refused`. }
+        paths:
+          type: array
+          items: { type: string }
     Place:
       type: [string, 'null']
       description: Where a folder of a change is; null when the progress is not known.

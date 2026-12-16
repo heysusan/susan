@@ -208,6 +208,42 @@ func (e CreatorKind) Valid() bool {
 	}
 }
 
+// Defines values for GateEventType.
+const (
+	GateEventTypeBranchMoved           GateEventType = "branch_moved"
+	GateEventTypeForgeRefused          GateEventType = "forge_refused"
+	GateEventTypeMainAdvanced          GateEventType = "main_advanced"
+	GateEventTypeMainMoved             GateEventType = "main_moved"
+	GateEventTypeVerificationFailed    GateEventType = "verification_failed"
+	GateEventTypeVerificationPassed    GateEventType = "verification_passed"
+	GateEventTypeVerificationRefused   GateEventType = "verification_refused"
+	GateEventTypeVerificationRequested GateEventType = "verification_requested"
+)
+
+// Valid indicates whether the value is a known member of the GateEventType enum.
+func (e GateEventType) Valid() bool {
+	switch e {
+	case GateEventTypeBranchMoved:
+		return true
+	case GateEventTypeForgeRefused:
+		return true
+	case GateEventTypeMainAdvanced:
+		return true
+	case GateEventTypeMainMoved:
+		return true
+	case GateEventTypeVerificationFailed:
+		return true
+	case GateEventTypeVerificationPassed:
+		return true
+	case GateEventTypeVerificationRefused:
+		return true
+	case GateEventTypeVerificationRequested:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ItemStatus.
 const (
 	ItemStatusAwaitingAnswer ItemStatus = "awaiting-answer"
@@ -265,6 +301,24 @@ func (e ItemType) Valid() bool {
 	}
 }
 
+// Defines values for LastMergeAfter.
+const (
+	LastMergeAfterLessThannil LastMergeAfter = "<nil>"
+	LastMergeAfterMainMoved   LastMergeAfter = "main_moved"
+)
+
+// Valid indicates whether the value is a known member of the LastMergeAfter enum.
+func (e LastMergeAfter) Valid() bool {
+	switch e {
+	case LastMergeAfterLessThannil:
+		return true
+	case LastMergeAfterMainMoved:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for LastMergeOutcome.
 const (
 	LastMergeOutcomeBranchMoved  LastMergeOutcome = "branch_moved"
@@ -275,6 +329,7 @@ const (
 	LastMergeOutcomeMerged       LastMergeOutcome = "merged"
 	LastMergeOutcomeRunFailed    LastMergeOutcome = "run_failed"
 	LastMergeOutcomeTestsFailed  LastMergeOutcome = "tests_failed"
+	LastMergeOutcomeVerified     LastMergeOutcome = "verified"
 )
 
 // Valid indicates whether the value is a known member of the LastMergeOutcome enum.
@@ -295,6 +350,8 @@ func (e LastMergeOutcome) Valid() bool {
 	case LastMergeOutcomeRunFailed:
 		return true
 	case LastMergeOutcomeTestsFailed:
+		return true
+	case LastMergeOutcomeVerified:
 		return true
 	default:
 		return false
@@ -1123,6 +1180,34 @@ type ForgeRepository struct {
 	Project *string `json:"project"`
 }
 
+// Gate Whether the project of an item is gated, and the gate events of its change in append order.
+type Gate struct {
+	Events []GateEvent `json:"events"`
+	Gated  bool        `json:"gated"`
+}
+
+// GateEvent One step of the gate of a change; the fields other than type and at are absent when not set.
+type GateEvent struct {
+	At      time.Time `json:"at"`
+	Author  *string   `json:"author,omitempty"`
+	Base    *string   `json:"base,omitempty"`
+	Branch  *string   `json:"branch,omitempty"`
+	Cause   *string   `json:"cause,omitempty"`
+	Code    *string   `json:"code,omitempty"`
+	Commit  *string   `json:"commit,omitempty"`
+	Image   *string   `json:"image,omitempty"`
+	Outcome *string   `json:"outcome,omitempty"`
+	Paths   *[]string `json:"paths,omitempty"`
+	Run     *string   `json:"run,omitempty"`
+
+	// Status HTTP status of the forge for `forge_refused`.
+	Status *int          `json:"status,omitempty"`
+	Type   GateEventType `json:"type"`
+}
+
+// GateEventType defines model for GateEvent.Type.
+type GateEventType string
+
 // Item defines model for Item.
 type Item struct {
 	// Blocked True while an item that blocks this one is not finished. A flag, not a status.
@@ -1148,7 +1233,10 @@ type Item struct {
 
 	// ExternalRef Reference in another tracking tool; nothing reads it.
 	ExternalRef *string `json:"externalRef,omitempty"`
-	Id          string  `json:"id"`
+
+	// Gated True when the operator lists the project of the item as gated.
+	Gated bool   `json:"gated"`
+	Id    string `json:"id"`
 
 	// LastMerge Last merge run linked to the item; absent without a merge link.
 	LastMerge *LastMerge `json:"lastMerge,omitempty"`
@@ -1230,7 +1318,10 @@ type ItemDetail struct {
 
 	// ExternalRef Reference in another tracking tool; nothing reads it.
 	ExternalRef *string `json:"externalRef,omitempty"`
-	Id          string  `json:"id"`
+
+	// Gated True when the operator lists the project of the item as gated.
+	Gated bool   `json:"gated"`
+	Id    string `json:"id"`
 
 	// LastMerge Last merge run linked to the item; absent without a merge link.
 	LastMerge *LastMerge `json:"lastMerge,omitempty"`
@@ -1290,8 +1381,14 @@ type ItemUpdate struct {
 
 // LastMerge Merge run linked to an item, with the branch it checks and its recorded end.
 type LastMerge struct {
+	// After `main_moved` when the run has no outcome and the previous merge link of its branch reads `main_moved`; null otherwise.
+	After *LastMergeAfter `json:"after"`
+
 	// Branch Branch that the merge run checks.
 	Branch string `json:"branch"`
+
+	// Commit Commit the merge run tested; null while none is recorded.
+	Commit *string `json:"commit"`
 
 	// ForgeStatus HTTP status of the forge for `forge_refused`; null otherwise.
 	ForgeStatus *int `json:"forgeStatus"`
@@ -1300,6 +1397,9 @@ type LastMerge struct {
 	Outcome *LastMergeOutcome `json:"outcome"`
 	Run     string            `json:"run"`
 }
+
+// LastMergeAfter `main_moved` when the run has no outcome and the previous merge link of its branch reads `main_moved`; null otherwise.
+type LastMergeAfter string
 
 // LastMergeOutcome Recorded end of the merge run; null while none is recorded.
 type LastMergeOutcome string
@@ -1825,6 +1925,9 @@ type ServerInterface interface {
 	// ConfirmItem Confirms an item (backlog to ready)
 	// (POST /items/{id}/confirmation)
 	ConfirmItem(w http.ResponseWriter, r *http.Request, id string)
+	// GetItemGate Gives whether the project of an item is gated and the gate events of its change
+	// (GET /items/{id}/gate)
+	GetItemGate(w http.ResponseWriter, r *http.Request, id string)
 	// MergeItem Merges the branch of an item that waits for a merge
 	// (POST /items/{id}/merge)
 	MergeItem(w http.ResponseWriter, r *http.Request, id string)
@@ -2460,6 +2563,32 @@ func (siw *ServerInterfaceWrapper) ConfirmItem(w http.ResponseWriter, r *http.Re
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ConfirmItem(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetItemGate operation middleware
+func (siw *ServerInterfaceWrapper) GetItemGate(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetItemGate(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3276,6 +3405,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/items/{id}/closure", wrapper.CloseItem)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/items/{id}/runs", wrapper.StartItemRun)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/items/{id}/review", wrapper.GetItemReview)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/items/{id}/gate", wrapper.GetItemGate)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/items/{id}/waivers", wrapper.ListItemWaivers)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/items/{id}/waivers", wrapper.GrantItemWaiver)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/items/{id}/pull-request", wrapper.OpenItemPullRequest)
@@ -4132,6 +4262,58 @@ type ConfirmItem500ApplicationProblemPlusJSONResponse struct {
 }
 
 func (response ConfirmItem500ApplicationProblemPlusJSONResponse) VisitConfirmItemResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetItemGateRequestObject struct {
+	Id string `json:"id"`
+}
+
+type GetItemGateResponseObject interface {
+	VisitGetItemGateResponse(w http.ResponseWriter) error
+}
+
+type GetItemGate200JSONResponse Gate
+
+func (response GetItemGate200JSONResponse) VisitGetItemGateResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetItemGate404ApplicationProblemPlusJSONResponse Problem
+
+func (response GetItemGate404ApplicationProblemPlusJSONResponse) VisitGetItemGateResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetItemGate500ApplicationProblemPlusJSONResponse struct {
+	InternalErrorApplicationProblemPlusJSONResponse
+}
+
+func (response GetItemGate500ApplicationProblemPlusJSONResponse) VisitGetItemGateResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response); err != nil {
@@ -6112,6 +6294,9 @@ type StrictServerInterface interface {
 	// ConfirmItem Confirms an item (backlog to ready)
 	// (POST /items/{id}/confirmation)
 	ConfirmItem(ctx context.Context, request ConfirmItemRequestObject) (ConfirmItemResponseObject, error)
+	// GetItemGate Gives whether the project of an item is gated and the gate events of its change
+	// (GET /items/{id}/gate)
+	GetItemGate(ctx context.Context, request GetItemGateRequestObject) (GetItemGateResponseObject, error)
 	// MergeItem Merges the branch of an item that waits for a merge
 	// (POST /items/{id}/merge)
 	MergeItem(ctx context.Context, request MergeItemRequestObject) (MergeItemResponseObject, error)
@@ -6546,6 +6731,32 @@ func (sh *strictHandler) ConfirmItem(w http.ResponseWriter, r *http.Request, id 
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ConfirmItemResponseObject); ok {
 		if err := validResponse.VisitConfirmItemResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetItemGate operation middleware
+func (sh *strictHandler) GetItemGate(w http.ResponseWriter, r *http.Request, id string) {
+	var request GetItemGateRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetItemGate(ctx, request.(GetItemGateRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetItemGate")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetItemGateResponseObject); ok {
+		if err := validResponse.VisitGetItemGateResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
