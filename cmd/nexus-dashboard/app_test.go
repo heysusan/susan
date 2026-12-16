@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -561,6 +562,23 @@ func TestGateWiring(t *testing.T) {
 	}
 	if d.app.svc.GateReader != nil {
 		t.Errorf("svc.GateReader = %#v with the fake forge, want nil", d.app.svc.GateReader)
+	}
+}
+
+// Design D8: the service reads the acceptors of the configuration.
+func TestGateWiringAcceptors(t *testing.T) {
+	d := newDashboard(t)
+	cfg := d.cfg
+	cfg.DatabasePath = filepath.Join(t.TempDir(), "db.sqlite")
+	cfg.Acceptors = []string{"alice", "bob"}
+	a, err := build(cfg, gateForge{}, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { a.db.Close() })
+
+	if !slices.Equal(a.svc.Settings.Acceptors, cfg.Acceptors) {
+		t.Errorf("svc.Settings.Acceptors = %q, want %q", a.svc.Settings.Acceptors, cfg.Acceptors)
 	}
 }
 

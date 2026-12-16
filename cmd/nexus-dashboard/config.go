@@ -84,7 +84,8 @@ type Config struct {
 
 	Rates *costsdomain.Rates // NEXUS_DASHBOARD_CORE_HOUR_EUR and NEXUS_DASHBOARD_GIB_HOUR_EUR; nil when both are unset
 
-	SSO bool // NEXUS_DASHBOARD_SSO: the dashboard sits behind the Forgejo sign-in; false when unset
+	SSO       bool     // NEXUS_DASHBOARD_SSO: the dashboard sits behind the Forgejo sign-in; false when unset
+	Acceptors []string // NEXUS_DASHBOARD_ACCEPTORS: the acceptors of a gated project, comma-separated; none when unset
 	// RunnerImage is the current runner-flow image of the cluster (NEXUS_DASHBOARD_RUNNER_IMAGE), which the readiness of a
 	// repository compares runtime.image with; empty: no readiness.
 	RunnerImage string
@@ -115,11 +116,8 @@ func parse(getenv func(string) string, readFile func(string) ([]byte, error)) (C
 		return Config{}, &UsageError{Variable: "NEXUS_OPERATOR_URL", Err: errors.Join(errNotAnAbsoluteURL, err)}
 	}
 	cfg.OperatorBase = base
-	for _, dir := range strings.Split(getenv("NEXUS_DASHBOARD_WORKFLOW_DIRS"), ",") {
-		if dir = strings.TrimSpace(dir); dir != "" {
-			cfg.WorkflowDirs = append(cfg.WorkflowDirs, dir)
-		}
-	}
+	cfg.WorkflowDirs = list(getenv("NEXUS_DASHBOARD_WORKFLOW_DIRS"))
+	cfg.Acceptors = list(getenv("NEXUS_DASHBOARD_ACCEPTORS"))
 	switch e := webui.Edition(or(getenv("NEXUS_DASHBOARD_EDITION"), string(webui.Solo))); e {
 	case webui.Solo, webui.Nexus:
 		cfg.Edition = e
@@ -189,6 +187,17 @@ func parse(getenv func(string) string, readFile func(string) ([]byte, error)) (C
 		return Config{}, &InvalidSSOSettingError{Value: raw}
 	}
 	return cfg, nil
+}
+
+// list splits a comma-separated value, trims each entry and drops the empty ones.
+func list(raw string) []string {
+	var out []string
+	for _, v := range strings.Split(raw, ",") {
+		if v = strings.TrimSpace(v); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 // rates reads both cluster rates, or neither: one without the other names the missing variable.

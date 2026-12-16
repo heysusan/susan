@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -177,6 +178,24 @@ func TestParseSSO(t *testing.T) {
 			t.Fatalf("erreur : %v", err)
 		}
 	})
+}
+
+// Design D8: NEXUS_DASHBOARD_ACCEPTORS lists the acceptors of a gated project, comma-separated.
+func TestParseAcceptors(t *testing.T) {
+	for _, tc := range []struct {
+		name, raw string
+		want      []string
+	}{
+		{"the entries are trimmed and the empty ones dropped", " alice, bob ,", []string{"alice", "bob"}},
+		{"an unset value gives no acceptor", "", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := parse(env(map[string]string{"NEXUS_DASHBOARD_ACCEPTORS": tc.raw}), files(nil))
+			if err != nil || !slices.Equal(cfg.Acceptors, tc.want) || (tc.want == nil && len(cfg.Acceptors) != 0) {
+				t.Errorf("%q : acceptors %q, %v, want %q", tc.raw, cfg.Acceptors, err, tc.want)
+			}
+		})
+	}
 }
 
 func TestTheDashboardDoesNotStartWithoutTheClientTokenFileAndNamesTheVariable(t *testing.T) {
