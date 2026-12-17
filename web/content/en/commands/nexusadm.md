@@ -12,7 +12,7 @@ weight: 10
 ```
 nexusadm node list
 nexusadm node add <name> <ip>
-nexusadm node remove [--dry-run] <name>
+nexusadm node remove [--dry-run] [--force] <name>
 nexusadm node reboot <name>
 nexusadm cluster upgrade [--ansi auto|always|never]
 nexusadm grant
@@ -72,14 +72,15 @@ nexusadm node add node2 192.168.1.12
 ## node remove: remove a node
 
 ```
-nexusadm node remove [--dry-run] <name>
+nexusadm node remove [--dry-run] [--force] <name>
 ```
 
 | Option | Effect |
 |---|---|
 | `--dry-run` | Prints the planned steps and exits with code 0. No window, no journal entry. |
+| `--force` | Skips step 2 (`microk8s leave`): the command does not contact the removed node. For a node that no longer answers. Before you plug it back into the network, run `sudo microk8s leave` on it, or it tries to rejoin dqlite. |
 
-The node must be declared in the inventory with an address, and the primary node (`microk8s_primary` in `inventory/group_vars/microk8s/main.yml`) must be known. The primary node itself cannot be removed: change `microk8s_primary` first. After confirmation, the command runs five steps and stops at the first failure with code 1:
+The node must be declared in the inventory with an address, and the primary node (`microk8s_primary` in `inventory/group_vars/microk8s/main.yml`) must be known. The primary node itself cannot be removed: change `microk8s_primary` first. After confirmation, the command runs five steps (four with `--force`) and stops at the first failure with code 1:
 
 1. Drain the node (`kubectl drain --ignore-daemonsets --delete-emptydir-data --timeout=180s`).
 2. Run `microk8s leave` on the node.

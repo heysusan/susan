@@ -12,7 +12,7 @@ weight: 10
 ```
 nexusadm node list
 nexusadm node add <nom> <ip>
-nexusadm node remove [--dry-run] <nom>
+nexusadm node remove [--dry-run] [--force] <nom>
 nexusadm node reboot <nom>
 nexusadm cluster upgrade [--ansi auto|always|never]
 nexusadm grant
@@ -72,14 +72,15 @@ nexusadm node add node2 192.168.1.12
 ## node remove : retirer un nœud
 
 ```
-nexusadm node remove [--dry-run] <nom>
+nexusadm node remove [--dry-run] [--force] <nom>
 ```
 
 | Option | Effet |
 |---|---|
 | `--dry-run` | Affiche les étapes prévues et sort avec le code 0. Ni fenêtre, ni entrée au journal. |
+| `--force` | Saute l'étape 2 (`microk8s leave`) : la commande ne contacte pas le nœud retiré. Pour un nœud qui ne répond plus. Avant de le rebrancher au réseau, lancez `sudo microk8s leave` sur lui, sinon il tente de rejoindre dqlite. |
 
-Le nœud doit figurer dans l'inventaire avec une adresse, et le nœud principal (`microk8s_primary` dans `inventory/group_vars/microk8s/main.yml`) doit être connu. Le nœud principal lui-même ne se retire pas : changez d'abord `microk8s_primary`. Après confirmation, la commande enchaîne cinq étapes et s'arrête au premier échec avec le code 1 :
+Le nœud doit figurer dans l'inventaire avec une adresse, et le nœud principal (`microk8s_primary` dans `inventory/group_vars/microk8s/main.yml`) doit être connu. Le nœud principal lui-même ne se retire pas : changez d'abord `microk8s_primary`. Après confirmation, la commande enchaîne cinq étapes (quatre avec `--force`) et s'arrête au premier échec avec le code 1 :
 
 1. Évacuer les pods du nœud (`kubectl drain --ignore-daemonsets --delete-emptydir-data --timeout=180s`).
 2. Lancer `microk8s leave` sur le nœud.
