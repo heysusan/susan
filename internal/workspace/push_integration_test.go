@@ -16,7 +16,7 @@ import (
 
 // verification is a forge (a bare repository) and the inputs of a merge-change run of the branch change/x.
 type verification struct {
-	url, bare, seed       string
+	url, bare, seed        string
 	branch, expected, base string
 }
 

@@ -162,4 +162,3 @@ func TestEnsureGateAtStart(t *testing.T) {
 		}
 	})
 }
-
