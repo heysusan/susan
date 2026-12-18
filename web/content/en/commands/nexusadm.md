@@ -100,7 +100,7 @@ nexusadm node remove --dry-run node2
 nexusadm node reboot <name>
 ```
 
-The command reads the state of every node first. If another node is not `Ready`, it exits with code 1: with three nodes, losing two breaks the dqlite quorum. After confirmation, it schedules `systemctl reboot` on the machine three seconds later and returns. Follow the return of the node with `nexusadm doctor`.
+The command reads the state of every node first. If another control-plane node is not `Ready`, it exits with code 1: with three nodes, losing two breaks the dqlite quorum. A worker (`microk8s_worker: true` in its inventory file) has no dqlite vote and does not block the restart. After confirmation, it schedules `systemctl reboot` on the machine three seconds later and returns. Follow the return of the node with `nexusadm doctor`.
 
 ```
 nexusadm node reboot node2

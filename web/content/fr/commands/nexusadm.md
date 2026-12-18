@@ -100,7 +100,7 @@ nexusadm node remove --dry-run node2
 nexusadm node reboot <nom>
 ```
 
-La commande lit d'abord l'état de chaque nœud. Si un autre nœud n'est pas `Ready`, elle sort avec le code 1 : sur trois nœuds, en perdre deux coupe le quorum de dqlite. Après confirmation, elle programme `systemctl reboot` sur la machine trois secondes plus tard et rend la main. Suivez le retour du nœud avec `nexusadm doctor`.
+La commande lit d'abord l'état de chaque nœud. Si un autre nœud du plan de contrôle n'est pas `Ready`, elle sort avec le code 1 : sur trois nœuds, en perdre deux coupe le quorum de dqlite. Un worker (`microk8s_worker: true` dans son fichier d'inventaire) n'a pas de vote dans dqlite et ne bloque pas le redémarrage. Après confirmation, elle programme `systemctl reboot` sur la machine trois secondes plus tard et rend la main. Suivez le retour du nœud avec `nexusadm doctor`.
 
 ```
 nexusadm node reboot node2
